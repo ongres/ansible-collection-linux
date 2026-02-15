@@ -1,0 +1,8 @@
+# Sudoers configuration for {{ privileged_user_name }}
+# Managed by Ansible - DO NOT EDIT MANUALLY
+
+{% if privileged_user_passwordless_sudo %}
+{{ privileged_user_name }} ALL=(ALL) NOPASSWD:ALL
+{% else %}
+{{ privileged_user_name }} ALL=(ALL) ALL
+{% endif %}

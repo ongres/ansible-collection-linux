@@ -33,6 +33,7 @@ collections:
 | `apt_packages_desktop` | Install/remove apt packages for desktops |
 | `ubuntu_uutils_fix` | Replace buggy uutils with GNU coreutils (Ubuntu 25.10+) |
 | `firmware_upgrade` | Update firmware via fwupdmgr (LVFS) |
+| `privileged_user` | Create an admin user with sudo and SSH access |
 
 
 ## Usage
@@ -115,6 +116,26 @@ No configurable variables. Automatically detects Ubuntu 25.10+ and replaces bugg
 No configurable variables. Automatically detects if `fwupdmgr` is available and applies firmware updates.
 
 > **Note:** Laptops require a charger attached for firmware updates.
+
+
+### privileged_user
+
+Creates a privileged user with sudo access and SSH keys.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `privileged_user_name` | `admin` | Username |
+| `privileged_user_password` | `""` | Hashed password (**required** — generate with `mkpasswd -m bcrypt -R 12`) |
+| `privileged_user_ssh_keys` | `[]` | SSH public key(s) for remote access |
+| `privileged_user_shell` | `/bin/bash` | User shell |
+| `privileged_user_group` | `{{ privileged_user_name }}` | Primary group |
+| `privileged_user_groups` | `[sudo]` | Additional groups |
+| `privileged_user_passwordless_sudo` | `false` | Allow passwordless sudo |
+| `privileged_user_home` | `/home/{{ privileged_user_name }}` | Home directory |
+| `privileged_user_create_home` | `true` | Create home directory if missing |
+| `privileged_user_uid` | `""` | UID (empty = system default) |
+
+> **Important:** `privileged_user_password` must be set. The role asserts this and fails with a clear message if it is empty. Provide it via inventory `group_vars`, ansible-vault, or `-e`.
 
 
 ## Design Principles

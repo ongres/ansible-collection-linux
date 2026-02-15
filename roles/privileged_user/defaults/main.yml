@@ -1,0 +1,34 @@
+---
+# Username for the privileged user
+privileged_user_name: admin
+
+# Hashed password for console login
+# Generate with: mkpasswd -m bcrypt -R 12 YOUR_PASSWORD
+# Requirements: Ubuntu 24.04+ or any modern system with libxcrypt
+privileged_user_password: ""
+
+# SSH public key(s) for remote access
+# Can be a string or list of strings
+privileged_user_ssh_keys: []
+
+# Shell for the user
+privileged_user_shell: /bin/bash
+
+# Primary group (usually same as username)
+privileged_user_group: "{{ privileged_user_name }}"
+
+# Additional groups
+privileged_user_groups:
+  - sudo
+
+# Whether to allow passwordless sudo
+privileged_user_passwordless_sudo: false
+
+# Home directory (default follows system convention)
+privileged_user_home: "/home/{{ privileged_user_name }}"
+
+# Create home directory if it doesn't exist
+privileged_user_create_home: true
+
+# UID (omit to use system default)
+privileged_user_uid: ""
