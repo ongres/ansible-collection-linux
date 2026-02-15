@@ -34,6 +34,7 @@ collections:
 | `ubuntu_uutils_fix` | Replace buggy uutils with GNU coreutils (Ubuntu 25.10+) |
 | `firmware_upgrade` | Update firmware via fwupdmgr (LVFS) |
 | `privileged_user` | Create an admin user with sudo and SSH access |
+| `home_manager` | Install Nix Home Manager for a user |
 
 
 ## Usage
@@ -136,6 +137,18 @@ Creates a privileged user with sudo access and SSH keys.
 | `privileged_user_uid` | `""` | UID (empty = system default) |
 
 > **Important:** `privileged_user_password` must be set. The role asserts this and fails with a clear message if it is empty. Provide it via inventory `group_vars`, ansible-vault, or `-e`.
+
+
+### home_manager
+
+Installs [Nix Home Manager](https://nix-community.github.io/home-manager/) for a specific user.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `home_manager_nixpkgs_version` | `25.11` | Nixpkgs channel version for Home Manager |
+| `home_manager_user` | *(required)* | Unix user to install Home Manager for |
+
+> **Prerequisite:** Nix must be installed before running this role. Use the external [`nix-install`](https://github.com/danielrolls/nix-install) role or install Nix manually.
 
 
 ## Design Principles

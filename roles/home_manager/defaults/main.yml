@@ -1,0 +1,3 @@
+---
+# Nixpkgs channel version for Home Manager
+home_manager_nixpkgs_version: "25.11"

@@ -1,0 +1,16 @@
+---
+- name: Get Home Manager version (if installed)
+  ansible.builtin.shell: . /etc/profile.d/nix.sh && home-manager --version
+  ignore_errors: true
+  changed_when: false
+  become_user: "{{ home_manager_user }}"
+  register: home_manager_version
+
+- name: Install Home Manager
+  ansible.builtin.shell: . /etc/profile.d/nix.sh && nix run home-manager/release-{{ home_manager_nixpkgs_version }} -- init --switch
+  become_user: "{{ home_manager_user }}"
+  when: home_manager_version.rc != 0
+
+- name: Reset failed systemctl services reload (if any)
+  ansible.builtin.command: systemctl reset-failed
+  when: home_manager_version.rc != 0
