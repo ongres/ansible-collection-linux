@@ -4,7 +4,7 @@
 nix_install_version: "2.33.3"
 
 # SHA256 checksums of the installer tarball, per architecture
-# Keys match ansible_architecture values
+# Keys match ansible_facts['architecture'] values
 nix_install_checksums:
   x86_64: "sha256:96c5035a63699a12301566fca7838bb1264c3b0894dc0f610101726753e52ac2"
   aarch64: "sha256:15e3a7fca83b28170be0e6a1dff2c6645529f899c76e789575c8ce9b3251bb2d"

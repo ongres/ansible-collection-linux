@@ -5,8 +5,8 @@
 - name: Replace buggy Rust-based uutils with GNU coreutils
   ansible.builtin.command: apt-get remove coreutils-from-uutils --allow-remove-essential -y
   when:
-    - ansible_distribution == "Ubuntu"
-    - ansible_distribution_version is version('25.10', '>=')
+    - ansible_facts['distribution'] == "Ubuntu"
+    - ansible_facts['distribution_version'] is version('25.10', '>=')
   register: uutils_removal
   changed_when: "'Removing' in uutils_removal.stdout"
   failed_when:
@@ -23,5 +23,5 @@
     group: root
     mode: '0644'
   when:
-    - ansible_distribution == "Ubuntu"
-    - ansible_distribution_version is version('25.10', '>=')
+    - ansible_facts['distribution'] == "Ubuntu"
+    - ansible_facts['distribution_version'] is version('25.10', '>=')
