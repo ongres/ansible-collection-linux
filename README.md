@@ -72,6 +72,18 @@ Every role has a matching playbook under `playbooks/`. Each playbook:
 - Sets `become: true` at the play level (individual role tasks do not escalate)
 - Sets no variables — all defaults come from the role's `defaults/main.yml`
 
+| Playbook | Role |
+|----------|------|
+| `apt_packages_server.yml` | `apt_packages_server` |
+| `apt_packages_desktop.yml` | `apt_packages_desktop` |
+| `ubuntu_uutils_fix.yml` | `ubuntu_uutils_fix` |
+| `firmware_upgrade.yml` | `firmware_upgrade` |
+| `zfs_pool.yml` | `zfs_pool` |
+| `zfs_fs_plain.yml` | `zfs_fs_plain` |
+| `zfs_fs_encrypted.yml` | `zfs_fs_encrypted` |
+| `privileged_user.yml` | `privileged_user` |
+| `home_manager.yml` | `home_manager` |
+
 
 ## Role Variables
 
