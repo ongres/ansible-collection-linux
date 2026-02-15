@@ -1,0 +1,19 @@
+namespace: ongres
+name: linux
+version: 1.0.0
+readme: README.md
+authors:
+  - OnGres <info@ongres.com>
+description: >-
+  Ansible roles for Linux post-installation automation.
+  Apt packages, ZFS, user provisioning, firmware, Nix Home Manager.
+license:
+  - Apache-2.0
+tags:
+  - linux
+  - ubuntu
+  - zfs
+  - nix
+  - provisioning
+dependencies: {}
+repository: https://github.com/ongres/ansible-collection-linux
