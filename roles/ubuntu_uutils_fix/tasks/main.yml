@@ -1,0 +1,27 @@
+---
+# Workaround for buggy Rust-based uutils in Ubuntu 25.10+
+# This role replaces uutils with GNU coreutils and pins it to prevent reinstallation
+
+- name: Replace buggy Rust-based uutils with GNU coreutils
+  ansible.builtin.command: apt-get remove coreutils-from-uutils --allow-remove-essential -y
+  when:
+    - ansible_distribution == "Ubuntu"
+    - ansible_distribution_version is version('25.10', '>=')
+  register: uutils_removal
+  changed_when: "'Removing' in uutils_removal.stdout"
+  failed_when:
+    - uutils_removal.rc != 0
+
+- name: Prevent uutils from being installed again
+  ansible.builtin.copy:
+    content: |
+      Package: coreutils-from-uutils
+      Pin: release a=*
+      Pin-Priority: -10
+    dest: /etc/apt/preferences.d/uutils
+    owner: root
+    group: root
+    mode: '0644'
+  when:
+    - ansible_distribution == "Ubuntu"
+    - ansible_distribution_version is version('25.10', '>=')

@@ -27,7 +27,9 @@ collections:
 
 ## Roles
 
-*Roles will be documented here as they are added to the collection.*
+| Role | Purpose |
+|------|---------|
+| `ubuntu_uutils_fix` | Replace buggy uutils with GNU coreutils (Ubuntu 25.10+) |
 
 
 ## Usage
@@ -64,7 +66,10 @@ Every role has a matching playbook under `playbooks/`. Each playbook:
 
 ## Role Variables
 
-*Variable documentation will be added per role as they are migrated.*
+
+### ubuntu_uutils_fix
+
+No configurable variables. Automatically detects Ubuntu 25.10+ and replaces buggy uutils with GNU coreutils.
 
 
 ## Design Principles
