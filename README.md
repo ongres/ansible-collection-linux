@@ -14,6 +14,9 @@ Each role is a self-contained unit that can be cherry-picked per device. The col
 
 ## Installation
 
+
+### From Ansible Galaxy
+
 ```bash
 ansible-galaxy collection install ongres.linux
 ```
@@ -25,12 +28,42 @@ collections:
   - name: ongres.linux
 ```
 
-If you plan to use the `nix_install` role, you must also install the external [`nix-install`](https://github.com/danielrolls/nix-install) role it wraps (Ansible collections cannot declare dependencies on git-based roles):
+
+### From Git
+
+Install directly from the GitHub repository (useful for testing unreleased changes):
+
+```bash
+ansible-galaxy collection install git+https://github.com/ongres/ansible-collection-linux.git
+```
+
+Or pin a specific version/branch in `requirements.yml`:
 
 ```yaml
 collections:
-  - name: ongres.linux
+  - name: https://github.com/ongres/ansible-collection-linux.git
+    type: git
+    version: main
+```
 
+
+### From a local build
+
+Clone the repository, build, and install:
+
+```bash
+git clone https://github.com/ongres/ansible-collection-linux.git
+cd ansible-collection-linux
+ansible-galaxy collection build
+ansible-galaxy collection install ongres-linux-*.tar.gz --force
+```
+
+
+### External role dependency
+
+If you plan to use the `nix_install` role, you must also install the external [`nix-install`](https://github.com/danielrolls/nix-install) role it wraps (Ansible collections cannot declare dependencies on git-based roles). Add it to your `requirements.yml`:
+
+```yaml
 roles:
   - name: nix-install
     src: https://github.com/danielrolls/nix-install.git
