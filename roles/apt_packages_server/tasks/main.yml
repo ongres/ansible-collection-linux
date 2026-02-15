@@ -1,0 +1,23 @@
+---
+
+- name: Remove packages (server)
+  ansible.builtin.apt:
+    name: "{{ apt_packages_server_remove_default + apt_packages_server_remove_extra }}"
+    state: absent
+    purge: yes
+  when: (apt_packages_server_remove_default + apt_packages_server_remove_extra) | length > 0
+
+- name: Upgrade all packages
+  ansible.builtin.apt:
+    upgrade: dist
+    update_cache: true
+    cache_valid_time: 3600
+  when: apt_packages_server_upgrade | default(true)
+
+- name: Install packages (server)
+  ansible.builtin.apt:
+    name: "{{ apt_packages_server_install_default + apt_packages_server_install_extra }}"
+    state: present
+    update_cache: yes
+    cache_valid_time: 3600
+  when: (apt_packages_server_install_default + apt_packages_server_install_extra) | length > 0

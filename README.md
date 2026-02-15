@@ -29,6 +29,8 @@ collections:
 
 | Role | Purpose |
 |------|---------|
+| `apt_packages_server` | Install/remove apt packages for servers |
+| `apt_packages_desktop` | Install/remove apt packages for desktops |
 | `ubuntu_uutils_fix` | Replace buggy uutils with GNU coreutils (Ubuntu 25.10+) |
 | `firmware_upgrade` | Update firmware via fwupdmgr (LVFS) |
 
@@ -66,6 +68,41 @@ Every role has a matching playbook under `playbooks/`. Each playbook:
 
 
 ## Role Variables
+
+
+### apt_packages_server
+
+Manages apt packages for server devices.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `apt_packages_server_upgrade` | `true` | Run dist-upgrade before installing packages |
+| `apt_packages_server_install_default` | `[]` | Packages to install (opinionated defaults) |
+| `apt_packages_server_install_extra` | `[]` | Additional packages to install (user-defined) |
+| `apt_packages_server_remove_default` | `[]` | Packages to remove (opinionated defaults) |
+| `apt_packages_server_remove_extra` | `[]` | Additional packages to remove (user-defined) |
+
+To extend the default package lists without replacing them, use the `_extra` variables:
+
+```yaml
+# group_vars/all.yml
+apt_packages_server_install_extra:
+  - htop
+  - tmux
+```
+
+
+### apt_packages_desktop
+
+Manages apt packages for desktop devices.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `apt_packages_desktop_upgrade` | `true` | Run dist-upgrade before installing packages |
+| `apt_packages_desktop_install_default` | `[dconf-editor]` | Packages to install (opinionated defaults) |
+| `apt_packages_desktop_install_extra` | `[]` | Additional packages to install (user-defined) |
+| `apt_packages_desktop_remove_default` | `[gnome-initial-setup]` | Packages to remove (opinionated defaults) |
+| `apt_packages_desktop_remove_extra` | `[]` | Additional packages to remove (user-defined) |
 
 
 ### ubuntu_uutils_fix

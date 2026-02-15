@@ -1,0 +1,15 @@
+---
+# Whether to run dist-upgrade before installing packages
+apt_packages_server_upgrade: true
+
+# Packages to install on servers (opinionated defaults)
+apt_packages_server_install_default: []
+
+# Additional packages to install on servers (user-defined)
+apt_packages_server_install_extra: []
+
+# Packages to remove on servers (opinionated defaults)
+apt_packages_server_remove_default: []
+
+# Additional packages to remove on servers (user-defined)
+apt_packages_server_remove_extra: []

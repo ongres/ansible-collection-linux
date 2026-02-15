@@ -1,0 +1,17 @@
+---
+# Whether to run dist-upgrade before installing packages
+apt_packages_desktop_upgrade: true
+
+# Packages to install on desktops (opinionated defaults)
+apt_packages_desktop_install_default:
+  - dconf-editor
+
+# Additional packages to install on desktops (user-defined)
+apt_packages_desktop_install_extra: []
+
+# Packages to remove on desktops (opinionated defaults)
+apt_packages_desktop_remove_default:
+  - gnome-initial-setup
+
+# Additional packages to remove on desktops (user-defined)
+apt_packages_desktop_remove_extra: []
