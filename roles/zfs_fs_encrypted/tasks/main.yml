@@ -1,0 +1,119 @@
+---
+
+- name: Install ZFS utilities
+  ansible.builtin.apt:
+    name: zfsutils-linux
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Check if ZFS pool {{ zfs_fs_encrypted_pool }} exists
+  ansible.builtin.command: zpool list {{ zfs_fs_encrypted_pool }}
+  register: pool_check
+  failed_when: false
+  changed_when: false
+
+- name: Check if ZFS encrypted filesystem '{{ zfs_fs_encrypted_name }}' exists
+  ansible.builtin.command: zfs list {{ zfs_fs_encrypted_pool }}/{{ zfs_fs_encrypted_name }}
+  register: zfs_crypt_check
+  failed_when: false
+  changed_when: false
+  when: pool_check.rc == 0
+
+- name: Prompt for ZFS encryption password
+  ansible.builtin.pause:
+    prompt: "Enter encryption password for {{ zfs_fs_encrypted_pool }}/{{ zfs_fs_encrypted_name }}"
+    echo: false
+  register: zfs_password_prompt
+  when:
+    - pool_check.rc == 0
+    - zfs_crypt_check.rc != 0
+    - zfs_fs_encrypted_password is not defined
+
+- name: Confirm ZFS encryption password
+  ansible.builtin.pause:
+    prompt: "Confirm encryption password"
+    echo: false
+  register: zfs_password_confirm
+  when:
+    - pool_check.rc == 0
+    - zfs_crypt_check.rc != 0
+    - zfs_fs_encrypted_password is not defined
+
+- name: Verify passwords match
+  ansible.builtin.fail:
+    msg: "Passwords do not match"
+  when:
+    - pool_check.rc == 0
+    - zfs_crypt_check.rc != 0
+    - zfs_fs_encrypted_password is not defined
+    - zfs_password_prompt.user_input != zfs_password_confirm.user_input
+
+- name: Set encryption password from prompt
+  ansible.builtin.set_fact:
+    zfs_fs_encrypted_password: "{{ zfs_password_prompt.user_input }}"
+  when:
+    - pool_check.rc == 0
+    - zfs_crypt_check.rc != 0
+    - zfs_password_prompt.user_input is defined
+  no_log: true
+
+- name: Create ZFS encrypted filesystem '{{ zfs_fs_encrypted_name }}'
+  ansible.builtin.shell: |
+    echo "{{ zfs_fs_encrypted_password }}" | zfs create \
+      -o encryption=aes-256-gcm \
+      -o keylocation=prompt \
+      -o keyformat=passphrase \
+      -o mountpoint=none \
+      {{ zfs_fs_encrypted_pool }}/{{ zfs_fs_encrypted_name }}
+  when:
+    - pool_check.rc == 0
+    - zfs_crypt_check.rc != 0
+  no_log: true
+
+- name: Create encrypted child ZFS filesystems
+  community.general.zfs:
+    name: "{{ zfs_fs_encrypted_pool }}/{{ zfs_fs_encrypted_name }}/{{ item.name }}"
+    state: present
+    extra_zfs_properties:
+      mountpoint: "{{ item.mountpoint }}"
+  loop: "{{ zfs_fs_encrypted_children }}"
+  when:
+    - pool_check.rc == 0
+    - zfs_fs_encrypted_children | length > 0
+
+- name: Create ZFS key loading wrapper script
+  ansible.builtin.template:
+    src: zfs-load-key-wrapper.sh.j2
+    dest: /usr/local/bin/zfs-load-key-wrapper.sh
+    mode: '0755'
+
+- name: Create systemd service for ZFS key loading
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/zfs-load-key.service
+    content: |
+      [Unit]
+      Description=Load ZFS encryption keys
+      Before=zfs-mount.service
+      After=zfs-import.target systemd-ask-password-plymouth.path
+      DefaultDependencies=no
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/local/bin/zfs-load-key-wrapper.sh
+
+      [Install]
+      WantedBy=zfs-mount.service
+
+- name: Enable ZFS Load Key service and reload related ZFS services
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: yes
+    daemon_reload: yes
+  loop:
+    - zfs-import-cache.service
+    - zfs-import.target
+    - zfs-mount.service
+    - zfs.target
+    - zfs-load-key.service

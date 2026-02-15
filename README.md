@@ -37,6 +37,7 @@ collections:
 | `privileged_user` | Create an admin user with sudo and SSH access |
 | `zfs_pool` | Create a ZFS pool |
 | `zfs_fs_plain` | Create plain (non-encrypted) ZFS filesystems |
+| `zfs_fs_encrypted` | Create encrypted ZFS filesystems with systemd key loading |
 | `home_manager` | Install Nix Home Manager for a user |
 
 
@@ -189,6 +190,20 @@ zfs_fs_plain_children:
   - name: nix
     mountpoint: /nix
 ```
+
+
+### zfs_fs_encrypted
+
+Creates an encrypted parent ZFS filesystem and its children. If `zfs_fs_encrypted_password` is not provided, the role will interactively prompt for it.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `zfs_fs_encrypted_pool` | *(required)* | Name of the parent pool |
+| `zfs_fs_encrypted_name` | *(required)* | Name of the encrypted filesystem under the pool |
+| `zfs_fs_encrypted_children` | `[]` | List of `{name, mountpoint}` child filesystems |
+| `zfs_fs_encrypted_password` | *(prompted)* | Encryption passphrase (prompted if not set) |
+
+The role also installs a systemd service (`zfs-load-key.service`) that prompts for the encryption key at boot via `systemd-ask-password`.
 
 
 ### home_manager
