@@ -1,0 +1,28 @@
+---
+# Upgrade firmware using fwupdmgr (Linux Vendor Firmware Service)
+# Note: Laptops require a charger attached for firmware updates
+
+- name: Check if fwupdmgr is available
+  ansible.builtin.command: which fwupdmgr
+  register: fwupdmgr_check
+  changed_when: false
+  failed_when: false
+
+- name: Refresh firmware metadata from LVFS
+  ansible.builtin.command: fwupdmgr refresh --force
+  when: fwupdmgr_check.rc == 0
+  changed_when: true
+
+- name: Check for available firmware updates
+  ansible.builtin.command: fwupdmgr get-updates
+  when: fwupdmgr_check.rc == 0
+  register: fwupd_updates
+  changed_when: false
+  failed_when: false
+
+- name: Apply firmware updates
+  ansible.builtin.command: fwupdmgr update --assume-yes
+  when:
+    - fwupdmgr_check.rc == 0
+    - fwupd_updates.rc == 0
+  register: fwupd_result

@@ -30,6 +30,7 @@ collections:
 | Role | Purpose |
 |------|---------|
 | `ubuntu_uutils_fix` | Replace buggy uutils with GNU coreutils (Ubuntu 25.10+) |
+| `firmware_upgrade` | Update firmware via fwupdmgr (LVFS) |
 
 
 ## Usage
@@ -70,6 +71,13 @@ Every role has a matching playbook under `playbooks/`. Each playbook:
 ### ubuntu_uutils_fix
 
 No configurable variables. Automatically detects Ubuntu 25.10+ and replaces buggy uutils with GNU coreutils.
+
+
+### firmware_upgrade
+
+No configurable variables. Automatically detects if `fwupdmgr` is available and applies firmware updates.
+
+> **Note:** Laptops require a charger attached for firmware updates.
 
 
 ## Design Principles
