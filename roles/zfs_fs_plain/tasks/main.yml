@@ -1,0 +1,41 @@
+---
+
+- name: Install ZFS utilities
+  ansible.builtin.apt:
+    name: zfsutils-linux
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Check if ZFS pool {{ zfs_fs_plain_pool }} exists
+  ansible.builtin.command: zpool list {{ zfs_fs_plain_pool }}
+  register: pool_check
+  failed_when: false
+  changed_when: false
+
+- name: Check if ZFS plain filesystem '{{ zfs_fs_plain_name }}' exists
+  ansible.builtin.command: zfs list {{ zfs_fs_plain_pool }}/{{ zfs_fs_plain_name }}
+  register: zfs_plain_check
+  failed_when: false
+  changed_when: false
+  when: pool_check.rc == 0
+
+- name: Create ZFS plain filesystem '{{ zfs_fs_plain_name }}'
+  ansible.builtin.shell: |
+    zfs create \
+      -o mountpoint=none \
+      {{ zfs_fs_plain_pool }}/{{ zfs_fs_plain_name }}
+  when:
+    - pool_check.rc == 0
+    - zfs_plain_check.rc != 0
+
+- name: Create plain child ZFS filesystems
+  community.general.zfs:
+    name: "{{ zfs_fs_plain_pool }}/{{ zfs_fs_plain_name }}/{{ item.name }}"
+    state: present
+    extra_zfs_properties:
+      mountpoint: "{{ item.mountpoint }}"
+  loop: "{{ zfs_fs_plain_children }}"
+  when:
+    - pool_check.rc == 0
+    - zfs_fs_plain_children | length > 0

@@ -15,5 +15,6 @@ tags:
   - zfs
   - nix
   - provisioning
-dependencies: {}
+dependencies:
+  community.general: ">=5.0.0"
 repository: https://github.com/ongres/ansible-collection-linux

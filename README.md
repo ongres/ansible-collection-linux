@@ -9,6 +9,7 @@ Each role is a self-contained unit that can be cherry-picked per device. The col
 
 - Ansible >= 2.14
 - Target OS: Ubuntu 24.04+ (some roles are distribution-agnostic)
+- `community.general` >= 5.0.0 (for the `zfs` module, required by ZFS roles only)
 
 
 ## Installation
@@ -35,6 +36,7 @@ collections:
 | `firmware_upgrade` | Update firmware via fwupdmgr (LVFS) |
 | `privileged_user` | Create an admin user with sudo and SSH access |
 | `zfs_pool` | Create a ZFS pool |
+| `zfs_fs_plain` | Create plain (non-encrypted) ZFS filesystems |
 | `home_manager` | Install Nix Home Manager for a user |
 
 
@@ -165,6 +167,27 @@ zfs_pool_vdev_string: >-
   raidz2 /dev/sda /dev/sdb /dev/sdc /dev/sdd
   cache /dev/sde
   log mirror /dev/sdf /dev/sdg
+```
+
+
+### zfs_fs_plain
+
+Creates a plain (non-encrypted) parent ZFS filesystem and its children.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `zfs_fs_plain_pool` | *(required)* | Name of the parent pool |
+| `zfs_fs_plain_name` | *(required)* | Name of the plain filesystem under the pool |
+| `zfs_fs_plain_children` | `[]` | List of `{name, mountpoint}` child filesystems |
+
+Example:
+
+```yaml
+zfs_fs_plain_pool: zp0
+zfs_fs_plain_name: plain
+zfs_fs_plain_children:
+  - name: nix
+    mountpoint: /nix
 ```
 
 
