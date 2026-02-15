@@ -70,11 +70,11 @@ Or import into your own playbook:
 - import_playbook: ongres.linux.<role_name>
 ```
 
-To target a subset of hosts, pass `-e target=groupname`:
+To target a subset of hosts, use `--limit`:
 
 ```bash
 ansible-playbook -i inventory ongres.linux.<role_name> \
-  -e target=pcs -e "ansible_host=192.168.1.10"
+  --limit pcs -e "ansible_host=192.168.1.10"
 ```
 
 
@@ -82,7 +82,7 @@ ansible-playbook -i inventory ongres.linux.<role_name> \
 
 Every role has a matching playbook under `playbooks/`. Each playbook:
 
-- Uses `hosts: '{{ target | default("all") }}'` so consumers can narrow scope
+- Uses `hosts: all` — scope to specific hosts with `--limit` if needed
 - Sets `become: true` at the play level (individual role tasks do not escalate)
 - Sets no variables — all defaults come from the role's `defaults/main.yml`
 

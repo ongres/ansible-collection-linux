@@ -1,5 +1,5 @@
 ---
-- hosts: '{{ target | default("all") }}'
+- hosts: all
   become: true
   roles:
     - role: ongres.linux.apt_packages_server
