@@ -1,0 +1,28 @@
+---
+
+- name: Install ZFS utilities
+  ansible.builtin.apt:
+    name: zfsutils-linux
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Check if ZFS pool exists
+  ansible.builtin.command:
+    cmd: zpool list {{ zfs_pool_name }}
+  register: pool_exists
+  failed_when: false
+  changed_when: false
+
+- name: Create ZFS pool
+  ansible.builtin.command:
+    cmd: >-
+      zpool create
+      {% for key, value in zfs_pool_properties.items() if value is not none %}
+      -o {{ key }}={{ value }}
+      {% endfor %}
+      {% for key, value in zfs_pool_fs_properties.items() if value is not none %}
+      -O {{ key }}={{ value }}
+      {% endfor %}
+      {{ zfs_pool_name }} {{ zfs_pool_vdev_string }}
+  when: pool_exists.rc != 0

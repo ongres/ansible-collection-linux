@@ -1,0 +1,12 @@
+---
+zfs_pool_properties:
+  ashift: 12
+  autotrim: "on"
+
+zfs_pool_fs_properties:
+  mountpoint: none
+  acltype: posixacl
+  xattr: sa
+  compression: lz4
+  normalization: formD
+  relatime: "on"
