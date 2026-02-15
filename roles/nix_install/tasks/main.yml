@@ -1,0 +1,17 @@
+---
+- name: Validate architecture is supported
+  ansible.builtin.assert:
+    that:
+      - ansible_architecture in nix_install_checksums
+    fail_msg: >-
+      Unsupported architecture '{{ ansible_architecture }}'.
+      Supported: {{ nix_install_checksums.keys() | list | join(', ') }}
+
+- name: Install Nix via nix-install role
+  ansible.builtin.include_role:
+    name: nix-install
+  vars:
+    nix_version: "{{ nix_install_version }}"
+    installer_checksum: "{{ nix_install_checksums[ansible_architecture] }}"
+    config: "{{ nix_install_config }}"
+    nix_commands: "{{ nix_install_commands }}"

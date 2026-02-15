@@ -25,6 +25,19 @@ collections:
   - name: ongres.linux
 ```
 
+If you plan to use the `nix_install` role, you must also install the external [`nix-install`](https://github.com/danielrolls/nix-install) role it wraps (Ansible collections cannot declare dependencies on git-based roles):
+
+```yaml
+collections:
+  - name: ongres.linux
+
+roles:
+  - name: nix-install
+    src: https://github.com/danielrolls/nix-install.git
+    version: v3.44.0
+    scm: git
+```
+
 
 ## Roles
 
@@ -38,6 +51,7 @@ collections:
 | `zfs_pool` | Create a ZFS pool |
 | `zfs_fs_plain` | Create plain (non-encrypted) ZFS filesystems |
 | `zfs_fs_encrypted` | Create encrypted ZFS filesystems with systemd key loading |
+| `nix_install` | Install Nix package manager with sensible defaults |
 | `home_manager` | Install Nix Home Manager for a user |
 
 
@@ -82,6 +96,7 @@ Every role has a matching playbook under `playbooks/`. Each playbook:
 | `zfs_fs_plain.yml` | `zfs_fs_plain` |
 | `zfs_fs_encrypted.yml` | `zfs_fs_encrypted` |
 | `privileged_user.yml` | `privileged_user` |
+| `nix_install.yml` | `nix_install` |
 | `home_manager.yml` | `home_manager` |
 
 
@@ -218,6 +233,19 @@ Creates an encrypted parent ZFS filesystem and its children. If `zfs_fs_encrypte
 The role also installs a systemd service (`zfs-load-key.service`) that prompts for the encryption key at boot via `systemd-ask-password`.
 
 
+### nix_install
+
+Installs the [Nix](https://nixos.org/) package manager. Wraps the external [`nix-install`](https://github.com/danielrolls/nix-install) role with opinionated defaults (flakes, sandbox, caching). The user must include the external role in their `requirements.yml`.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `nix_install_version` | `2.33.3` | Nix version to install ([releases](https://releases.nixos.org/?prefix=nix/)) |
+| `nix_install_checksums` | `{x86_64: ..., aarch64: ...}` | SHA256 checksums per architecture (keys match `ansible_architecture`) |
+| `nix_install_nixpkgs_version` | `{{ home_manager_nixpkgs_version \| default('25.11') }}` | Nixpkgs channel version (syncs with `home_manager` by default) |
+| `nix_install_config` | *(see defaults)* | Contents of `/etc/nix/nix.conf` |
+| `nix_install_commands` | *(channel setup)* | Post-install commands to run |
+
+
 ### home_manager
 
 Installs [Nix Home Manager](https://nix-community.github.io/home-manager/) for a specific user.
@@ -227,7 +255,7 @@ Installs [Nix Home Manager](https://nix-community.github.io/home-manager/) for a
 | `home_manager_nixpkgs_version` | `25.11` | Nixpkgs channel version for Home Manager |
 | `home_manager_user` | *(required)* | Unix user to install Home Manager for |
 
-> **Prerequisite:** Nix must be installed before running this role. Use the external [`nix-install`](https://github.com/danielrolls/nix-install) role or install Nix manually.
+> **Prerequisite:** Nix must be installed before running this role. Use the `nix_install` role from this collection.
 
 
 ## Design Principles
@@ -237,7 +265,7 @@ Installs [Nix Home Manager](https://nix-community.github.io/home-manager/) for a
 3. **Role defaults are opinionated** (Ansible precedence level 2 — easily overridable from inventory, `group_vars`, or `-e`).
 4. **Playbooks set no variables.** All configuration comes from role defaults or the consumer.
 5. **One playbook per role** for maximum cherry-picking flexibility.
-6. **`nix-install` is not wrapped** in this collection. It remains an external dependency managed by the consumer.
+6. **[`nix-install`](https://github.com/danielrolls/nix-install) is wrapped** in the `nix_install` role with opinionated defaults. The consumer must still install the external role via `requirements.yml`.
 
 
 ## License
