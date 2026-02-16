@@ -30,7 +30,7 @@
     append: true
     create_home: "{{ _user.create_home | default(true) }}"
     home: "{{ _user.home | default('/home/' + _user.name) }}"
-    uid: "{{ _user.uid | default(omit) }}"
+    uid: "{{ _user.uid if _user.uid | default('') else omit }}"
     state: present
     update_password: on_create
 
