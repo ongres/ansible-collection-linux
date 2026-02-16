@@ -79,6 +79,7 @@ roles:
 | `apt_packages_server` | Install/remove apt packages for servers |
 | `apt_packages_desktop` | Install/remove apt packages for desktops |
 | `ubuntu_uutils_fix` | Replace buggy uutils with GNU coreutils (Ubuntu 25.10+) |
+| `ubuntu_typec_displayport_fix` | Load typec_displayport module for USB-C HDMI output |
 | `firmware_upgrade` | Update firmware via fwupdmgr (LVFS) |
 | `privileged_user` | Create privileged user(s) with sudo and SSH access |
 | `zfs_pool` | Create a ZFS pool |
@@ -124,6 +125,7 @@ Every role has a matching playbook under `playbooks/`. Each playbook:
 | `apt_packages_server.yml` | `apt_packages_server` |
 | `apt_packages_desktop.yml` | `apt_packages_desktop` |
 | `ubuntu_uutils_fix.yml` | `ubuntu_uutils_fix` |
+| `ubuntu_typec_displayport_fix.yml` | `ubuntu_typec_displayport_fix` |
 | `firmware_upgrade.yml` | `firmware_upgrade` |
 | `zfs_pool.yml` | `zfs_pool` |
 | `zfs_fs_plain.yml` | `zfs_fs_plain` |
@@ -174,6 +176,12 @@ Manages apt packages for desktop devices.
 ### ubuntu_uutils_fix
 
 No configurable variables. Automatically detects Ubuntu 25.10+ and replaces buggy uutils with GNU coreutils.
+
+
+### ubuntu_typec_displayport_fix
+
+No configurable variables. Ensures the `typec_displayport` kernel module is loaded at boot, fixing USB-C to HDMI/DisplayPort output on systems where the module is not auto-loaded (observed on Ubuntu 25.10+ on one device). Skips gracefully if the
+module is not available in the running kernel.
 
 
 ### firmware_upgrade

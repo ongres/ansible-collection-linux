@@ -1,0 +1,25 @@
+---
+# Workaround for USB-C HDMI/DisplayPort output not working on Ubuntu 25.10+
+# The typec_displayport module is not auto-loaded, breaking USB-C to HDMI adapters
+
+- name: Check if typec_displayport module is available
+  ansible.builtin.command:
+    cmd: modprobe -n typec_displayport
+  register: _typec_dp_check
+  changed_when: false
+  failed_when: false
+
+- name: Ensure typec_displayport module loads on boot
+  ansible.builtin.copy:
+    content: "typec_displayport\n"
+    dest: /etc/modules-load.d/typec-displayport.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: _typec_dp_check.rc == 0
+
+- name: Load typec_displayport module immediately
+  ansible.builtin.command:
+    cmd: modprobe typec_displayport
+  changed_when: true
+  when: _typec_dp_check.rc == 0
