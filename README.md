@@ -81,6 +81,7 @@ roles:
 | `ubuntu_uutils_fix` | Replace buggy uutils with GNU coreutils (Ubuntu 25.10+) |
 | `ubuntu_typec_displayport_fix` | Load typec_displayport module for USB-C HDMI output |
 | `firmware_upgrade` | Update firmware via fwupdmgr (LVFS) |
+| `sysctl` | Apply sysctl tunables with opinionated defaults |
 | `privileged_user` | Create privileged user(s) with sudo and SSH access |
 | `zfs_pool` | Create a ZFS pool |
 | `zfs_fs_plain` | Create plain (non-encrypted) ZFS filesystems |
@@ -127,6 +128,7 @@ Every role has a matching playbook under `playbooks/`. Each playbook:
 | `ubuntu_uutils_fix.yml` | `ubuntu_uutils_fix` |
 | `ubuntu_typec_displayport_fix.yml` | `ubuntu_typec_displayport_fix` |
 | `firmware_upgrade.yml` | `firmware_upgrade` |
+| `sysctl.yml` | `sysctl` |
 | `zfs_pool.yml` | `zfs_pool` |
 | `zfs_fs_plain.yml` | `zfs_fs_plain` |
 | `zfs_fs_encrypted.yml` | `zfs_fs_encrypted` |
@@ -189,6 +191,34 @@ module is not available in the running kernel.
 No configurable variables. Automatically detects if `fwupdmgr` is available and applies firmware updates.
 
 > **Note:** Laptops require a charger attached for firmware updates.
+
+
+### sysctl
+
+Applies kernel tunables via `/etc/sysctl.d/` and reloads them immediately.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `sysctl_default` | *(see below)* | Sysctl tunables to apply (opinionated defaults) |
+| `sysctl_extra` | `[]` | Additional tunables to apply (user-defined) |
+
+Each entry is a dict with `name` and `value` keys. The default includes:
+
+```yaml
+sysctl_default:
+  - name: fs.inotify.max_user_instances
+    value: "512"
+```
+
+This raises the inotify instance limit from the Linux default of 128, preventing "too many open files" errors with multi-node kind clusters, Docker workloads, IDEs, and file watchers.
+
+To add extra tunables without replacing the defaults, use `sysctl_extra`:
+
+```yaml
+sysctl_extra:
+  - name: fs.inotify.max_user_watches
+    value: "524288"
+```
 
 
 ### privileged_user

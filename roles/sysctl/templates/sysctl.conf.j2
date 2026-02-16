@@ -1,0 +1,4 @@
+# Managed by Ansible - DO NOT EDIT MANUALLY
+{% for item in sysctl_default + sysctl_extra %}
+{{ item.name }} = {{ item.value }}
+{% endfor %}

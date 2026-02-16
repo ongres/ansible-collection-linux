@@ -1,0 +1,11 @@
+---
+# Sysctl tunables applied by default (opinionated defaults)
+sysctl_default:
+  # Increase inotify max_user_instances from the Linux default of 128 to 512.
+  # Prevents "too many open files" errors with multi-node kind clusters,
+  # Docker-heavy workloads, IDEs, and file watchers.
+  - name: fs.inotify.max_user_instances
+    value: "512"
+
+# Additional sysctl tunables (user-defined)
+sysctl_extra: []
