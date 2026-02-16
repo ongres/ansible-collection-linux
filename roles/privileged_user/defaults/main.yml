@@ -1,4 +1,10 @@
 ---
+# List of privileged users to create (for multi-user servers)
+# Each entry supports: name, password, ssh_keys, shell, group, groups,
+# passwordless_sudo, home, create_home, uid
+# When empty, falls back to the scalar privileged_user_* variables below
+privileged_users: []
+
 # Username for the privileged user
 privileged_user_name: admin
 

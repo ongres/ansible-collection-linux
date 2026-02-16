@@ -7,62 +7,27 @@
     cache_valid_time: 3600
   when: ansible_facts['os_family'] == "Debian"
 
-- name: Install shell package if not bash
-  ansible.builtin.apt:
-    name: "{{ privileged_user_shell | basename }}"
-    state: present
-    update_cache: true
-    cache_valid_time: 3600
-  when: (privileged_user_shell | basename) not in ['bash', 'sh']
+- name: Build effective user list
+  ansible.builtin.set_fact:
+    _privileged_users: >-
+      {{
+        privileged_users if privileged_users | length > 0
+        else [{
+          'name': privileged_user_name,
+          'password': privileged_user_password,
+          'ssh_keys': privileged_user_ssh_keys,
+          'shell': privileged_user_shell,
+          'group': privileged_user_group,
+          'groups': privileged_user_groups,
+          'passwordless_sudo': privileged_user_passwordless_sudo,
+          'home': privileged_user_home,
+          'create_home': privileged_user_create_home,
+          'uid': privileged_user_uid,
+        }]
+      }}
 
-- name: Validate that password is set
-  ansible.builtin.assert:
-    that:
-      - privileged_user_password is defined
-      - privileged_user_password | length > 0
-    fail_msg: "privileged_user_password must be set to a hashed password"
-    success_msg: "Password validation passed"
-
-- name: Create primary group for privileged user
-  ansible.builtin.group:
-    name: "{{ privileged_user_group }}"
-    state: present
-
-- name: Create privileged user
-  ansible.builtin.user:
-    name: "{{ privileged_user_name }}"
-    password: "{{ privileged_user_password }}"
-    shell: "{{ privileged_user_shell }}"
-    group: "{{ privileged_user_group }}"
-    groups: "{{ privileged_user_groups }}"
-    append: true
-    create_home: "{{ privileged_user_create_home }}"
-    home: "{{ privileged_user_home }}"
-    uid: "{{ privileged_user_uid if privileged_user_uid else omit }}"
-    state: present
-    update_password: on_create  # Only set password on creation, not on updates
-
-- name: Ensure .ssh directory exists
-  ansible.builtin.file:
-    path: "{{ privileged_user_home }}/.ssh"
-    state: directory
-    owner: "{{ privileged_user_name }}"
-    group: "{{ privileged_user_group }}"
-    mode: '0700'
-
-- name: Add SSH authorized keys
-  ansible.builtin.authorized_key:
-    user: "{{ privileged_user_name }}"
-    key: "{{ item }}"
-    state: present
-  loop: "{{ privileged_user_ssh_keys if privileged_user_ssh_keys is iterable and privileged_user_ssh_keys is not string else [privileged_user_ssh_keys] }}"
-  when: privileged_user_ssh_keys | length > 0
-
-- name: Configure sudoers for privileged user
-  ansible.builtin.template:
-    src: sudoers.j2
-    dest: "/etc/sudoers.d/{{ privileged_user_name }}"
-    owner: root
-    group: root
-    mode: '0440'
-    validate: '/usr/sbin/visudo -cf %s'
+- name: Configure privileged users
+  ansible.builtin.include_tasks: user.yml
+  loop: "{{ _privileged_users }}"
+  loop_control:
+    loop_var: _user

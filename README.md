@@ -80,7 +80,7 @@ roles:
 | `apt_packages_desktop` | Install/remove apt packages for desktops |
 | `ubuntu_uutils_fix` | Replace buggy uutils with GNU coreutils (Ubuntu 25.10+) |
 | `firmware_upgrade` | Update firmware via fwupdmgr (LVFS) |
-| `privileged_user` | Create an admin user with sudo and SSH access |
+| `privileged_user` | Create privileged user(s) with sudo and SSH access |
 | `zfs_pool` | Create a ZFS pool |
 | `zfs_fs_plain` | Create plain (non-encrypted) ZFS filesystems |
 | `zfs_fs_encrypted` | Create encrypted ZFS filesystems with systemd key loading |
@@ -185,7 +185,49 @@ No configurable variables. Automatically detects if `fwupdmgr` is available and 
 
 ### privileged_user
 
-Creates a privileged user with sudo access and SSH keys.
+Creates one or more privileged users with sudo access and SSH keys. Supports two modes: a `privileged_users` list for multi-user servers, or scalar `privileged_user_*` variables for single-user devices. When `privileged_users` is empty (default), the role falls back to the scalar variables.
+
+
+#### Multi-user mode (`privileged_users` list)
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `privileged_users` | `[]` | List of user entries (when populated, scalar vars are ignored) |
+
+Each entry in the list supports:
+
+| Field | Required | Default | Description |
+|-------|----------|---------|-------------|
+| `name` | yes | — | Username |
+| `password` | yes | — | Hashed password (generate with `mkpasswd -m bcrypt -R 12`) |
+| `ssh_keys` | no | `[]` | SSH public key(s) for remote access |
+| `shell` | no | `/bin/bash` | User shell |
+| `group` | no | `{{ name }}` | Primary group |
+| `groups` | no | `[sudo]` | Additional groups |
+| `passwordless_sudo` | no | `false` | Allow passwordless sudo |
+| `home` | no | `/home/{{ name }}` | Home directory |
+| `create_home` | no | `true` | Create home directory if missing |
+| `uid` | no | *(system default)* | UID |
+
+Example:
+
+```yaml
+privileged_users:
+  - name: alice
+    password: "$2b$12$..."
+    ssh_keys:
+      - "ssh-ed25519 AAAA... alice@example.com"
+  - name: bob
+    password: "$2b$12$..."
+    ssh_keys:
+      - "ssh-ed25519 AAAA... bob@example.com"
+    passwordless_sudo: true
+```
+
+
+#### Single-user mode (scalar variables)
+
+When `privileged_users` is empty (default), the role creates a single user from the following scalar variables:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -200,7 +242,7 @@ Creates a privileged user with sudo access and SSH keys.
 | `privileged_user_create_home` | `true` | Create home directory if missing |
 | `privileged_user_uid` | `""` | UID (empty = system default) |
 
-> **Important:** `privileged_user_password` must be set. The role asserts this and fails with a clear message if it is empty. Provide it via inventory `group_vars`, ansible-vault, or `-e`.
+> **Important:** Each user's `password` must be set. The role asserts this and fails with a clear message if it is empty. Provide it via inventory `group_vars`, ansible-vault, or `-e`.
 
 
 ### zfs_pool

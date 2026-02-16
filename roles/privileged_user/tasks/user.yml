@@ -1,0 +1,60 @@
+---
+- name: Install shell package for {{ _user.name }}
+  ansible.builtin.apt:
+    name: "{{ (_user.shell | default('/bin/bash')) | basename }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: ((_user.shell | default('/bin/bash')) | basename) not in ['bash', 'sh']
+
+- name: Validate that password is set for {{ _user.name }}
+  ansible.builtin.assert:
+    that:
+      - _user.password is defined
+      - _user.password | length > 0
+    fail_msg: "Password must be set for user '{{ _user.name }}'"
+    success_msg: "Password validation passed for {{ _user.name }}"
+
+- name: Create primary group for {{ _user.name }}
+  ansible.builtin.group:
+    name: "{{ _user.group | default(_user.name) }}"
+    state: present
+
+- name: Create user {{ _user.name }}
+  ansible.builtin.user:
+    name: "{{ _user.name }}"
+    password: "{{ _user.password }}"
+    shell: "{{ _user.shell | default('/bin/bash') }}"
+    group: "{{ _user.group | default(_user.name) }}"
+    groups: "{{ _user.groups | default(['sudo']) }}"
+    append: true
+    create_home: "{{ _user.create_home | default(true) }}"
+    home: "{{ _user.home | default('/home/' + _user.name) }}"
+    uid: "{{ _user.uid | default(omit) }}"
+    state: present
+    update_password: on_create
+
+- name: Ensure .ssh directory exists for {{ _user.name }}
+  ansible.builtin.file:
+    path: "{{ _user.home | default('/home/' + _user.name) }}/.ssh"
+    state: directory
+    owner: "{{ _user.name }}"
+    group: "{{ _user.group | default(_user.name) }}"
+    mode: '0700'
+
+- name: Add SSH authorized keys for {{ _user.name }}
+  ansible.builtin.authorized_key:
+    user: "{{ _user.name }}"
+    key: "{{ item }}"
+    state: present
+  loop: "{{ _user.ssh_keys if _user.ssh_keys is iterable and _user.ssh_keys is not string else [_user.ssh_keys] }}"
+  when: (_user.ssh_keys | default([])) | length > 0
+
+- name: Configure sudoers for {{ _user.name }}
+  ansible.builtin.template:
+    src: sudoers.j2
+    dest: "/etc/sudoers.d/{{ _user.name }}"
+    owner: root
+    group: root
+    mode: '0440'
+    validate: '/usr/sbin/visudo -cf %s'
