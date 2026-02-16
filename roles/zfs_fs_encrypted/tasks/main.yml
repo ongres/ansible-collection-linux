@@ -93,18 +93,26 @@
     dest: /etc/systemd/system/zfs-load-key.service
     content: |
       [Unit]
-      Description=Load ZFS encryption keys
-      Before=zfs-mount.service
-      After=zfs-import.target systemd-ask-password-plymouth.path
       DefaultDependencies=no
+      Description=Load ZFS encryption keys for pool {{ zfs_fs_encrypted_pool }}/{{ zfs_fs_encrypted_name }}
+      Before=zfs-mount.service
+      After=zfs-import-scan.target
+      Requires=zfs-import-scan.service
+      After=zfs-volume-wait.service
+      Requires=systemd-ask-password-console.service
+      After=systemd-ask-password-console.service
+      {{ zfs_fs_encrypted_extra_unit }}
 
       [Service]
       Type=oneshot
       RemainAfterExit=yes
       ExecStart=/usr/local/bin/zfs-load-key-wrapper.sh
+      {{ zfs_fs_encrypted_extra_service }}
 
       [Install]
+      DefaultInstance={{ zfs_fs_encrypted_pool }}-{{ zfs_fs_encrypted_name }}
       WantedBy=zfs-mount.service
+      {{ zfs_fs_encrypted_extra_install }}
 
 - name: Enable ZFS Load Key service and reload related ZFS services
   ansible.builtin.systemd:

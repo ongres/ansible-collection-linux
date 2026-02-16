@@ -1,17 +1,31 @@
 #!/bin/bash
 
-set -e
+DATASET='{{ zfs_fs_encrypted_pool }}/{{ zfs_fs_encrypted_name }}'
+TRIES='{{ zfs_fs_encrypted_ask_password_tries }}'
+EXIT_CODE=0
+for TRY in $(seq 1 "$TRIES")
+do
+  # Check if key is already loaded
+  if zfs get -H -o value keystatus "$DATASET" | grep -qxF available
+  then
+    EXIT_CODE=0
+    break
+  fi
+  systemd-ask-password --id "$TRY" {{ zfs_fs_encrypted_ask_password_options }} \
+    "Enter passphrase for ZFS encrypted pool $DATASET ($TRY/$TRIES):" \
+    | /usr/sbin/zfs load-key -r "$DATASET"
+  EXIT_CODE=1
+done
 
-dataset="{{ zfs_fs_encrypted_pool }}/{{ zfs_fs_encrypted_name }}"
-
-# Check if key is already loaded
-if zfs get -H -o value keystatus "$dataset" 2>/dev/null | grep -q "^available$"; then
-  echo "Key already loaded for $dataset"
-  exit 0
+if [ "$EXIT_CODE" = 0 ]
+then
+  echo "Key loaded successfully"
+else
+  echo "Key not loaded, continuing boot"
+  if [ '{{ zfs_fs_encrypted_fail_if_not_loaded }}' != true ]
+  then
+    EXIT_CODE=0
+  fi
 fi
 
-systemd-ask-password "Enter passphrase for ZFS encryption:" |
-  /usr/sbin/zfs load-key -r "$dataset" \
-  && echo "Key loaded successfully" || echo "Key not loaded, continuing boot"
-
-exit 0
+exit "$EXIT_CODE"

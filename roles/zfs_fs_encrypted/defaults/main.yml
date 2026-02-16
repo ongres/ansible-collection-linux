@@ -1,2 +1,8 @@
 ---
 zfs_fs_encrypted_children: []
+zfs_fs_encrypted_ask_password_tries: 1
+zfs_fs_encrypted_fail_if_not_loaded: true
+zfs_fs_encrypted_ask_password_options: ""
+zfs_fs_encrypted_extra_unit: ""
+zfs_fs_encrypted_extra_service: ""
+zfs_fs_encrypted_extra_install: ""
