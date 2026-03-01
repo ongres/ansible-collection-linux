@@ -1,0 +1,6 @@
+---
+- name: Configure PGDG repository
+  ansible.builtin.include_tasks: repo.yml
+
+- name: Install and configure PostgreSQL
+  ansible.builtin.include_tasks: install.yml

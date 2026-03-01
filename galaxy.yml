@@ -6,15 +6,17 @@ authors:
   - OnGres <info@ongres.com>
 description: >-
   Ansible roles for Linux post-installation automation.
-  Apt packages, ZFS, user provisioning, firmware, Nix Home Manager.
+  Apt packages, PostgreSQL, ZFS, user provisioning, firmware, Nix Home Manager.
 license:
   - Apache-2.0
 tags:
   - linux
   - ubuntu
+  - postgresql
   - zfs
   - nix
   - provisioning
 dependencies:
   community.general: ">=5.0.0"
+  community.postgresql: ">=3.0.0"
 repository: https://github.com/ongres/ansible-collection-linux

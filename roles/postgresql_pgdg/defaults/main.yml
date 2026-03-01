@@ -1,0 +1,35 @@
+---
+# PostgreSQL version to install from PGDG
+postgresql_pgdg_version: "18"
+
+# Listen addresses (set to "*" to accept remote connections)
+postgresql_pgdg_listen_addresses: "*"
+
+# pg_hba.conf entries (opinionated defaults)
+postgresql_pgdg_hba_entries_default: []
+
+# Additional pg_hba.conf entries (user-defined)
+# Each entry: {type, database, user, address, method}
+# Example:
+#   - type: host
+#     database: all
+#     user: myapp
+#     address: "10.0.0.0/8"
+#     method: scram-sha-256
+postgresql_pgdg_hba_entries_extra: []
+
+# PostgreSQL users to create
+# Each entry: {name, password} and optional role_attr_flags
+# Example:
+#   - name: myapp
+#     password: "changeme"
+#     role_attr_flags: CREATEDB
+postgresql_pgdg_users: []
+
+# PGDG repository
+postgresql_pgdg_gpg_key_url: "https://www.postgresql.org/media/keys/ACCC4CF8.asc"
+postgresql_pgdg_keyring_path: "/usr/share/keyrings/pgdg-archive-keyring.gpg"
+postgresql_pgdg_repo: >-
+  deb [signed-by=/usr/share/keyrings/pgdg-archive-keyring.gpg]
+  https://apt.postgresql.org/pub/repos/apt
+  {{ ansible_distribution_release }}-pgdg main

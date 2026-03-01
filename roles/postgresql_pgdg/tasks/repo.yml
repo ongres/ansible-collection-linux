@@ -1,0 +1,18 @@
+---
+- name: Download PGDG GPG key
+  ansible.builtin.get_url:
+    url: "{{ postgresql_pgdg_gpg_key_url }}"
+    dest: /tmp/pgdg.asc
+    mode: "0644"
+
+- name: Dearmor PGDG GPG key
+  ansible.builtin.command:
+    cmd: gpg --dearmor -o {{ postgresql_pgdg_keyring_path }} /tmp/pgdg.asc
+    creates: "{{ postgresql_pgdg_keyring_path }}"
+
+- name: Add PGDG APT repository
+  ansible.builtin.apt_repository:
+    repo: "{{ postgresql_pgdg_repo }}"
+    state: present
+    filename: pgdg
+    update_cache: true

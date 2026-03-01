@@ -10,6 +10,7 @@ Each role is a self-contained unit that can be cherry-picked per device. The col
 - Ansible >= 2.14
 - Target OS: Ubuntu 24.04+ (some roles are distribution-agnostic)
 - `community.general` >= 5.0.0 (for the `zfs` module, required by ZFS roles only)
+- `community.postgresql` >= 3.0.0 (for the `postgresql_pgdg` role only)
 
 
 ## Installation
@@ -83,6 +84,7 @@ roles:
 | `firmware_upgrade` | Update firmware via fwupdmgr (LVFS) |
 | `sysctl` | Apply sysctl tunables with opinionated defaults |
 | `privileged_user` | Create privileged user(s) with sudo and SSH access |
+| `postgresql_pgdg` | Install PostgreSQL from PGDG repositories with pg_hba and user management |
 | `zfs_pool` | Create a ZFS pool |
 | `zfs_fs_plain` | Create plain (non-encrypted) ZFS filesystems |
 | `zfs_fs_encrypted` | Create encrypted ZFS filesystems with systemd key loading |
@@ -133,6 +135,7 @@ Every role has a matching playbook under `playbooks/`. Each playbook:
 | `zfs_fs_plain.yml` | `zfs_fs_plain` |
 | `zfs_fs_encrypted.yml` | `zfs_fs_encrypted` |
 | `privileged_user.yml` | `privileged_user` |
+| `postgresql_pgdg.yml` | `postgresql_pgdg` |
 | `nix_install.yml` | `nix_install` |
 | `home_manager.yml` | `home_manager` |
 
@@ -281,6 +284,42 @@ When `privileged_users` is empty (default), the role creates a single user from 
 | `privileged_user_uid` | `""` | UID (empty = system default) |
 
 > **Important:** Each user's `password` must be set. The role asserts this and fails with a clear message if it is empty. Provide it via inventory `group_vars`, ansible-vault, or `-e`.
+
+
+### postgresql_pgdg
+
+Installs PostgreSQL from the [PGDG APT repository](https://www.postgresql.org/download/linux/ubuntu/), configures `listen_addresses` and `pg_hba.conf`, and creates database users.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `postgresql_pgdg_version` | `"18"` | PostgreSQL major version to install |
+| `postgresql_pgdg_listen_addresses` | `"*"` | `listen_addresses` in postgresql.conf |
+| `postgresql_pgdg_hba_entries_default` | `[]` | pg_hba.conf entries (opinionated defaults) |
+| `postgresql_pgdg_hba_entries_extra` | `[]` | Additional pg_hba.conf entries (user-defined) |
+| `postgresql_pgdg_users` | `[]` | PostgreSQL users to create |
+| `postgresql_pgdg_gpg_key_url` | *(PGDG key URL)* | PGDG GPG key URL |
+| `postgresql_pgdg_keyring_path` | `"/usr/share/keyrings/pgdg-archive-keyring.gpg"` | Path for the dearmored keyring |
+| `postgresql_pgdg_repo` | *(PGDG apt line)* | APT repository line (uses `ansible_distribution_release`) |
+
+Each `postgresql_pgdg_hba_entries_*` entry is a dict with `type`, `database`, `user`, `address`, and `method` keys:
+
+```yaml
+postgresql_pgdg_hba_entries_extra:
+  - type: host
+    database: all
+    user: myapp
+    address: "10.0.0.0/8"
+    method: scram-sha-256
+```
+
+Each `postgresql_pgdg_users` entry has `name`, `password`, and an optional `role_attr_flags`:
+
+```yaml
+postgresql_pgdg_users:
+  - name: myapp
+    password: "changeme"
+    role_attr_flags: CREATEDB
+```
 
 
 ### zfs_pool
