@@ -85,6 +85,7 @@ roles:
 | `sysctl` | Apply sysctl tunables with opinionated defaults |
 | `privileged_user` | Create privileged user(s) with sudo and SSH access |
 | `postgresql_pgdg` | Install PostgreSQL from PGDG repositories with pg_hba and user management |
+| `odoo` | Install Odoo from the official Nightly repository with templated configuration |
 | `tailscale` | Install Tailscale and optionally join a tailnet with an auth key |
 | `zfs_pool` | Create a ZFS pool |
 | `zfs_fs_plain` | Create plain (non-encrypted) ZFS filesystems |
@@ -137,6 +138,7 @@ Every role has a matching playbook under `playbooks/`. Each playbook:
 | `zfs_fs_encrypted.yml` | `zfs_fs_encrypted` |
 | `privileged_user.yml` | `privileged_user` |
 | `postgresql_pgdg.yml` | `postgresql_pgdg` |
+| `odoo.yml` | `odoo` |
 | `tailscale.yml` | `tailscale` |
 | `nix_install.yml` | `nix_install` |
 | `home_manager.yml` | `home_manager` |
@@ -322,6 +324,38 @@ postgresql_pgdg_users:
     password: "changeme"
     role_attr_flags: CREATEDB
 ```
+
+
+### odoo
+
+Installs [Odoo](https://www.odoo.com/) from the official [Nightly APT repository](https://nightly.odoo.com/), deploys a templated `odoo.conf`, and manages the systemd service.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `odoo_version` | `"18.0"` | Odoo version to install |
+| `odoo_admin_passwd` | `""` | Admin password for the database management web UI |
+| `odoo_db_host` | `"localhost"` | Database host |
+| `odoo_db_port` | `5432` | Database port |
+| `odoo_db_user` | `"odoo"` | Database user |
+| `odoo_db_password` | `""` | Database password |
+| `odoo_log_path` | `"/var/log/odoo/odoo-server.log"` | Log file path |
+| `odoo_default_productivity_apps` | `true` | Enable integrated productivity apps |
+| `odoo_config_extra` | `{}` | Additional `odoo.conf` options as key-value pairs |
+| `odoo_config_path` | `"/etc/odoo/odoo.conf"` | Path to the Odoo configuration file |
+| `odoo_gpg_key_url` | *(Odoo key URL)* | GPG key URL for the Nightly repository |
+| `odoo_gpg_keyring_path` | `"/usr/share/keyrings/odoo-archive-keyring.gpg"` | Path for the dearmored keyring |
+| `odoo_repo` | *(Odoo apt line)* | APT repository line (uses `odoo_version`) |
+
+Use `odoo_config_extra` to append arbitrary settings to `odoo.conf` without modifying the template:
+
+```yaml
+odoo_config_extra:
+  list_db: "False"
+  db_maxconn: "64"
+  workers: "4"
+```
+
+> **Prerequisite:** Odoo requires a PostgreSQL database. Use the `postgresql_pgdg` role from this collection to set it up, or point `odoo_db_host` to an existing instance.
 
 
 ### tailscale

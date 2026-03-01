@@ -1,0 +1,36 @@
+---
+# Odoo version to install from Nightly repository
+odoo_version: "18.0"
+
+# Credentials — must be provided by the consumer (e.g. via inventory, group_vars, or -e)
+# odoo_admin_passwd: ""
+# odoo_db_password: ""
+
+# Database connection
+odoo_db_host: "localhost"
+odoo_db_port: 5432
+odoo_db_user: "odoo"
+
+# Log file path
+odoo_log_path: "/var/log/odoo/odoo-server.log"
+
+# Enable integrated productivity apps by default
+odoo_default_productivity_apps: true
+
+# Additional odoo.conf options (key-value pairs appended to [options])
+# Example:
+#   odoo_config_extra:
+#     list_db: "False"
+#     db_maxconn: "64"
+#     workers: "4"
+odoo_config_extra: {}
+
+# Odoo config file path
+odoo_config_path: "/etc/odoo/odoo.conf"
+
+# Odoo APT repository
+odoo_gpg_key_url: "https://nightly.odoo.com/odoo.key"
+odoo_gpg_keyring_path: "/usr/share/keyrings/odoo-archive-keyring.gpg"
+odoo_repo: >-
+  deb [signed-by=/usr/share/keyrings/odoo-archive-keyring.gpg]
+  https://nightly.odoo.com/{{ odoo_version }}/nightly/deb/ ./

@@ -1,0 +1,25 @@
+---
+- name: Install Odoo
+  ansible.builtin.apt:
+    name:
+      - odoo
+      - wkhtmltopdf
+      - acl
+    state: present
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+
+- name: Deploy odoo.conf
+  ansible.builtin.template:
+    src: odoo.conf.j2
+    dest: "{{ odoo_config_path }}"
+    owner: odoo
+    group: odoo
+    mode: "0640"
+  notify: Restart odoo
+
+- name: Ensure Odoo service is started and enabled
+  ansible.builtin.service:
+    name: odoo
+    state: started
+    enabled: true
