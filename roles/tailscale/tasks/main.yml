@@ -1,0 +1,6 @@
+---
+- name: Configure Tailscale repository
+  ansible.builtin.include_tasks: repo.yml
+
+- name: Install and configure Tailscale
+  ansible.builtin.include_tasks: install.yml

@@ -85,6 +85,7 @@ roles:
 | `sysctl` | Apply sysctl tunables with opinionated defaults |
 | `privileged_user` | Create privileged user(s) with sudo and SSH access |
 | `postgresql_pgdg` | Install PostgreSQL from PGDG repositories with pg_hba and user management |
+| `tailscale` | Install Tailscale and optionally join a tailnet with an auth key |
 | `zfs_pool` | Create a ZFS pool |
 | `zfs_fs_plain` | Create plain (non-encrypted) ZFS filesystems |
 | `zfs_fs_encrypted` | Create encrypted ZFS filesystems with systemd key loading |
@@ -136,6 +137,7 @@ Every role has a matching playbook under `playbooks/`. Each playbook:
 | `zfs_fs_encrypted.yml` | `zfs_fs_encrypted` |
 | `privileged_user.yml` | `privileged_user` |
 | `postgresql_pgdg.yml` | `postgresql_pgdg` |
+| `tailscale.yml` | `tailscale` |
 | `nix_install.yml` | `nix_install` |
 | `home_manager.yml` | `home_manager` |
 
@@ -320,6 +322,29 @@ postgresql_pgdg_users:
     password: "changeme"
     role_attr_flags: CREATEDB
 ```
+
+
+### tailscale
+
+Installs [Tailscale](https://tailscale.com/) from the official apt repository and optionally joins a tailnet using an auth key for unattended setup.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `tailscale_authkey` | `""` | Auth key for unattended join (pass via `-e` at runtime) |
+| `tailscale_up_args` | `""` | Extra arguments passed to `tailscale up` (e.g. `"--advertise-routes=10.0.0.0/24"`) |
+| `tailscale_gpg_key_url` | *(Tailscale key URL)* | GPG key URL (uses `ansible_distribution_release`) |
+| `tailscale_gpg_keyring_path` | `"/usr/share/keyrings/tailscale-archive-keyring.gpg"` | Path for the GPG keyring |
+| `tailscale_repo` | *(Tailscale apt line)* | APT repository line (uses `ansible_distribution_release`) |
+
+If `tailscale_authkey` is empty, the role installs and starts the daemon but does not join a tailnet — you can run `tailscale up` manually afterwards. If provided, the role joins the tailnet idempotently (skips if already connected).
+
+Auth keys expire after a maximum of 90 days, so they are best passed at runtime via `-e` rather than committed to a repository:
+
+```bash
+ansible-playbook playbook.yml -e tailscale_authkey=tskey-auth-XXXXX...
+```
+
+To generate an auth key, go to the [Tailscale admin console](https://login.tailscale.com/admin/settings/keys), click **Generate auth key**, and select **one-off** + **pre-approved**. Once the device connects, you can [disable node key expiry](https://tailscale.com/kb/1028/key-expiry) from the [Machines](https://login.tailscale.com/admin/machines) page so it stays connected indefinitely.
 
 
 ### zfs_pool

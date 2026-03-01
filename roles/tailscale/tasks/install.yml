@@ -1,0 +1,27 @@
+---
+- name: Install Tailscale
+  ansible.builtin.apt:
+    name: tailscale
+    state: present
+
+- name: Enable and start tailscaled
+  ansible.builtin.service:
+    name: tailscaled
+    state: started
+    enabled: true
+
+- name: Check Tailscale status
+  ansible.builtin.command:
+    cmd: tailscale status --json
+  register: _tailscale_status
+  changed_when: false
+  failed_when: false
+
+- name: Join tailnet with auth key
+  ansible.builtin.command:
+    cmd: "tailscale up --auth-key={{ tailscale_authkey }} {{ tailscale_up_args }}"
+  when:
+    - tailscale_authkey | length > 0
+    - (_tailscale_status.rc != 0) or ((_tailscale_status.stdout | from_json).BackendState | default('') != 'Running')
+  changed_when: true
+  no_log: true

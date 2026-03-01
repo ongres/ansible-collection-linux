@@ -6,13 +6,14 @@ authors:
   - OnGres <info@ongres.com>
 description: >-
   Ansible roles for Linux post-installation automation.
-  Apt packages, PostgreSQL, ZFS, user provisioning, firmware, Nix Home Manager.
+  Apt packages, PostgreSQL, Tailscale, ZFS, user provisioning, firmware, Nix Home Manager.
 license:
   - Apache-2.0
 tags:
   - linux
   - ubuntu
   - postgresql
+  - tailscale
   - zfs
   - nix
   - provisioning
