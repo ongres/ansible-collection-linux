@@ -25,11 +25,3 @@ postgresql_pgdg_hba_entries_extra: []
 #     password: "changeme"
 #     role_attr_flags: CREATEDB
 postgresql_pgdg_users: []
-
-# PGDG repository
-postgresql_pgdg_gpg_key_url: "https://www.postgresql.org/media/keys/ACCC4CF8.asc"
-postgresql_pgdg_keyring_path: "/usr/share/keyrings/pgdg-archive-keyring.gpg"
-postgresql_pgdg_repo: >-
-  deb [signed-by=/usr/share/keyrings/pgdg-archive-keyring.gpg]
-  https://apt.postgresql.org/pub/repos/apt
-  {{ ansible_distribution_release }}-pgdg main

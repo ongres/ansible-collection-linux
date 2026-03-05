@@ -5,11 +5,3 @@ tailscale_authkey: ""
 
 # Extra arguments passed to `tailscale up` (e.g. "--advertise-routes=10.0.0.0/24 --accept-dns=false")
 tailscale_up_args: ""
-
-# Tailscale APT repository
-tailscale_gpg_key_url: "https://pkgs.tailscale.com/stable/ubuntu/{{ ansible_distribution_release }}.noarmor.gpg"
-tailscale_gpg_keyring_path: "/usr/share/keyrings/tailscale-archive-keyring.gpg"
-tailscale_repo: >-
-  deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg]
-  https://pkgs.tailscale.com/stable/ubuntu
-  {{ ansible_distribution_release }} main

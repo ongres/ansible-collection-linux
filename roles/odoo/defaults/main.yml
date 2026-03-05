@@ -27,10 +27,3 @@ odoo_config_extra: {}
 
 # Odoo config file path
 odoo_config_path: "/etc/odoo/odoo.conf"
-
-# Odoo APT repository
-odoo_gpg_key_url: "https://nightly.odoo.com/odoo.key"
-odoo_gpg_keyring_path: "/usr/share/keyrings/odoo-archive-keyring.gpg"
-odoo_repo: >-
-  deb [signed-by=/usr/share/keyrings/odoo-archive-keyring.gpg]
-  https://nightly.odoo.com/{{ odoo_version }}/nightly/deb/ ./
