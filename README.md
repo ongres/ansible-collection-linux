@@ -77,6 +77,7 @@ roles:
 
 | Role | Purpose |
 |------|---------|
+| `apt_repo` | Configure third-party APT repositories from a built-in catalog or custom entries |
 | `apt_packages_server` | Install/remove apt packages for servers |
 | `apt_packages_desktop` | Install/remove apt packages for desktops |
 | `ubuntu_uutils_fix` | Replace buggy uutils with GNU coreutils (Ubuntu 25.10+) |
@@ -90,6 +91,7 @@ roles:
 | `zfs_pool` | Create a ZFS pool |
 | `zfs_fs_plain` | Create plain (non-encrypted) ZFS filesystems |
 | `zfs_fs_encrypted` | Create encrypted ZFS filesystems with systemd key loading |
+| `gws` | Install [Google Workspace CLI](https://github.com/googleworkspace/cli) from GitHub Releases |
 | `nix_install` | Install Nix package manager with sensible defaults |
 | `home_manager` | Install Nix Home Manager for a user |
 
@@ -127,6 +129,7 @@ Every role has a matching playbook under `playbooks/`. Each playbook:
 
 | Playbook | Role |
 |----------|------|
+| `apt_repo.yml` | `apt_repo` |
 | `apt_packages_server.yml` | `apt_packages_server` |
 | `apt_packages_desktop.yml` | `apt_packages_desktop` |
 | `ubuntu_uutils_fix.yml` | `ubuntu_uutils_fix` |
@@ -140,11 +143,49 @@ Every role has a matching playbook under `playbooks/`. Each playbook:
 | `postgresql_pgdg.yml` | `postgresql_pgdg` |
 | `odoo.yml` | `odoo` |
 | `tailscale.yml` | `tailscale` |
+| `gws.yml` | `gws` |
 | `nix_install.yml` | `nix_install` |
 | `home_manager.yml` | `home_manager` |
 
 
 ## Role Variables
+
+
+### apt_repo
+
+Configures third-party APT repositories. Ships a built-in catalog of well-known repositories so consumers only need to list names. Also used internally by the `postgresql_pgdg`, `odoo`, and `tailscale` roles.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `apt_repos_enable` | `[]` | List of catalog entries to enable (e.g. `["gh-cli", "tailscale"]`) |
+| `apt_repos_custom` | `[]` | Custom repo entries not in the catalog (see below) |
+
+Available catalog entries: `gh-cli`, `tailscale`, `postgresql-pgdg`, `odoo`.
+
+Each `apt_repos_custom` entry is a dict with `name`, `gpg_key_url`, `gpg_keyring_path`, `dearmor` (bool), and `repo`:
+
+```yaml
+apt_repos_custom:
+  - name: my-repo
+    gpg_key_url: "https://example.com/key.gpg"
+    gpg_keyring_path: "/usr/share/keyrings/my-repo.gpg"
+    dearmor: false
+    repo: "deb [signed-by=/usr/share/keyrings/my-repo.gpg] https://example.com/apt stable main"
+```
+
+To install software from a catalog repo (e.g. `gh`), combine `apt_repo` with `apt_packages_server`:
+
+```yaml
+roles:
+  - role: apt_repo
+    vars:
+      apt_repos_enable:
+        - gh-cli
+  - role: apt_packages_server
+    vars:
+      apt_packages_server_install_extra:
+        - gh
+```
 
 
 ### apt_packages_server
@@ -292,7 +333,7 @@ When `privileged_users` is empty (default), the role creates a single user from 
 
 ### postgresql_pgdg
 
-Installs PostgreSQL from the [PGDG APT repository](https://www.postgresql.org/download/linux/ubuntu/), configures `listen_addresses` and `pg_hba.conf`, and creates database users.
+Installs PostgreSQL from the [PGDG APT repository](https://www.postgresql.org/download/linux/ubuntu/), configures `listen_addresses` and `pg_hba.conf`, and creates database users. Repository setup is handled internally via the `apt_repo` role.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -301,9 +342,6 @@ Installs PostgreSQL from the [PGDG APT repository](https://www.postgresql.org/do
 | `postgresql_pgdg_hba_entries_default` | `[]` | pg_hba.conf entries (opinionated defaults) |
 | `postgresql_pgdg_hba_entries_extra` | `[]` | Additional pg_hba.conf entries (user-defined) |
 | `postgresql_pgdg_users` | `[]` | PostgreSQL users to create |
-| `postgresql_pgdg_gpg_key_url` | *(PGDG key URL)* | PGDG GPG key URL |
-| `postgresql_pgdg_keyring_path` | `"/usr/share/keyrings/pgdg-archive-keyring.gpg"` | Path for the dearmored keyring |
-| `postgresql_pgdg_repo` | *(PGDG apt line)* | APT repository line (uses `ansible_distribution_release`) |
 
 Each `postgresql_pgdg_hba_entries_*` entry is a dict with `type`, `database`, `user`, `address`, and `method` keys:
 
@@ -328,7 +366,7 @@ postgresql_pgdg_users:
 
 ### odoo
 
-Installs [Odoo](https://www.odoo.com/) from the official [Nightly APT repository](https://nightly.odoo.com/), deploys a templated `odoo.conf`, and manages the systemd service.
+Installs [Odoo](https://www.odoo.com/) from the official [Nightly APT repository](https://nightly.odoo.com/), deploys a templated `odoo.conf`, and manages the systemd service. Repository setup is handled internally via the `apt_repo` role.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -342,9 +380,6 @@ Installs [Odoo](https://www.odoo.com/) from the official [Nightly APT repository
 | `odoo_default_productivity_apps` | `true` | Enable integrated productivity apps |
 | `odoo_config_extra` | `{}` | Additional `odoo.conf` options as key-value pairs |
 | `odoo_config_path` | `"/etc/odoo/odoo.conf"` | Path to the Odoo configuration file |
-| `odoo_gpg_key_url` | *(Odoo key URL)* | GPG key URL for the Nightly repository |
-| `odoo_gpg_keyring_path` | `"/usr/share/keyrings/odoo-archive-keyring.gpg"` | Path for the dearmored keyring |
-| `odoo_repo` | *(Odoo apt line)* | APT repository line (uses `odoo_version`) |
 
 Use `odoo_config_extra` to append arbitrary settings to `odoo.conf` without modifying the template:
 
@@ -360,15 +395,12 @@ odoo_config_extra:
 
 ### tailscale
 
-Installs [Tailscale](https://tailscale.com/) from the official apt repository and optionally joins a tailnet using an auth key for unattended setup.
+Installs [Tailscale](https://tailscale.com/) from the official apt repository and optionally joins a tailnet using an auth key for unattended setup. Repository setup is handled internally via the `apt_repo` role.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `tailscale_authkey` | `""` | Auth key for unattended join (pass via `-e` at runtime) |
 | `tailscale_up_args` | `""` | Extra arguments passed to `tailscale up` (e.g. `"--advertise-routes=10.0.0.0/24"`) |
-| `tailscale_gpg_key_url` | *(Tailscale key URL)* | GPG key URL (uses `ansible_distribution_release`) |
-| `tailscale_gpg_keyring_path` | `"/usr/share/keyrings/tailscale-archive-keyring.gpg"` | Path for the GPG keyring |
-| `tailscale_repo` | *(Tailscale apt line)* | APT repository line (uses `ansible_distribution_release`) |
 
 If `tailscale_authkey` is empty, the role installs and starts the daemon but does not join a tailnet — you can run `tailscale up` manually afterwards. If provided, the role joins the tailnet idempotently (skips if already connected).
 
@@ -461,6 +493,18 @@ zfs_fs_encrypted_extra_service: |-
 zfs_fs_encrypted_extra_install: |-
   RequiredBy=sysroot.mount
 ```
+
+
+### gws
+
+Installs the [Google Workspace CLI](https://github.com/googleworkspace/cli) (`gws`) from GitHub Releases. Downloads a pre-built binary — no Node.js or npm required.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `gws_version` | `"0.4.4"` | Version to install |
+| `gws_install_dir` | `"/usr/local/bin"` | Installation directory |
+
+The role is idempotent: it checks the installed version and only downloads when it differs from `gws_version`. Bump the version variable and re-run to upgrade.
 
 
 ### nix_install
