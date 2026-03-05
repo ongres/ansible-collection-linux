@@ -1,0 +1,6 @@
+---
+# Google Workspace CLI version to install
+gws_version: "0.4.4"
+
+# Installation path
+gws_install_dir: "/usr/local/bin"

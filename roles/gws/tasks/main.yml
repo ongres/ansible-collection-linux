@@ -1,0 +1,31 @@
+---
+- name: Check installed gws version
+  ansible.builtin.command:
+    cmd: "{{ gws_install_dir }}/gws --version"
+  register: _gws_installed
+  changed_when: false
+  failed_when: false
+
+- name: Install gws {{ gws_version }}
+  when: _gws_installed.stdout | default('') is not search(gws_version)
+  block:
+    - name: Download gws {{ gws_version }}
+      ansible.builtin.get_url:
+        url: "{{ _gws_download_url }}"
+        dest: "/tmp/{{ _gws_tarball }}"
+        mode: "0644"
+
+    - name: Extract gws binary
+      ansible.builtin.unarchive:
+        src: "/tmp/{{ _gws_tarball }}"
+        dest: "{{ gws_install_dir }}"
+        remote_src: true
+        extra_opts:
+          - "--strip-components=1"
+          - "gws-{{ _gws_arch }}/gws"
+        mode: "0755"
+
+    - name: Clean up tarball
+      ansible.builtin.file:
+        path: "/tmp/{{ _gws_tarball }}"
+        state: absent
