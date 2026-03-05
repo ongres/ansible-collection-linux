@@ -1,0 +1,19 @@
+---
+- name: "{{ _repo.name }} | Download GPG key"
+  ansible.builtin.get_url:
+    url: "{{ _repo.gpg_key_url }}"
+    dest: "{{ _repo.dearmor | ternary('/tmp/' + _repo.name + '.asc', _repo.gpg_keyring_path) }}"
+    mode: "0644"
+
+- name: "{{ _repo.name }} | Dearmor GPG key"
+  ansible.builtin.command:
+    cmd: "gpg --dearmor -o {{ _repo.gpg_keyring_path }} /tmp/{{ _repo.name }}.asc"
+    creates: "{{ _repo.gpg_keyring_path }}"
+  when: _repo.dearmor
+
+- name: "{{ _repo.name }} | Add APT repository"
+  ansible.builtin.apt_repository:
+    repo: "{{ _repo.repo }}"
+    state: present
+    filename: "{{ _repo.name }}"
+    update_cache: true

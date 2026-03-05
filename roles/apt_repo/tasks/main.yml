@@ -1,0 +1,14 @@
+---
+- name: Configure catalog repositories
+  ansible.builtin.include_tasks: repo.yml
+  loop: "{{ apt_repos_enable }}"
+  loop_control:
+    loop_var: _repo_name
+  vars:
+    _repo: "{{ apt_repos_catalog[_repo_name] | combine({'name': _repo_name}) }}"
+
+- name: Configure custom repositories
+  ansible.builtin.include_tasks: repo.yml
+  loop: "{{ apt_repos_custom }}"
+  loop_control:
+    loop_var: _repo

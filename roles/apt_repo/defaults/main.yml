@@ -1,0 +1,17 @@
+---
+# Repos to enable from the built-in catalog (see vars/main.yml for available names)
+# Example:
+#   apt_repos_enable:
+#     - gh-cli
+#     - tailscale
+apt_repos_enable: []
+
+# Custom repos not in the catalog
+# Example:
+#   apt_repos_custom:
+#     - name: my-repo
+#       gpg_key_url: "https://example.com/key.gpg"
+#       gpg_keyring_path: "/usr/share/keyrings/my-repo-keyring.gpg"
+#       dearmor: false
+#       repo: "deb [signed-by=/usr/share/keyrings/my-repo-keyring.gpg] https://example.com/apt stable main"
+apt_repos_custom: []

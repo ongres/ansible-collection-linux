@@ -1,0 +1,39 @@
+---
+# Built-in catalog of well-known APT repositories.
+# Users select from this catalog via apt_repos_enable.
+# Each entry needs: gpg_key_url, gpg_keyring_path, dearmor, repo, and optionally filename.
+apt_repos_catalog:
+  gh-cli:
+    gpg_key_url: "https://cli.github.com/packages/githubcli-archive-keyring.gpg"
+    gpg_keyring_path: "/etc/apt/keyrings/githubcli-archive-keyring.gpg"
+    dearmor: false
+    repo: >-
+      deb [arch={{ ansible_architecture | regex_replace('x86_64', 'amd64') }}
+      signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg]
+      https://cli.github.com/packages stable main
+
+  tailscale:
+    gpg_key_url: "https://pkgs.tailscale.com/stable/ubuntu/{{ ansible_distribution_release }}.noarmor.gpg"
+    gpg_keyring_path: "/usr/share/keyrings/tailscale-archive-keyring.gpg"
+    dearmor: false
+    repo: >-
+      deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg]
+      https://pkgs.tailscale.com/stable/ubuntu
+      {{ ansible_distribution_release }} main
+
+  postgresql-pgdg:
+    gpg_key_url: "https://www.postgresql.org/media/keys/ACCC4CF8.asc"
+    gpg_keyring_path: "/usr/share/keyrings/pgdg-archive-keyring.gpg"
+    dearmor: true
+    repo: >-
+      deb [signed-by=/usr/share/keyrings/pgdg-archive-keyring.gpg]
+      https://apt.postgresql.org/pub/repos/apt
+      {{ ansible_distribution_release }}-pgdg main
+
+  odoo:
+    gpg_key_url: "https://nightly.odoo.com/odoo.key"
+    gpg_keyring_path: "/usr/share/keyrings/odoo-archive-keyring.gpg"
+    dearmor: true
+    repo: >-
+      deb [signed-by=/usr/share/keyrings/odoo-archive-keyring.gpg]
+      https://nightly.odoo.com/{{ odoo_version | default('18.0') }}/nightly/deb/ ./
