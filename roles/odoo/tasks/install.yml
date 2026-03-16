@@ -5,6 +5,7 @@
       - odoo
       - wkhtmltopdf
       - acl
+      - "postgresql-client-{{ odoo_postgresql_version }}"
     state: present
   environment:
     DEBIAN_FRONTEND: noninteractive

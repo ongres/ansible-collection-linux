@@ -4,6 +4,7 @@ db_host = {{ odoo_db_host }}
 db_port = {{ odoo_db_port }}
 db_user = {{ odoo_db_user }}
 db_password = {{ odoo_db_password }}
+pg_path = /usr/lib/postgresql/{{ odoo_postgresql_version }}/bin
 default_productivity_apps = {{ odoo_default_productivity_apps }}
 logfile = {{ odoo_log_path }}
 {% for key, value in odoo_config_extra.items() %}

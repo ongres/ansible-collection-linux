@@ -25,5 +25,8 @@ odoo_default_productivity_apps: true
 #     workers: "4"
 odoo_config_extra: {}
 
+# PostgreSQL client version to install from PGDG (must match the server version)
+odoo_postgresql_version: "{{ postgresql_pgdg_version | default('18') }}"
+
 # Odoo config file path
 odoo_config_path: "/etc/odoo/odoo.conf"
