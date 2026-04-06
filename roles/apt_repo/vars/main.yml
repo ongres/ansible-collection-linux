@@ -37,3 +37,17 @@ apt_repos_catalog:
     repo: >-
       deb [signed-by=/usr/share/keyrings/odoo-archive-keyring.gpg]
       https://nightly.odoo.com/{{ odoo_version | default('18.0') }}/nightly/deb/ ./
+
+  incus-lts:
+    gpg_key_url: "https://pkgs.zabbly.com/key.asc"
+    gpg_keyring_path: "/etc/apt/keyrings/zabbly.asc"
+    dearmor: false
+    deb822: true
+    sources: |
+      Enabled: yes
+      Types: deb
+      URIs: https://pkgs.zabbly.com/incus/lts-6.0
+      Suites: {{ ansible_facts['distribution_release'] }}
+      Components: main
+      Architectures: {{ ansible_facts['architecture'] | regex_replace('x86_64', 'amd64') }}
+      Signed-By: /etc/apt/keyrings/zabbly.asc

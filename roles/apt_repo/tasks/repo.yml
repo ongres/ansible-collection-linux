@@ -11,9 +11,23 @@
     creates: "{{ _repo.gpg_keyring_path }}"
   when: _repo.dearmor
 
+- name: "{{ _repo.name }} | Add DEB822 source"
+  ansible.builtin.copy:
+    content: "{{ _repo.sources }}"
+    dest: "/etc/apt/sources.list.d/{{ _repo.name }}.sources"
+    mode: "0644"
+  when: _repo.deb822 | default(false)
+  register: _repo_deb822
+
+- name: "{{ _repo.name }} | Update APT cache (DEB822)"
+  ansible.builtin.apt:
+    update_cache: true
+  when: _repo_deb822.changed | default(false)
+
 - name: "{{ _repo.name }} | Add APT repository"
   ansible.builtin.apt_repository:
     repo: "{{ _repo.repo }}"
     state: present
     filename: "{{ _repo.name }}"
     update_cache: true
+  when: not (_repo.deb822 | default(false))
