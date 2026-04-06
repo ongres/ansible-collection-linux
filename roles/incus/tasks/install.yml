@@ -1,0 +1,41 @@
+---
+- name: Install Incus
+  ansible.builtin.apt:
+    name: "{{ incus_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Check if Incus is already initialized
+  ansible.builtin.command:
+    cmd: incus storage list --format csv
+  register: _incus_storage_check
+  changed_when: false
+  failed_when: false
+
+- name: Initialize Incus
+  when: _incus_storage_check.stdout == ""
+  block:
+    - name: Deploy Incus preseed
+      ansible.builtin.template:
+        src: preseed.yml.j2
+        dest: /tmp/incus-preseed.yml
+        mode: "0600"
+
+    - name: Run incus admin init with preseed
+      ansible.builtin.shell:
+        cmd: incus admin init --preseed < /tmp/incus-preseed.yml
+      changed_when: true
+
+    - name: Clean up preseed file
+      ansible.builtin.file:
+        path: /tmp/incus-preseed.yml
+        state: absent
+
+- name: Add users to incus-admin group
+  ansible.builtin.user:
+    name: "{{ item }}"
+    groups: incus-admin
+    append: true
+  loop: "{{ incus_admin_users }}"
+  when: incus_admin_users | length > 0

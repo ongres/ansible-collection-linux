@@ -1,0 +1,35 @@
+storage_pools:
+  - name: {{ incus_storage_pool_name }}
+    driver: {{ incus_storage_driver }}
+{% if incus_storage_source %}
+    config:
+      source: {{ incus_storage_source }}
+{% endif %}
+
+{% if incus_network_mode == "managed" %}
+networks:
+  - name: {{ incus_network_name }}
+    type: bridge
+    config:
+      ipv4.address: {{ incus_network_ipv4_address }}
+      ipv4.nat: "{{ incus_network_ipv4_nat }}"
+      ipv6.address: {{ incus_network_ipv6_address }}
+{% endif %}
+
+profiles:
+  - name: default
+    devices:
+      root:
+        path: /
+        pool: {{ incus_storage_pool_name }}
+        type: disk
+      eth0:
+        name: eth0
+{% if incus_network_mode == "managed" %}
+        network: {{ incus_network_name }}
+        type: nic
+{% else %}
+        nictype: bridged
+        parent: {{ incus_network_external_bridge }}
+        type: nic
+{% endif %}
