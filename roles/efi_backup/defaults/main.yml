@@ -1,0 +1,7 @@
+---
+efi_backup_source: /boot/efi/
+efi_backup_dest: /boot/efibackup/
+
+# Timer intervals
+efi_backup_on_boot_sec: 1min
+efi_backup_on_unit_active_sec: 15min

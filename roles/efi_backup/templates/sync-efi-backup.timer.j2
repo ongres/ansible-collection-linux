@@ -1,0 +1,10 @@
+[Unit]
+Description=Periodically sync EFI System Partition to backup
+
+[Timer]
+OnBootSec={{ efi_backup_on_boot_sec }}
+OnUnitActiveSec={{ efi_backup_on_unit_active_sec }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

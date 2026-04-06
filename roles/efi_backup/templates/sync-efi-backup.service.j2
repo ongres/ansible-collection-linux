@@ -1,0 +1,7 @@
+[Unit]
+Description=Sync EFI System Partition to backup
+RequiresMountsFor={{ efi_backup_source }} {{ efi_backup_dest }}
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/rsync -a --delete {{ efi_backup_source }} {{ efi_backup_dest }}
