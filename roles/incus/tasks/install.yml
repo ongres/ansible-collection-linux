@@ -39,3 +39,9 @@
     append: true
   loop: "{{ incus_admin_users }}"
   when: incus_admin_users | length > 0
+
+- name: Enable HTTPS remote API
+  ansible.builtin.command:
+    cmd: incus config set core.https_address :8443
+  when: incus_https_enabled
+  changed_when: false

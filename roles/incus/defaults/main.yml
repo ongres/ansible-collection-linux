@@ -21,3 +21,6 @@ incus_network_ipv6_address: "none"
 
 # External mode settings
 incus_network_external_bridge: br0
+
+# Expose the Incus remote API over HTTPS (port 8443)
+incus_https_enabled: false
