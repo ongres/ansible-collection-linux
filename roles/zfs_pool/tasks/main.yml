@@ -14,6 +14,14 @@
   failed_when: false
   changed_when: false
 
+- name: Import ZFS pool if exported
+  ansible.builtin.command:
+    cmd: zpool import {{ zfs_pool_name }}
+  register: _pool_import
+  failed_when: false
+  changed_when: _pool_import.rc == 0
+  when: pool_exists.rc != 0
+
 - name: Create ZFS pool
   ansible.builtin.command:
     cmd: >-
@@ -25,4 +33,4 @@
       -O {{ key }}={{ value }}
       {% endfor %}
       {{ zfs_pool_name }} {{ zfs_pool_vdev_string }}
-  when: pool_exists.rc != 0
+  when: pool_exists.rc != 0 and _pool_import.rc != 0
