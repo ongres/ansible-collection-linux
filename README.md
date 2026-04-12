@@ -93,6 +93,9 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | `zfs_pool` | Create a ZFS pool | [zfs_pool.yml](playbooks/zfs_pool.yml) | [docs](docs/roles/zfs_pool.md) |
 | `zfs_fs_plain` | Create plain (non-encrypted) ZFS filesystems | [zfs_fs_plain.yml](playbooks/zfs_fs_plain.yml) | [docs](docs/roles/zfs_fs_plain.md) |
 | `zfs_fs_encrypted` | Create encrypted ZFS filesystems with systemd key loading | [zfs_fs_encrypted.yml](playbooks/zfs_fs_encrypted.yml) | [docs](docs/roles/zfs_fs_encrypted.md) |
+| `incus` | Install and configure Incus container/VM manager from Zabbly repos | [incus.yml](playbooks/incus.yml) | [docs](docs/roles/incus.md) |
+| `efi_backup` | Sync EFI System Partition to a backup mount via systemd timer | [efi_backup.yml](playbooks/efi_backup.yml) | [docs](docs/roles/efi_backup.md) |
+| `unifi_os_server` | Install UniFi OS Server (Podman + Ubiquiti binary installer) | [unifi_os_server.yml](playbooks/unifi_os_server.yml) | [docs](docs/roles/unifi_os_server.md) |
 | `gws` | Install [Google Workspace CLI](https://github.com/googleworkspace/cli) from GitHub Releases | [gws.yml](playbooks/gws.yml) | [docs](docs/roles/gws.md) |
 | `nix_install` | Install Nix package manager with sensible defaults | [nix_install.yml](playbooks/nix_install.yml) | [docs](docs/roles/nix_install.md) |
 | `home_manager` | Install Nix Home Manager for a user | [home_manager.yml](playbooks/home_manager.yml) | [docs](docs/roles/home_manager.md) |

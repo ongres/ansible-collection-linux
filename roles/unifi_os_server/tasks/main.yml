@@ -1,0 +1,33 @@
+---
+- name: Install Podman
+  ansible.builtin.apt:
+    name: podman
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Download UniFi OS Server installer
+  ansible.builtin.get_url:
+    url: "{{ unifi_os_server_url }}"
+    dest: /tmp/unifi-os-server-setup
+    mode: "0755"
+
+- name: Check if UniFi OS Server is already installed
+  ansible.builtin.command:
+    cmd: id uosserver
+  register: _unifi_installed
+  changed_when: false
+  failed_when: false
+
+- name: Run UniFi OS Server installer
+  ansible.builtin.shell:
+    cmd: echo y | /tmp/unifi-os-server-setup
+  async: 600
+  poll: 15
+  when: _unifi_installed.rc != 0
+  changed_when: true
+
+- name: Clean up installer
+  ansible.builtin.file:
+    path: /tmp/unifi-os-server-setup
+    state: absent

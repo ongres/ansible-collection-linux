@@ -1,0 +1,5 @@
+---
+- hosts: all
+  become: true
+  roles:
+    - role: unifi_os_server

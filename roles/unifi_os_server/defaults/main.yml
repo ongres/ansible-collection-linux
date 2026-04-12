@@ -1,0 +1,5 @@
+---
+# Download URL for the UniFi OS Server installer binary.
+# Version-pinned; update when upgrading.
+# Find releases at https://ui.com/download/software/unifi-os-server
+unifi_os_server_url: ""
