@@ -21,6 +21,7 @@
     state: present
 
 - name: Create user {{ _user.name }}
+  no_log: true  # password hash must not leak to logs
   ansible.builtin.user:
     name: "{{ _user.name }}"
     password: "{{ _user.password }}"
