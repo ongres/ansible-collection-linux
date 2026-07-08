@@ -11,6 +11,7 @@ Each role is a self-contained unit that can be cherry-picked per device. The col
 - Target OS: Ubuntu 24.04+ (some roles are distribution-agnostic)
 - `community.general` >= 5.0.0 (for the `zfs` module, required by ZFS roles only)
 - `community.postgresql` >= 3.0.0 (for the `postgresql_pgdg` role only)
+- `keybase` CLI on the control node, logged in (for the `keybase` lookup only)
 
 
 ## Installation
@@ -99,6 +100,19 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | `gws` | Install [Google Workspace CLI](https://github.com/googleworkspace/cli) from GitHub Releases | [gws.yml](playbooks/gws.yml) | [docs](docs/roles/gws.md) |
 | `nix_install` | Install Nix package manager with sensible defaults | [nix_install.yml](playbooks/nix_install.yml) | [docs](docs/roles/nix_install.md) |
 | `home_manager` | Install Nix Home Manager for a user | [home_manager.yml](playbooks/home_manager.yml) | [docs](docs/roles/home_manager.md) |
+
+
+## Lookup plugins
+
+| Plugin | Purpose | Docs |
+|--------|---------|------|
+| `keybase` | Fetch a secret from Keybase on demand, memoized per run (keeps secrets out of git) | [docs](docs/lookup/keybase.md) |
+
+Requires the `keybase` CLI on the control node. Use it as `ongres.linux.keybase`, e.g.:
+
+```yaml
+privileged_user_password: "{{ lookup('ongres.linux.keybase', privileged_user_name, scope='private', ext='.bcrypt') }}"
+```
 
 
 ## Usage
