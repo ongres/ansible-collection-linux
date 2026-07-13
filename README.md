@@ -121,6 +121,8 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | `home_manager` | Install Nix Home Manager for a user | [home_manager.yml](playbooks/home_manager.yml) | [docs](docs/roles/home_manager.md) |
 | `pipx_packages` | Install PyPI-only applications into isolated virtualenvs with pipx | [pipx_packages.yml](playbooks/pipx_packages.yml) | [docs](docs/roles/pipx_packages.md) |
 | `chezmoi` | Install [chezmoi](https://www.chezmoi.io/) and optionally initialize a user's dotfiles from git | [chezmoi.yml](playbooks/chezmoi.yml) | [docs](docs/roles/chezmoi.md) |
+=======
+| `pikvm_autoinstall` | Use a PiKVM to install Ubuntu unattended onto a switched target host | [pikvm_autoinstall.yml](playbooks/pikvm_autoinstall.yml) | [docs](docs/roles/pikvm_autoinstall.md) |
 
 
 ## Lookup plugins
