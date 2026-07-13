@@ -100,6 +100,7 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | `gws` | Install [Google Workspace CLI](https://github.com/googleworkspace/cli) from GitHub Releases | [gws.yml](playbooks/gws.yml) | [docs](docs/roles/gws.md) |
 | `nix_install` | Install Nix package manager with sensible defaults | [nix_install.yml](playbooks/nix_install.yml) | [docs](docs/roles/nix_install.md) |
 | `home_manager` | Install Nix Home Manager for a user | [home_manager.yml](playbooks/home_manager.yml) | [docs](docs/roles/home_manager.md) |
+| `pikvm_autoinstall` | Use a PiKVM to install Ubuntu unattended onto a switched target host | [pikvm_autoinstall.yml](playbooks/pikvm_autoinstall.yml) | [docs](docs/roles/pikvm_autoinstall.md) |
 
 
 ## Lookup plugins

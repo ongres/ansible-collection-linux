@@ -1,0 +1,59 @@
+---
+- name: Ensure the work directory exists
+  ansible.builtin.file:
+    path: "{{ pikvm_work_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Stage the autoinstall config as cloud-init user-data
+  ansible.builtin.copy:
+    src: "{{ _pikvm_src }}"
+    dest: "{{ pikvm_work_dir }}/user-data"
+    mode: "0644"
+
+- name: Create an empty cloud-init meta-data
+  ansible.builtin.copy:
+    content: ""
+    dest: "{{ pikvm_work_dir }}/meta-data"
+    mode: "0644"
+
+- name: Extract the stock GRUB config from the base ISO
+  ansible.builtin.command:
+    argv:
+      - xorriso
+      - -osirrox
+      - "on"
+      - -indev
+      - "{{ pikvm_base_iso }}"
+      - -extract
+      - /boot/grub/grub.cfg
+      - "{{ pikvm_work_dir }}/grub.cfg"
+  changed_when: true
+
+- name: Inject the autoinstall kernel arguments into every GRUB linux line
+  ansible.builtin.replace:
+    path: "{{ pikvm_work_dir }}/grub.cfg"
+    regexp: '^(\s*linux\s+\S+)(.*)$'
+    replace: '\1 {{ pikvm_kernel_args }}\2'
+
+- name: Remaster the ISO with the autoinstall seed (replaying the source boot setup)
+  ansible.builtin.command:
+    argv:
+      - xorriso
+      - -indev
+      - "{{ pikvm_base_iso }}"
+      - -outdev
+      - "{{ _pikvm_iso_path }}"
+      - -boot_image
+      - any
+      - replay
+      - -map
+      - "{{ pikvm_work_dir }}/grub.cfg"
+      - /boot/grub/grub.cfg
+      - -map
+      - "{{ pikvm_work_dir }}/user-data"
+      - /nocloud/user-data
+      - -map
+      - "{{ pikvm_work_dir }}/meta-data"
+      - /nocloud/meta-data
+  changed_when: true

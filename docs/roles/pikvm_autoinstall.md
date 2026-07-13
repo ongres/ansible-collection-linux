@@ -1,0 +1,67 @@
+# pikvm_autoinstall
+
+Uses a [PiKVM](https://pikvm.org/) appliance to install Ubuntu unattended onto a
+target host wired to one of its switch ports. For the chosen target it remasters
+the base Ubuntu ISO with that host's `autoinstall.yaml` embedded as a
+[NoCloud](https://cloudinit.readthedocs.io/en/latest/reference/datasources/nocloud.html)
+seed, attaches the crafted ISO as a USB CD-ROM over the PiKVM mass-storage drive
+(MSD), selects the target's switch port, and reboots it — all through the
+[PiKVM REST API](https://docs.pikvm.org/api/).
+
+The reboot is done by sending [Magic SysRq](https://docs.kernel.org/admin-guide/sysrq.html)
+keys over the emulated keyboard — `Alt+SysRq+S` (sync), `Alt+SysRq+U` (remount
+read-only), `Alt+SysRq+B` (reboot) — rather than cutting power. This gracefully
+reboots the OS **currently running** on the target, so it assumes the target is
+running Linux with Magic SysRq enabled (Ubuntu's default `kernel.sysrq=176` mask
+already permits S, U and B).
+
+The role runs **against the PiKVM appliance itself** (Arch Linux ARM). It toggles
+the appliance's read-only root with the `rw`/`ro` helpers and installs `xorriso`
+for the remaster.
+
+
+## Variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `pikvm_target` | `""` | **Required.** Host to install; pass via `-e pikvm_target=<host>`. Must be a key of `pikvm_install_targets`. |
+| `pikvm_install_targets` | `{}` | Map of installable hosts to their switch port: `{ host: { port: N } }`. |
+| `pikvm_autoinstall_dir` | `""` | Absolute directory on the control node holding `<host>/autoinstall.yaml`. |
+| `pikvm_api_base` | `https://127.0.0.1` | PiKVM REST API endpoint (self-signed cert; TLS verification is disabled). |
+| `pikvm_api_user` | `""` | **Required.** PiKVM API user. |
+| `pikvm_api_password` | `""` | **Required.** PiKVM API password. |
+| `pikvm_base_iso` | `/var/lib/kvmd/msd/ubuntu-26.04-desktop-arm64.iso` | Base ISO already present on the appliance. |
+| `pikvm_msd_dir` | `/var/lib/kvmd/msd` | MSD image directory; the crafted `<host>-autoinstall.iso` is written here. |
+| `pikvm_work_dir` | `/tmp/pikvm_autoinstall` | Scratch directory for building the ISO. |
+| `pikvm_kernel_args` | `autoinstall ds=nocloud;s=/cdrom/nocloud/` | Kernel arguments injected into the ISO's GRUB config. |
+| `pikvm_sysrq_keys` | `[KeyS, KeyU, KeyB]` | Magic SysRq keys sent (as `Alt+SysRq+<key>`) to reboot the target. |
+| `pikvm_sysrq_pause` | `3` | Seconds to wait between SysRq chords. |
+
+
+## Usage
+
+```bash
+# Install one host (ports must be set in pikvm_install_targets first):
+ansible-playbook -i inventory -i tailscale-inventory.py \
+  ongres.linux.pikvm_autoinstall -e pikvm_target=yang
+
+# After the install finishes, detach and delete the crafted ISO:
+ansible-playbook -i inventory -i tailscale-inventory.py \
+  ongres.linux.pikvm_autoinstall -e pikvm_target=yang --tags cleanup
+```
+
+The default run performs the install (build + attach + reset); the crafted ISO is
+left in place so the target can boot it. Re-run with `--tags cleanup` once the
+install has completed to remove it.
+
+
+## Prerequisites & caveats
+
+- The target host's firmware must boot from USB (or you select it from a one-time
+  boot menu). Attaching the MSD and rebooting does not by itself change the
+  target's boot order.
+- The SysRq reboot requires the target to be **running Linux with Magic SysRq
+  enabled**. If the target is powered off or not running Linux, reboot it another
+  way (e.g. the PiKVM ATX/power controls) once the ISO is attached.
+- The base ISO must already exist at `pikvm_base_iso` on the appliance.
+- The autoinstall config's `source: id` must match the base ISO (server vs desktop).

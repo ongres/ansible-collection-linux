@@ -1,0 +1,34 @@
+---
+# PiKVM REST API endpoint. Defaults to the appliance itself (self-signed cert).
+pikvm_api_base: "https://127.0.0.1"
+# API credentials — required. Best supplied from a secret store via the inventory.
+pikvm_api_user: ""
+pikvm_api_password: ""
+
+# Base Ubuntu ISO already present in the PiKVM mass-storage directory.
+pikvm_base_iso: "/var/lib/kvmd/msd/ubuntu-26.04-desktop-arm64.iso"
+# PiKVM mass-storage image directory (where crafted ISOs are written).
+pikvm_msd_dir: "/var/lib/kvmd/msd"
+# Scratch directory on the appliance for building the crafted ISO.
+pikvm_work_dir: "/tmp/pikvm_autoinstall"
+
+# Absolute directory holding <host>/autoinstall.yaml on the control node (set in inventory).
+pikvm_autoinstall_dir: ""
+# Hosts this PiKVM can install, mapped to their switch port: { host: { port: N } }.
+pikvm_install_targets: {}
+# The host to install this run — pass at runtime with -e pikvm_target=<host>.
+pikvm_target: ""
+
+# Kernel arguments appended to the installer so it runs unattended from the
+# NoCloud seed embedded at /nocloud on the crafted ISO.
+pikvm_kernel_args: "autoinstall ds=nocloud;s=/cdrom/nocloud/"
+
+# The target is rebooted by sending Magic SysRq keys over the emulated keyboard
+# (Alt+SysRq+<key>) rather than cutting power. The default set is sync, remount
+# read-only, reboot — the bits enabled in Ubuntu's default kernel.sysrq=176 mask.
+# Each key is sent as a chord Alt+PrintScreen+<key> with a pause between them.
+pikvm_sysrq_keys:
+  - KeyS   # sync filesystems
+  - KeyU   # remount filesystems read-only
+  - KeyB   # reboot immediately
+pikvm_sysrq_pause: 3   # seconds between SysRq chords
