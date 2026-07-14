@@ -46,7 +46,7 @@
           - -osirrox
           - "on"
           - -indev
-          - "{{ pikvm_base_iso }}"
+          - "{{ _pikvm_base_path }}"
           - -extract
           - /boot/grub/grub.cfg
           - "{{ pikvm_work_dir }}/grub.cfg"
@@ -63,7 +63,7 @@
         argv:
           - xorriso
           - -indev
-          - "{{ pikvm_base_iso }}"
+          - "{{ _pikvm_base_path }}"
           - -outdev
           - "{{ _pikvm_iso_path }}"
           - -boot_image

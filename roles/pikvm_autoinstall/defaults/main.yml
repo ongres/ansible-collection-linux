@@ -5,19 +5,21 @@ pikvm_api_base: "https://127.0.0.1"
 pikvm_api_user: ""
 pikvm_api_password: ""
 
-# Base Ubuntu ISO already present in the PiKVM mass-storage directory.
-pikvm_base_iso: "/var/lib/kvmd/msd/ubuntu-26.04-desktop-arm64.iso"
-# PiKVM mass-storage image directory (where crafted ISOs are written).
+# Base ISOs this PiKVM can install from, keyed by a label that each install target
+# references via its `iso`. Each entry: { file, url, checksum? }. If `file` is not
+# already in the MSD store it is downloaded from `url`; `checksum` is optional and
+# passed to get_url (e.g. "sha256:<SHA256SUMS-url>").
+pikvm_isos: {}
+# PiKVM mass-storage directory: base ISOs are downloaded here and crafted ISOs written here.
 pikvm_msd_dir: "/var/lib/kvmd/msd"
 # Scratch directory on the appliance for building the crafted ISO.
 pikvm_work_dir: "/tmp/pikvm_autoinstall"
 
-# Name of the crafted ISO in the MSD store. A single reusable image is kept: it is
-# built fully from the base ISO once, then each subsequent run only appends the new
-# target's autoinstall seed as a small session (seconds, vs. rewriting ~4 GB).
-pikvm_crafted_iso_name: "ongres-autoinstall.iso"
-# Force a full rebuild from the base ISO instead of the fast session append. Needed
-# if the base ISO or pikvm_kernel_args change, or a fast-updated image won't boot.
+# One reusable crafted ISO is kept per base ISO (named <base-stem>-autoinstall.iso):
+# built fully once, then each subsequent run only appends the new target's autoinstall
+# seed as a small session (seconds, vs. rewriting the whole image).
+# Force a full rebuild instead of the fast session append (e.g. base ISO or
+# pikvm_kernel_args changed, or a fast-updated image won't boot).
 pikvm_force_rebuild: false
 
 # Absolute directory holding <host>/autoinstall.yaml on the control node (set in inventory).

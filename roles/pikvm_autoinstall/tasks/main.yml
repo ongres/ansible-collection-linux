@@ -7,19 +7,26 @@
         that:
           - pikvm_target | length > 0
           - pikvm_target in pikvm_install_targets
+          - pikvm_target in pikvm_install_targets and pikvm_install_targets[pikvm_target].iso in pikvm_isos
         fail_msg: >-
           Set -e pikvm_target=<host>, one of:
           {{ pikvm_install_targets.keys() | list | join(', ') }}
+          (each target's `iso` must be a key of pikvm_isos: {{ pikvm_isos.keys() | list | join(', ') }})
 
-    - name: Resolve target facts
+    - name: Resolve target + ISO
       ansible.builtin.set_fact:
         _pikvm_port: "{{ pikvm_install_targets[pikvm_target].port }}"
         _pikvm_src: "{{ pikvm_autoinstall_dir }}/{{ pikvm_target }}/autoinstall.yaml"
-        _pikvm_iso_name: "{{ pikvm_crafted_iso_name }}"
-        _pikvm_iso_path: "{{ pikvm_msd_dir }}/{{ pikvm_crafted_iso_name }}"
+        _pikvm_iso: "{{ pikvm_isos[pikvm_install_targets[pikvm_target].iso] }}"
         _pikvm_headers:
           X-KVMD-User: "{{ pikvm_api_user }}"
           X-KVMD-Passwd: "{{ pikvm_api_password }}"
+
+    - name: Resolve ISO paths
+      ansible.builtin.set_fact:
+        _pikvm_base_path: "{{ pikvm_msd_dir }}/{{ _pikvm_iso.file }}"
+        _pikvm_iso_name: "{{ _pikvm_iso.file | regex_replace('\\.iso$', '') }}-autoinstall.iso"
+        _pikvm_iso_path: "{{ pikvm_msd_dir }}/{{ _pikvm_iso.file | regex_replace('\\.iso$', '') }}-autoinstall.iso"
 
 # Install: build the crafted ISO, attach it over MSD and reset the target.
 - name: Install target
@@ -58,6 +65,23 @@
         - name: Remount the MSD storage read-write
           ansible.builtin.command: kvmd-helper-otgmsd-remount rw
           changed_when: true
+
+        - name: Check the base ISO is present
+          ansible.builtin.stat:
+            path: "{{ _pikvm_base_path }}"
+            get_checksum: false
+            get_mime: false
+            get_attributes: false
+          register: _pikvm_base_stat
+
+        - name: Download the base ISO if missing
+          ansible.builtin.get_url:
+            url: "{{ _pikvm_iso.url }}"
+            dest: "{{ _pikvm_base_path }}"
+            mode: "0644"
+            checksum: "{{ _pikvm_iso.checksum | default(omit) }}"
+            timeout: 30
+          when: not _pikvm_base_stat.stat.exists
 
         - name: Build the crafted autoinstall ISO
           ansible.builtin.include_tasks: build_iso.yml

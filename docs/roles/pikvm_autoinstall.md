@@ -29,14 +29,13 @@ image is attached.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `pikvm_target` | `""` | **Required.** Host to install; pass via `-e pikvm_target=<host>`. Must be a key of `pikvm_install_targets`. |
-| `pikvm_install_targets` | `{}` | Map of installable hosts to their switch port: `{ host: { port: N } }`. |
+| `pikvm_install_targets` | `{}` | Map of installable hosts to their switch port and base ISO: `{ host: { port: N, iso: <label> } }`, where `iso` is a key of `pikvm_isos`. |
+| `pikvm_isos` | `{}` | Base ISOs keyed by label: `{ <label>: { file, url, checksum? } }`. Downloaded into the MSD store if `file` is absent; `checksum` (e.g. `sha256:<SHA256SUMS-url>`) is optional. |
 | `pikvm_autoinstall_dir` | `""` | Absolute directory on the control node holding `<host>/autoinstall.yaml`. |
 | `pikvm_api_base` | `https://127.0.0.1` | PiKVM REST API endpoint (self-signed cert; TLS verification is disabled). |
 | `pikvm_api_user` | `""` | **Required.** PiKVM API user. |
 | `pikvm_api_password` | `""` | **Required.** PiKVM API password. |
-| `pikvm_base_iso` | `/var/lib/kvmd/msd/ubuntu-26.04-desktop-arm64.iso` | Base ISO already present on the appliance. |
-| `pikvm_msd_dir` | `/var/lib/kvmd/msd` | MSD image directory; the crafted ISO is written here. |
-| `pikvm_crafted_iso_name` | `ongres-autoinstall.iso` | Name of the single reusable crafted image in the MSD store. |
+| `pikvm_msd_dir` | `/var/lib/kvmd/msd` | MSD directory; base ISOs are downloaded here and the crafted ISO written here. |
 | `pikvm_force_rebuild` | `false` | Force a full rebuild instead of the fast session append. |
 | `pikvm_work_dir` | `/tmp/pikvm_autoinstall` | Scratch directory for building the ISO. |
 | `pikvm_kernel_args` | `autoinstall ds=nocloud;s=/cdrom/nocloud/` | Kernel arguments injected into the ISO's GRUB config. |
@@ -62,7 +61,7 @@ install has completed to remove it.
 
 ### Fast re-seed
 
-The crafted ISO (`pikvm_crafted_iso_name`) is built in full from the base ISO only
+The crafted ISO (one per base ISO, named `<base-stem>-autoinstall.iso`) is built in full from the base ISO only
 **once**. On later runs — including for a *different* target — the role appends a
 small session that swaps just the autoinstall seed, writing a few hundred KiB
 instead of rewriting the whole ~4 GB image (seconds instead of minutes). This
@@ -82,5 +81,6 @@ ansible-playbook … ongres.linux.pikvm_autoinstall -e pikvm_target=yang -e pikv
 - The SysRq reboot requires the target to be **running Linux with Magic SysRq
   enabled**. If the target is powered off or not running Linux, reboot it another
   way (e.g. the PiKVM ATX/power controls) once the ISO is attached.
-- The base ISO must already exist at `pikvm_base_iso` on the appliance.
+- The base ISO is downloaded into the MSD store on first use if missing (from the
+  `url` in `pikvm_isos`); the appliance needs outbound internet and free space.
 - The autoinstall config's `source: id` must match the base ISO (server vs desktop).
