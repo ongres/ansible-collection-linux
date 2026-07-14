@@ -15,8 +15,8 @@
       ansible.builtin.set_fact:
         _pikvm_port: "{{ pikvm_install_targets[pikvm_target].port }}"
         _pikvm_src: "{{ pikvm_autoinstall_dir }}/{{ pikvm_target }}/autoinstall.yaml"
-        _pikvm_iso_name: "{{ pikvm_target }}-autoinstall.iso"
-        _pikvm_iso_path: "{{ pikvm_msd_dir }}/{{ pikvm_target }}-autoinstall.iso"
+        _pikvm_iso_name: "{{ pikvm_crafted_iso_name }}"
+        _pikvm_iso_path: "{{ pikvm_msd_dir }}/{{ pikvm_crafted_iso_name }}"
         _pikvm_headers:
           X-KVMD-User: "{{ pikvm_api_user }}"
           X-KVMD-Passwd: "{{ pikvm_api_password }}"
@@ -25,7 +25,7 @@
 - name: Install target
   tags: install
   block:
-    - name: Make the appliance filesystem writable
+    - name: Make the appliance root filesystem writable
       ansible.builtin.command: rw
       changed_when: true
 
@@ -34,15 +34,37 @@
         name: xorriso
         state: present
 
-    - name: Build the crafted autoinstall ISO
-      ansible.builtin.include_tasks: build_iso.yml
+    # The MSD image store (/var/lib/kvmd/msd) is a separate partition that the `rw`
+    # helper does NOT touch; it must be remounted with PiKVM's own helper, and only
+    # while no image is attached to the target.
+    - name: Get current MSD state
+      ansible.builtin.uri:
+        url: "{{ pikvm_api_base }}/api/msd"
+        method: GET
+        headers: "{{ _pikvm_headers }}"
+        validate_certs: false
+      register: _pikvm_msd
 
-    - name: Disconnect any currently attached MSD image
+    - name: Disconnect the attached MSD image
       ansible.builtin.uri:
         url: "{{ pikvm_api_base }}/api/msd/set_connected?connected=0"
         method: POST
         headers: "{{ _pikvm_headers }}"
         validate_certs: false
+      when: _pikvm_msd.json.result.drive.connected | bool
+
+    - name: Build the crafted ISO on the MSD partition
+      block:
+        - name: Remount the MSD storage read-write
+          ansible.builtin.command: kvmd-helper-otgmsd-remount rw
+          changed_when: true
+
+        - name: Build the crafted autoinstall ISO
+          ansible.builtin.include_tasks: build_iso.yml
+      always:
+        - name: Remount the MSD storage read-only
+          ansible.builtin.command: kvmd-helper-otgmsd-remount ro
+          changed_when: true
 
     - name: Select the crafted ISO as a CD-ROM MSD image
       ansible.builtin.uri:
@@ -75,7 +97,7 @@
       loop_control:
         pause: "{{ pikvm_sysrq_pause }}"
 
-    - name: Restore read-only filesystem
+    - name: Restore read-only root filesystem
       ansible.builtin.command: ro
       changed_when: true
 
@@ -87,19 +109,26 @@
           - "ansible-playbook -i inventories/ongres/kvm01.ini -i tailscale-inventory.py playbooks/kvm01.yml -e pikvm_target={{ pikvm_target }} --tags cleanup"
 
 # Cleanup: detach and delete the crafted ISO. Runs only with --tags cleanup.
+# kvmd's /api/msd/remove handles the storage remount internally, so we do not
+# touch the MSD partition ourselves here.
 - name: Clean up the crafted ISO
   tags: [cleanup, never]
   block:
-    - name: Make the appliance filesystem writable
-      ansible.builtin.command: rw
-      changed_when: true
+    - name: Get current MSD state
+      ansible.builtin.uri:
+        url: "{{ pikvm_api_base }}/api/msd"
+        method: GET
+        headers: "{{ _pikvm_headers }}"
+        validate_certs: false
+      register: _pikvm_msd
 
-    - name: Disconnect the MSD image
+    - name: Disconnect the attached MSD image
       ansible.builtin.uri:
         url: "{{ pikvm_api_base }}/api/msd/set_connected?connected=0"
         method: POST
         headers: "{{ _pikvm_headers }}"
         validate_certs: false
+      when: _pikvm_msd.json.result.drive.connected | bool
 
     - name: Remove the crafted image from the MSD store
       ansible.builtin.uri:
@@ -109,14 +138,7 @@
         validate_certs: false
       failed_when: false
 
-    - name: Remove leftover files
+    - name: Remove leftover build files
       ansible.builtin.file:
-        path: "{{ item }}"
+        path: "{{ pikvm_work_dir }}"
         state: absent
-      loop:
-        - "{{ _pikvm_iso_path }}"
-        - "{{ pikvm_work_dir }}"
-
-    - name: Restore read-only filesystem
-      ansible.builtin.command: ro
-      changed_when: true

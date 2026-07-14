@@ -15,9 +15,13 @@ reboots the OS **currently running** on the target, so it assumes the target is
 running Linux with Magic SysRq enabled (Ubuntu's default `kernel.sysrq=176` mask
 already permits S, U and B).
 
-The role runs **against the PiKVM appliance itself** (Arch Linux ARM). It toggles
-the appliance's read-only root with the `rw`/`ro` helpers and installs `xorriso`
-for the remaster.
+The role runs **against the PiKVM appliance itself** (Arch Linux ARM). It installs
+`xorriso`, toggles the read-only root with the `rw`/`ro` helpers, and — because the
+MSD image store (`/var/lib/kvmd/msd`) is a **separate partition** the `rw` helper
+does not cover — remounts it read-write with `kvmd-helper-otgmsd-remount` while the
+crafted ISO is built there (the built ISO is ~4 GB, and that partition is the only
+mount with room for it). The MSD partition is returned to read-only before the
+image is attached.
 
 
 ## Variables
@@ -31,7 +35,9 @@ for the remaster.
 | `pikvm_api_user` | `""` | **Required.** PiKVM API user. |
 | `pikvm_api_password` | `""` | **Required.** PiKVM API password. |
 | `pikvm_base_iso` | `/var/lib/kvmd/msd/ubuntu-26.04-desktop-arm64.iso` | Base ISO already present on the appliance. |
-| `pikvm_msd_dir` | `/var/lib/kvmd/msd` | MSD image directory; the crafted `<host>-autoinstall.iso` is written here. |
+| `pikvm_msd_dir` | `/var/lib/kvmd/msd` | MSD image directory; the crafted ISO is written here. |
+| `pikvm_crafted_iso_name` | `ongres-autoinstall.iso` | Name of the single reusable crafted image in the MSD store. |
+| `pikvm_force_rebuild` | `false` | Force a full rebuild instead of the fast session append. |
 | `pikvm_work_dir` | `/tmp/pikvm_autoinstall` | Scratch directory for building the ISO. |
 | `pikvm_kernel_args` | `autoinstall ds=nocloud;s=/cdrom/nocloud/` | Kernel arguments injected into the ISO's GRUB config. |
 | `pikvm_sysrq_keys` | `[KeyS, KeyU, KeyB]` | Magic SysRq keys sent (as `Alt+SysRq+<key>`) to reboot the target. |
@@ -53,6 +59,19 @@ ansible-playbook -i inventory -i tailscale-inventory.py \
 The default run performs the install (build + attach + reset); the crafted ISO is
 left in place so the target can boot it. Re-run with `--tags cleanup` once the
 install has completed to remove it.
+
+### Fast re-seed
+
+The crafted ISO (`pikvm_crafted_iso_name`) is built in full from the base ISO only
+**once**. On later runs — including for a *different* target — the role appends a
+small session that swaps just the autoinstall seed, writing a few hundred KiB
+instead of rewriting the whole ~4 GB image (seconds instead of minutes). This
+produces a multi-session ISO; if a fast-updated image ever fails to boot, or you
+change the base ISO or `pikvm_kernel_args`, force a clean rebuild:
+
+```bash
+ansible-playbook … ongres.linux.pikvm_autoinstall -e pikvm_target=yang -e pikvm_force_rebuild=true
+```
 
 
 ## Prerequisites & caveats

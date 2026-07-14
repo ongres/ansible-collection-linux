@@ -12,6 +12,14 @@ pikvm_msd_dir: "/var/lib/kvmd/msd"
 # Scratch directory on the appliance for building the crafted ISO.
 pikvm_work_dir: "/tmp/pikvm_autoinstall"
 
+# Name of the crafted ISO in the MSD store. A single reusable image is kept: it is
+# built fully from the base ISO once, then each subsequent run only appends the new
+# target's autoinstall seed as a small session (seconds, vs. rewriting ~4 GB).
+pikvm_crafted_iso_name: "ongres-autoinstall.iso"
+# Force a full rebuild from the base ISO instead of the fast session append. Needed
+# if the base ISO or pikvm_kernel_args change, or a fast-updated image won't boot.
+pikvm_force_rebuild: false
+
 # Absolute directory holding <host>/autoinstall.yaml on the control node (set in inventory).
 pikvm_autoinstall_dir: ""
 # Hosts this PiKVM can install, mapped to their switch port: { host: { port: N } }.
@@ -20,8 +28,10 @@ pikvm_install_targets: {}
 pikvm_target: ""
 
 # Kernel arguments appended to the installer so it runs unattended from the
-# NoCloud seed embedded at /nocloud on the crafted ISO.
-pikvm_kernel_args: "autoinstall ds=nocloud;s=/cdrom/nocloud/"
+# NoCloud seed embedded at /nocloud on the crafted ISO. The datasource is quoted
+# because `;` is a command separator in GRUB — without the quotes GRUB truncates
+# the kernel line at the semicolon and the seed path (s=...) is lost.
+pikvm_kernel_args: 'autoinstall "ds=nocloud;s=/cdrom/nocloud/"'
 
 # The target is rebooted by sending Magic SysRq keys over the emulated keyboard
 # (Alt+SysRq+<key>) rather than cutting power. The default set is sync, remount
