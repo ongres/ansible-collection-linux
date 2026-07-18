@@ -86,6 +86,7 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | `ubuntu_typec_displayport_fix` | Load typec_displayport module for USB-C HDMI output | [ubuntu_typec_displayport_fix.yml](playbooks/ubuntu_typec_displayport_fix.yml) | [docs](docs/roles/ubuntu_typec_displayport_fix.md) |
 | `firmware_upgrade` | Update firmware via fwupdmgr (LVFS) | [firmware_upgrade.yml](playbooks/firmware_upgrade.yml) | [docs](docs/roles/firmware_upgrade.md) |
 | `sysctl` | Apply sysctl tunables with opinionated defaults | [sysctl.yml](playbooks/sysctl.yml) | [docs](docs/roles/sysctl.md) |
+| `chrony` | Install chrony as the sole time service with slew-first configuration | [chrony.yml](playbooks/chrony.yml) | [docs](docs/roles/chrony.md) |
 | `privileged_user` | Create privileged user(s) with sudo and SSH access | [privileged_user.yml](playbooks/privileged_user.yml) | [docs](docs/roles/privileged_user.md) |
 | `postgresql_pgdg` | Install PostgreSQL from PGDG repositories with pg_hba and user management | [postgresql_pgdg.yml](playbooks/postgresql_pgdg.yml) | [docs](docs/roles/postgresql_pgdg.md) |
 | `odoo` | Install Odoo from the official Nightly repository with templated configuration | [odoo.yml](playbooks/odoo.yml) | [docs](docs/roles/odoo.md) |

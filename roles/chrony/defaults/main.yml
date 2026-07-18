@@ -1,0 +1,31 @@
+---
+# NTP sources, one chrony.conf directive per entry (pool/server/peer lines)
+chrony_sources:
+  - pool 2.pool.ntp.org iburst
+
+# Step the clock only if the offset is larger than 1.0 seconds, and only
+# during the first 3 clock updates after startup; always slew afterwards
+chrony_makestep: "1.0 3"
+
+# Keep the hardware clock (RTC) disciplined by the system clock
+chrony_rtcsync: true
+
+# Ensure the RTC is interpreted as UTC (timedatectl set-local-rtc 0)
+chrony_rtc_in_utc: true
+
+# Extra chrony.conf lines appended verbatim (user-defined)
+chrony_extra_config: ""
+
+# Competing time synchronization packages to remove
+chrony_remove_packages:
+  - ntp
+  - ntpsec
+  - openntpd
+  - systemd-timesyncd
+
+# Leftover time synchronization services to stop and disable when present
+chrony_disable_services:
+  - systemd-timesyncd.service
+  - ntp.service
+  - ntpsec.service
+  - openntpd.service

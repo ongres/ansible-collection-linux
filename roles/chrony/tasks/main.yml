@@ -1,0 +1,62 @@
+---
+- name: Install chrony
+  ansible.builtin.apt:
+    name: chrony
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Remove competing time synchronization packages
+  ansible.builtin.apt:
+    name: "{{ chrony_remove_packages }}"
+    state: absent
+    purge: true
+
+- name: Gather service facts
+  ansible.builtin.service_facts:
+
+- name: Disable leftover time synchronization services
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: "{{ chrony_disable_services }}"
+  when:
+    - item in ansible_facts.services
+    - ansible_facts.services[item].status != 'not-found'
+
+- name: Deploy chrony configuration
+  ansible.builtin.template:
+    src: chrony.conf.j2
+    dest: /etc/chrony/chrony.conf
+    owner: root
+    group: root
+    mode: '0644'
+  register: _chrony_conf
+
+- name: Restart chrony
+  ansible.builtin.service:
+    name: chrony
+    state: restarted
+  when: _chrony_conf.changed
+
+- name: Enable and start chrony
+  ansible.builtin.service:
+    name: chrony
+    state: started
+    enabled: true
+
+- name: Check whether the RTC is set to local time
+  ansible.builtin.command:
+    cmd: timedatectl show --property=LocalRTC --value
+  register: _chrony_local_rtc
+  changed_when: false
+  when: chrony_rtc_in_utc
+
+- name: Set the RTC to UTC
+  ansible.builtin.command:
+    cmd: timedatectl set-local-rtc 0
+  when:
+    - chrony_rtc_in_utc
+    - _chrony_local_rtc.stdout | trim == 'yes'
+  changed_when: true
