@@ -20,14 +20,27 @@
   changed_when: false
   when: pool_check.rc == 0
 
+- name: Check if ZFS encryption keyfile exists
+  ansible.builtin.stat:
+    path: "{{ zfs_fs_encrypted_keyfile }}"
+  register: zfs_keyfile_check
+  when: zfs_fs_encrypted_keyfile | length > 0
+
+- name: Determine if the encryption password is needed
+  ansible.builtin.set_fact:
+    zfs_password_needed: >-
+      {{ pool_check.rc == 0
+         and (zfs_crypt_check.rc != 0
+              or (zfs_fs_encrypted_keyfile | length > 0
+                  and not zfs_keyfile_check.stat.exists)) }}
+
 - name: Prompt for ZFS encryption password
   ansible.builtin.pause:
     prompt: "Enter encryption password for {{ zfs_fs_encrypted_pool }}/{{ zfs_fs_encrypted_name }}"
     echo: false
   register: zfs_password_prompt
   when:
-    - pool_check.rc == 0
-    - zfs_crypt_check.rc != 0
+    - zfs_password_needed | bool
     - zfs_fs_encrypted_password is not defined
 
 - name: Confirm ZFS encryption password
@@ -36,16 +49,14 @@
     echo: false
   register: zfs_password_confirm
   when:
-    - pool_check.rc == 0
-    - zfs_crypt_check.rc != 0
+    - zfs_password_needed | bool
     - zfs_fs_encrypted_password is not defined
 
 - name: Verify passwords match
   ansible.builtin.fail:
     msg: "Passwords do not match"
   when:
-    - pool_check.rc == 0
-    - zfs_crypt_check.rc != 0
+    - zfs_password_needed | bool
     - zfs_fs_encrypted_password is not defined
     - zfs_password_prompt.user_input != zfs_password_confirm.user_input
 
@@ -53,9 +64,19 @@
   ansible.builtin.set_fact:
     zfs_fs_encrypted_password: "{{ zfs_password_prompt.user_input }}"
   when:
-    - pool_check.rc == 0
-    - zfs_crypt_check.rc != 0
+    - zfs_password_needed | bool
     - zfs_password_prompt.user_input is defined
+  no_log: true
+
+- name: Verify encryption password against existing dataset
+  ansible.builtin.shell: |
+    echo "{{ zfs_fs_encrypted_password }}" | zfs load-key -n {{ zfs_fs_encrypted_pool }}/{{ zfs_fs_encrypted_name }}
+  when:
+    - pool_check.rc == 0
+    - zfs_crypt_check.rc == 0
+    - zfs_fs_encrypted_keyfile | length > 0
+    - zfs_fs_encrypted_password is defined
+  changed_when: false
   no_log: true
 
 - name: Create ZFS encrypted filesystem '{{ zfs_fs_encrypted_name }}'
@@ -81,6 +102,26 @@
   when:
     - pool_check.rc == 0
     - zfs_fs_encrypted_children | length > 0
+
+- name: Create ZFS encryption keyfile directory
+  ansible.builtin.file:
+    path: "{{ zfs_fs_encrypted_keyfile | dirname }}"
+    state: directory
+  when:
+    - zfs_fs_encrypted_keyfile | length > 0
+    - zfs_fs_encrypted_password is defined
+
+- name: Store ZFS encryption key in keyfile
+  ansible.builtin.copy:
+    content: "{{ zfs_fs_encrypted_password }}\n"
+    dest: "{{ zfs_fs_encrypted_keyfile }}"
+    owner: root
+    group: root
+    mode: '0400'
+  when:
+    - zfs_fs_encrypted_keyfile | length > 0
+    - zfs_fs_encrypted_password is defined
+  no_log: true
 
 - name: Create ZFS key loading wrapper script
   ansible.builtin.template:

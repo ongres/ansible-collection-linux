@@ -2,7 +2,19 @@
 
 DATASET='{{ zfs_fs_encrypted_pool }}/{{ zfs_fs_encrypted_name }}'
 TRIES='{{ zfs_fs_encrypted_ask_password_tries }}'
+KEYFILE='{{ zfs_fs_encrypted_keyfile }}'
 EXIT_CODE=0
+
+# Unattended mode: try to load the key from the keyfile first,
+# falling back to the interactive prompt below
+if [ -n "$KEYFILE" ] && [ -e "$KEYFILE" ]
+then
+  if ! zfs get -H -o value keystatus "$DATASET" | grep -qxF available
+  then
+    /usr/sbin/zfs load-key -r "$DATASET" < "$KEYFILE" || true
+  fi
+fi
+
 for TRY in $(seq 1 "$TRIES")
 do
   # Check if key is already loaded
@@ -22,7 +34,7 @@ then
   echo "Key loaded successfully"
 else
   echo "Key not loaded, continuing boot"
-  if [ '{{ zfs_fs_encrypted_fail_if_not_loaded }}' != true ]
+  if [ '{{ zfs_fs_encrypted_fail_if_not_loaded | bool | lower }}' != true ]
   then
     EXIT_CODE=0
   fi

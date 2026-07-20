@@ -1,5 +1,9 @@
 ---
 zfs_fs_encrypted_children: []
+
+# Path to a root-only keyfile holding the passphrase, for unattended boot.
+# Empty (default) = interactively prompt for the passphrase at boot
+zfs_fs_encrypted_keyfile: ""
 zfs_fs_encrypted_ask_password_tries: 1
 zfs_fs_encrypted_fail_if_not_loaded: true
 zfs_fs_encrypted_ask_password_options: ""
