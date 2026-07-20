@@ -85,6 +85,7 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | `ubuntu_uutils_fix` | Replace buggy uutils with GNU coreutils (Ubuntu 25.10+) | [ubuntu_uutils_fix.yml](playbooks/ubuntu_uutils_fix.yml) | [docs](docs/roles/ubuntu_uutils_fix.md) |
 | `ubuntu_typec_displayport_fix` | Load typec_displayport module for USB-C HDMI output | [ubuntu_typec_displayport_fix.yml](playbooks/ubuntu_typec_displayport_fix.yml) | [docs](docs/roles/ubuntu_typec_displayport_fix.md) |
 | `firmware_upgrade` | Update firmware via fwupdmgr (LVFS) | [firmware_upgrade.yml](playbooks/firmware_upgrade.yml) | [docs](docs/roles/firmware_upgrade.md) |
+| `bare_metal` | Install hardware tooling (smartmontools, lm-sensors, nvme-cli) on physical hosts, auto-skipping VMs | [bare_metal.yml](playbooks/bare_metal.yml) | [docs](docs/roles/bare_metal.md) |
 | `sysctl` | Apply sysctl tunables with opinionated defaults | [sysctl.yml](playbooks/sysctl.yml) | [docs](docs/roles/sysctl.md) |
 | `chrony` | Install chrony as the sole time service with slew-first configuration | [chrony.yml](playbooks/chrony.yml) | [docs](docs/roles/chrony.md) |
 | `privileged_user` | Create privileged user(s) with sudo and SSH access | [privileged_user.yml](playbooks/privileged_user.yml) | [docs](docs/roles/privileged_user.md) |

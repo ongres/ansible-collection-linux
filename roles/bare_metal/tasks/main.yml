@@ -1,0 +1,16 @@
+---
+- name: Report virtualized host skip
+  ansible.builtin.debug:
+    msg: >-
+      Host is a virtualized guest
+      ({{ ansible_facts['virtualization_type'] | default('unknown') }});
+      skipping bare metal tooling
+  when:
+    - bare_metal_skip_if_virtual | bool
+    - ansible_facts['virtualization_role'] | default('NA') == 'guest'
+
+- name: Install bare metal tooling
+  ansible.builtin.include_tasks: install.yml
+  when: >-
+    not (bare_metal_skip_if_virtual | bool
+         and ansible_facts['virtualization_role'] | default('NA') == 'guest')

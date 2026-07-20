@@ -1,0 +1,30 @@
+---
+- name: Install bare metal packages
+  ansible.builtin.apt:
+    name: "{{ bare_metal_packages_default + bare_metal_packages_extra }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: (bare_metal_packages_default + bare_metal_packages_extra) | length > 0
+
+- name: Enable and start smartd
+  ansible.builtin.service:
+    name: smartmontools
+    state: started
+    enabled: true
+  when:
+    - bare_metal_smartd_enabled | bool
+    - >-
+      'smartmontools' in
+      bare_metal_packages_default + bare_metal_packages_extra
+
+- name: Disable and stop smartd
+  ansible.builtin.service:
+    name: smartmontools
+    state: stopped
+    enabled: false
+  when:
+    - not (bare_metal_smartd_enabled | bool)
+    - >-
+      'smartmontools' in
+      bare_metal_packages_default + bare_metal_packages_extra

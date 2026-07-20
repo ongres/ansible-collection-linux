@@ -1,0 +1,16 @@
+---
+# Skip the role on virtualized guests (VMs and containers), detected via
+# the virtualization_role fact (requires fact gathering)
+bare_metal_skip_if_virtual: true
+
+# Hardware tooling packages to install (opinionated defaults)
+bare_metal_packages_default:
+  - smartmontools
+  - lm-sensors
+  - nvme-cli
+
+# Additional packages to install (user-defined)
+bare_metal_packages_extra: []
+
+# Enable and start the smartd SMART monitoring daemon
+bare_metal_smartd_enabled: true
