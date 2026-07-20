@@ -8,6 +8,8 @@ bare_metal_packages_default:
   - smartmontools
   - lm-sensors
   - nvme-cli
+  - memtester
+  - memtest86+
 
 # Additional packages to install (user-defined)
 bare_metal_packages_extra: []
