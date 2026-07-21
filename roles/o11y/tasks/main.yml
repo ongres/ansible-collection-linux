@@ -1,0 +1,42 @@
+---
+- name: Check required variables
+  ansible.builtin.assert:
+    that:
+      - o11y_remote_write_url | length > 0
+    fail_msg: >-
+      o11y_remote_write_url must be set to the Prometheus remote_write
+      push endpoint of your metrics provider
+
+- name: Configure Grafana repository
+  ansible.builtin.include_role:
+    name: apt_repo
+  vars:
+    apt_repos_enable:
+      - grafana
+
+- name: Install Grafana Alloy
+  ansible.builtin.apt:
+    name: alloy
+    state: present
+
+- name: Deploy Alloy configuration
+  ansible.builtin.template:
+    src: config.alloy.j2
+    dest: /etc/alloy/config.alloy
+    owner: root
+    group: alloy
+    mode: '0640'
+  register: _o11y_config
+  no_log: true
+
+- name: Restart Alloy
+  ansible.builtin.service:
+    name: alloy
+    state: restarted
+  when: _o11y_config.changed
+
+- name: Enable and start Alloy
+  ansible.builtin.service:
+    name: alloy
+    state: started
+    enabled: true

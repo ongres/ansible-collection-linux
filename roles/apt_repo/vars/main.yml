@@ -38,6 +38,14 @@ apt_repos_catalog:
       deb [signed-by=/usr/share/keyrings/odoo-archive-keyring.gpg]
       https://nightly.odoo.com/{{ odoo_version | default('18.0') }}/nightly/deb/ ./
 
+  grafana:
+    gpg_key_url: "https://apt.grafana.com/gpg.key"
+    gpg_keyring_path: "/etc/apt/keyrings/grafana.asc"
+    dearmor: false
+    repo: >-
+      deb [signed-by=/etc/apt/keyrings/grafana.asc]
+      https://apt.grafana.com stable main
+
   incus-lts:
     gpg_key_url: "https://pkgs.zabbly.com/key.asc"
     gpg_keyring_path: "/etc/apt/keyrings/zabbly.asc"

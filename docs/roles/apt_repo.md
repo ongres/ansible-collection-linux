@@ -1,6 +1,6 @@
 # apt_repo
 
-Configures third-party APT repositories. Ships a built-in catalog of well-known repositories so consumers only need to list names. Also used internally by the `postgresql_pgdg`, `odoo`, `tailscale`, and `incus` roles. Supports both traditional one-line `.list` format and [DEB822 `.sources` format](https://manpages.ubuntu.com/manpages/noble/man5/sources.list.5.html).
+Configures third-party APT repositories. Ships a built-in catalog of well-known repositories so consumers only need to list names. Also used internally by the `postgresql_pgdg`, `odoo`, `tailscale`, `incus`, and `o11y` roles. Supports both traditional one-line `.list` format and [DEB822 `.sources` format](https://manpages.ubuntu.com/manpages/noble/man5/sources.list.5.html).
 
 
 ## Variables
@@ -10,7 +10,7 @@ Configures third-party APT repositories. Ships a built-in catalog of well-known 
 | `apt_repos_enable` | `[]` | List of catalog entries to enable (e.g. `["gh-cli", "tailscale"]`) |
 | `apt_repos_custom` | `[]` | Custom repo entries not in the catalog (see below) |
 
-Available catalog entries: `gh-cli`, `tailscale`, `postgresql-pgdg`, `odoo`, `incus-lts`.
+Available catalog entries: `gh-cli`, `tailscale`, `postgresql-pgdg`, `odoo`, `grafana`, `incus-lts`.
 
 Each `apt_repos_custom` entry is a dict with `name`, `gpg_key_url`, `gpg_keyring_path`, `dearmor` (bool), and either `repo` (one-line format) or `deb822: true` + `sources` (DEB822 format):
 

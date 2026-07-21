@@ -1,0 +1,49 @@
+---
+# Prometheus remote_write endpoint to push metrics to (required), e.g.
+# Grafana Cloud: https://prometheus-prod-XX-prod-YY.grafana.net/api/prom/push
+o11y_remote_write_url: ""
+
+# Basic auth credentials for the endpoint. For Grafana Cloud, username is
+# the numeric stack instance ID and password an access policy token with
+# the metrics:write scope. Best passed at runtime or from vaulted vars
+o11y_remote_write_username: ""
+o11y_remote_write_password: ""
+
+# Scrape interval. 60s = 1 datapoint per minute per series, the Grafana
+# Cloud free tier billing baseline
+o11y_scrape_interval: 60s
+
+# Value of the "job" label attached to all shipped series
+o11y_job_label: node
+
+# Allowlist of metric name regexes shipped to the provider, to keep the
+# active series budget low (e.g. Grafana Cloud free tier: 10k series).
+# Covers CPU, memory, filesystem, disk, network, load, pressure stall
+# information and hardware sensors (opinionated defaults)
+o11y_metrics_keep_default:
+  - up
+  - node_uname_info
+  - node_os_info
+  - node_boot_time_seconds
+  - node_time_seconds
+  - node_load1
+  - node_load5
+  - node_load15
+  - node_cpu_seconds_total
+  - node_context_switches_total
+  - node_memory_.+
+  - node_filesystem_.+
+  - node_disk_.+
+  - node_network_(receive|transmit)_.+
+  - node_pressure_.+
+  - node_hwmon_.+
+  - node_thermal_zone_temp
+
+# Additional metric name regexes to ship (user-defined)
+o11y_metrics_keep_extra: []
+
+# Additional labels attached to all shipped series (user-defined)
+o11y_external_labels: {}
+
+# Extra Alloy configuration appended verbatim (user-defined)
+o11y_extra_config: ""

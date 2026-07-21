@@ -5,6 +5,12 @@
     dest: "{{ _repo.dearmor | ternary('/tmp/' + _repo.name + '.asc', _repo.gpg_keyring_path) }}"
     mode: "0644"
 
+- name: "{{ _repo.name }} | Install gnupg (required to dearmor)"
+  ansible.builtin.apt:
+    name: gnupg
+    state: present
+  when: _repo.dearmor
+
 - name: "{{ _repo.name }} | Dearmor GPG key"
   ansible.builtin.command:
     cmd: "gpg --dearmor -o {{ _repo.gpg_keyring_path }} /tmp/{{ _repo.name }}.asc"

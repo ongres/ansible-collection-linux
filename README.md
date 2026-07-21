@@ -86,6 +86,7 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | `ubuntu_typec_displayport_fix` | Load typec_displayport module for USB-C HDMI output | [ubuntu_typec_displayport_fix.yml](playbooks/ubuntu_typec_displayport_fix.yml) | [docs](docs/roles/ubuntu_typec_displayport_fix.md) |
 | `firmware_upgrade` | Update firmware via fwupdmgr (LVFS) | [firmware_upgrade.yml](playbooks/firmware_upgrade.yml) | [docs](docs/roles/firmware_upgrade.md) |
 | `bare_metal` | Install hardware tooling (SMART, sensors, NVMe, memtest) on physical hosts, auto-skipping VMs | [bare_metal.yml](playbooks/bare_metal.yml) | [docs](docs/roles/bare_metal.md) |
+| `o11y` | Ship host metrics (and temperatures on physical hosts) to any Prometheus remote_write provider via Grafana Alloy | [o11y.yml](playbooks/o11y.yml) | [docs](docs/roles/o11y.md) |
 | `sysctl` | Apply sysctl tunables with opinionated defaults | [sysctl.yml](playbooks/sysctl.yml) | [docs](docs/roles/sysctl.md) |
 | `chrony` | Install chrony as the sole time service with slew-first configuration | [chrony.yml](playbooks/chrony.yml) | [docs](docs/roles/chrony.md) |
 | `privileged_user` | Create privileged user(s) with sudo and SSH access | [privileged_user.yml](playbooks/privileged_user.yml) | [docs](docs/roles/privileged_user.md) |

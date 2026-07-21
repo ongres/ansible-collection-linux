@@ -1,0 +1,53 @@
+// Managed by Ansible - DO NOT EDIT MANUALLY
+
+// Embedded node_exporter (includes hwmon/thermal sensors on bare metal)
+prometheus.exporter.unix "host" {
+}
+
+prometheus.scrape "host" {
+  targets         = prometheus.exporter.unix.host.targets
+  forward_to      = [prometheus.relabel.keep.receiver]
+  scrape_interval = "{{ o11y_scrape_interval }}"
+}
+
+// Ship only allowlisted metrics to stay within the provider series budget
+prometheus.relabel "keep" {
+  forward_to = [prometheus.remote_write.default.receiver]
+
+  rule {
+    source_labels = ["__name__"]
+    regex         = "{{ (o11y_metrics_keep_default + o11y_metrics_keep_extra) | join('|') }}"
+    action        = "keep"
+  }
+
+  rule {
+    target_label = "job"
+    replacement  = "{{ o11y_job_label }}"
+  }
+}
+
+prometheus.remote_write "default" {
+  endpoint {
+    url = "{{ o11y_remote_write_url }}"
+{% if o11y_remote_write_username | string | length > 0 %}
+
+    basic_auth {
+      username = "{{ o11y_remote_write_username }}"
+      password = "{{ o11y_remote_write_password }}"
+    }
+{% endif %}
+  }
+{% if o11y_external_labels | length > 0 %}
+
+  external_labels = {
+{% for key, value in o11y_external_labels.items() %}
+    {{ key }} = "{{ value }}",
+{% endfor %}
+  }
+{% endif %}
+}
+{% if o11y_extra_config | length > 0 %}
+
+// Extra configuration (user-defined)
+{{ o11y_extra_config }}
+{% endif %}
