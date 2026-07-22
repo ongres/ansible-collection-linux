@@ -22,16 +22,27 @@
           X-KVMD-User: "{{ pikvm_api_user }}"
           X-KVMD-Passwd: "{{ pikvm_api_password }}"
 
-    - name: Resolve ISO paths
+    - name: Resolve ISO paths and options
       ansible.builtin.set_fact:
         _pikvm_base_path: "{{ pikvm_msd_dir }}/{{ _pikvm_iso.file }}"
         _pikvm_iso_name: "{{ _pikvm_iso.file | regex_replace('\\.iso$', '') }}-autoinstall.iso"
         _pikvm_iso_path: "{{ pikvm_msd_dir }}/{{ _pikvm_iso.file | regex_replace('\\.iso$', '') }}-autoinstall.iso"
+        _pikvm_authkey: ""
+        _pikvm_ts_up_args: "{{ pikvm_tailscale_up_args }}"
+        _pikvm_want_ts: "{{ (pikvm_tailscale | bool)
+          or (pikvm_install_targets[pikvm_target].tailscale | default(false) | bool)
+          or (pikvm_tailscale_authkey | length > 0) }}"
 
 # Install: build the crafted ISO, attach it over MSD and reset the target.
 - name: Install target
   tags: install
   block:
+    # Resolve the Tailscale key first — the interactive prompt (tier 3) should come
+    # before the long ISO download/build, not in the middle of it.
+    - name: Resolve the Tailscale auth key
+      ansible.builtin.include_tasks: resolve_tailscale_key.yml
+      when: _pikvm_want_ts | bool
+
     - name: Make the appliance root filesystem writable
       ansible.builtin.command: rw
       changed_when: true

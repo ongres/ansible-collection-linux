@@ -41,7 +41,12 @@ image is attached.
 | `pikvm_kernel_args` | `autoinstall ds=nocloud;s=/cdrom/nocloud/` | Kernel arguments injected into the ISO's GRUB config. |
 | `pikvm_sysrq_keys` | `[KeyS, KeyU, KeyB]` | Magic SysRq keys sent (as `Alt+SysRq+<key>`) to reboot the target. |
 | `pikvm_sysrq_pause` | `3` | Seconds to wait between SysRq chords. |
-| `pikvm_tailscale_authkey` | `""` | If set, the crafted autoinstall joins the target to Tailscale on first boot. Pass at runtime with `-e`; never commit it. |
+| `pikvm_tailscale` | `false` | Request a first-boot Tailscale join for the target (also settable per target as `tailscale: true`). |
+| `pikvm_tailscale_authkey` | `""` | Explicit auth key (tier 1). Pass at runtime with `-e`; never commit it. Implies a join. |
+| `pikvm_tailscale_oauth_client_id` / `_secret` | `""` | Tailscale OAuth client (tier 2) used to mint a key automatically. |
+| `pikvm_tailscale_tags` | `[]` | ACL tags for OAuth-minted keys (Tailscale requires them), e.g. `["tag:server"]`. |
+| `pikvm_tailscale_key_expiry` | `3600` | Expiry (seconds) of a minted key. |
+| `pikvm_tailscale_keys_url` | `https://login.tailscale.com/admin/settings/keys` | Key-creation page shown/opened in the interactive prompt (tier 3). |
 | `pikvm_tailscale_up_args` | `""` | Extra args for `tailscale up` (the hostname is always set to the target name). |
 
 
@@ -63,14 +68,26 @@ install has completed to remove it.
 
 ### Tailscale bootstrap
 
-Pass `-e pikvm_tailscale_authkey=tskey-auth-…` and the crafted autoinstall adds a
-first-boot cloud-init `runcmd` that installs Tailscale and runs
-`tailscale up --auth-key=… --hostname=<target>`. The target therefore comes up
-already on the tailnet, so it can immediately be reached over Tailscale to run its
-own playbook (whose `ongres.linux.tailscale` step is consequently unnecessary).
-Use a one-off, pre-approved key (<https://login.tailscale.com/admin/settings/keys>);
-it is embedded in the crafted ISO, so treat that ISO as sensitive until removed
-(`--tags cleanup`).
+When a join is requested (`pikvm_tailscale: true` on the target, `-e pikvm_tailscale=true`,
+or simply passing an auth key), the crafted autoinstall gets a first-boot cloud-init
+`runcmd` that installs Tailscale and runs `tailscale up --auth-key=… --hostname=<target>`.
+The target comes up already on the tailnet, so it can immediately be reached over
+Tailscale to run its own playbook (whose `ongres.linux.tailscale` step is then
+unnecessary).
+
+The auth key is resolved in three tiers, so it never has to be created by hand when
+automation is set up:
+
+1. **Explicit** — `-e pikvm_tailscale_authkey=tskey-auth-…`.
+2. **Minted automatically** — if a Tailscale OAuth client is configured
+   (`pikvm_tailscale_oauth_client_id`/`_secret` + `pikvm_tailscale_tags`), the role
+   calls the Tailscale API to mint a one-off, pre-approved, tagged key. The OAuth
+   API calls run on the control node, so the client secret never reaches the appliance.
+3. **Interactive prompt** — otherwise the role opens/prints
+   `pikvm_tailscale_keys_url` and waits for you to paste a key.
+
+The key is embedded in the crafted ISO, so treat that ISO as sensitive and remove it
+with `--tags cleanup` once the install finishes.
 
 ### Fast re-seed
 
