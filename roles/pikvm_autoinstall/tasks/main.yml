@@ -139,7 +139,7 @@
     - name: Next steps
       ansible.builtin.debug:
         msg:
-          - "{{ pikvm_target }}: crafted ISO attached on switch port {{ _pikvm_port }}; target reset."
+          - "{{ pikvm_target }}: mounted ISO '{{ _pikvm_iso_name }}' as a CD-ROM on switch port {{ _pikvm_port }}; target reset."
           - "Watch the install in the PiKVM UI. When it finishes, remove the ISO with --tags cleanup:"
           - "ansible-playbook -i inventories/ongres/kvm01.ini -i tailscale-inventory.py playbooks/kvm01.yml -e pikvm_target={{ pikvm_target }} --tags cleanup"
 
