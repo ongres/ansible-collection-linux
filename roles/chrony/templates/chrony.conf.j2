@@ -12,7 +12,7 @@ sourcedir /etc/chrony/sources.d
 # Step the clock only if the offset is larger than the threshold (seconds),
 # and only during the first N updates after startup; always slew afterwards
 makestep {{ chrony_makestep }}
-{% if chrony_rtcsync %}
+{% if chrony_rtcsync | bool %}
 
 # Keep the hardware clock (RTC) disciplined by the system clock
 rtcsync

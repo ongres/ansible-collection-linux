@@ -12,7 +12,7 @@
     upgrade: dist
     update_cache: true
     cache_valid_time: 3600
-  when: apt_packages_server_upgrade | default(true)
+  when: apt_packages_server_upgrade | default(true) | bool
 
 - name: Install packages (server)
   ansible.builtin.apt:

@@ -1,7 +1,7 @@
 # Sudoers configuration for {{ _user.name }}
 # Managed by Ansible - DO NOT EDIT MANUALLY
 
-{% if _user.passwordless_sudo | default(false) %}
+{% if _user.passwordless_sudo | default(false) | bool %}
 {{ _user.name }} ALL=(ALL) NOPASSWD:ALL
 {% else %}
 {{ _user.name }} ALL=(ALL) ALL

@@ -2,4 +2,4 @@
 - hosts: all
   become: true
   roles:
-    - role: unifi_os_server
+    - role: ongres.linux.unifi_os_server

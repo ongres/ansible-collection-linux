@@ -43,5 +43,5 @@
 - name: Enable HTTPS remote API
   ansible.builtin.command:
     cmd: incus config set core.https_address :8443
-  when: incus_https_enabled
+  when: incus_https_enabled | bool
   changed_when: false

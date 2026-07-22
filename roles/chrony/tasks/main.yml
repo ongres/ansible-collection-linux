@@ -51,12 +51,12 @@
     cmd: timedatectl show --property=LocalRTC --value
   register: _chrony_local_rtc
   changed_when: false
-  when: chrony_rtc_in_utc
+  when: chrony_rtc_in_utc | bool
 
 - name: Set the RTC to UTC
   ansible.builtin.command:
     cmd: timedatectl set-local-rtc 0
   when:
-    - chrony_rtc_in_utc
+    - chrony_rtc_in_utc | bool
     - _chrony_local_rtc.stdout | trim == 'yes'
   changed_when: true
