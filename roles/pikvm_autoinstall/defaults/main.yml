@@ -45,6 +45,16 @@ pikvm_sysrq_keys:
   - KeyB   # reboot immediately
 pikvm_sysrq_pause: 3   # seconds between SysRq chords
 
+# After the reboot, optionally drive the firmware boot menu over the emulated
+# keyboard to boot the target from the PiKVM USB. Set `boot_keys` per target in
+# pikvm_install_targets to a list of PiKVM key names (web KeyboardEvent.code, e.g.
+# ArrowDown, Enter); if unset, this step is skipped. Keys are sent once the video
+# signal returns after the reset, spaced by boot_key_delay.
+pikvm_boot_key_delay: 0.5        # seconds between boot-menu key taps (per target: boot_key_delay)
+pikvm_boot_settle: 2             # seconds to wait after the video returns before sending keys
+pikvm_boot_reset_retries: 30     # ~Ns: wait for the video to drop after the reboot
+pikvm_boot_online_retries: 120   # ~Ns: wait for the video to return (POST)
+
 # Request a first-boot Tailscale join for the target: the crafted autoinstall gets
 # a cloud-init runcmd that installs tailscale and runs `tailscale up`, so the target
 # is reachable over Tailscale before its own playbook runs. Enable per target in

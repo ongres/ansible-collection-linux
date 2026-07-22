@@ -1,0 +1,41 @@
+---
+# Drive the target's firmware boot menu over the emulated keyboard so it boots
+# from the PiKVM USB. Runs after the reboot: wait for the video to drop (reset),
+# then reappear (POST), then send the per-target key sequence tap by tap.
+
+- name: Wait for the target video to drop (reset started)
+  ansible.builtin.uri:
+    url: "{{ pikvm_api_base }}/api/streamer"
+    method: GET
+    headers: "{{ _pikvm_headers }}"
+    validate_certs: false
+  register: _pikvm_vid
+  until: not (_pikvm_vid.json.result.streamer.source.online | default(true))
+  retries: "{{ pikvm_boot_reset_retries | int }}"
+  delay: 1
+  failed_when: false   # best effort — a fast reset may not be observed dropping
+
+- name: Wait for the target video to return (POST / boot menu)
+  ansible.builtin.uri:
+    url: "{{ pikvm_api_base }}/api/streamer"
+    method: GET
+    headers: "{{ _pikvm_headers }}"
+    validate_certs: false
+  register: _pikvm_vid
+  until: _pikvm_vid.json.result.streamer.source.online | default(false)
+  retries: "{{ pikvm_boot_online_retries | int }}"
+  delay: 1
+
+- name: Let the boot menu render
+  ansible.builtin.pause:
+    seconds: "{{ pikvm_boot_settle | int }}"
+
+- name: Send the boot-device key sequence
+  ansible.builtin.uri:
+    url: "{{ pikvm_api_base }}/api/hid/events/send_shortcut?keys={{ item }}"
+    method: POST
+    headers: "{{ _pikvm_headers }}"
+    validate_certs: false
+  loop: "{{ _pikvm_boot_keys }}"
+  loop_control:
+    pause: "{{ _pikvm_boot_key_delay | float }}"

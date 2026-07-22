@@ -29,7 +29,7 @@ image is attached.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `pikvm_target` | `""` | **Required.** Host to install; pass via `-e pikvm_target=<host>`. Must be a key of `pikvm_install_targets`. |
-| `pikvm_install_targets` | `{}` | Map of installable hosts to their switch port and base ISO: `{ host: { port: N, iso: <label> } }`, where `iso` is a key of `pikvm_isos`. |
+| `pikvm_install_targets` | `{}` | Map of installable hosts: `{ host: { port: N, iso: <label>, tailscale?: bool, boot_keys?: [..], boot_key_delay?: N } }`. `iso` is a key of `pikvm_isos`; `boot_keys` drives the firmware boot menu (see below). |
 | `pikvm_isos` | `{}` | Base ISOs keyed by label: `{ <label>: { file, url, checksum? } }`. Downloaded into the MSD store if `file` is absent; `checksum` (e.g. `sha256:<SHA256SUMS-url>`) is optional. |
 | `pikvm_autoinstall_dir` | `""` | Absolute directory on the control node holding `<host>/autoinstall.yaml`. |
 | `pikvm_api_base` | `https://127.0.0.1` | PiKVM REST API endpoint (self-signed cert; TLS verification is disabled). |
@@ -49,6 +49,9 @@ image is attached.
 | `pikvm_tailscale_keys_url` | `https://login.tailscale.com/admin/settings/keys` | Key-creation page shown/opened in the interactive prompt (tier 3). |
 | `pikvm_tailscale_up_args` | `""` | Extra args for `tailscale up` (the hostname is always set to the target name). |
 | `pikvm_disable_radios` | `true` | Disable Wi-Fi and Bluetooth on the target via a boot-time rfkill unit (headless servers). |
+| `pikvm_boot_key_delay` | `0.5` | Seconds between boot-menu key taps (per target: `boot_key_delay`). |
+| `pikvm_boot_settle` | `2` | Seconds to wait after the video returns before sending keys. |
+| `pikvm_boot_reset_retries` / `_online_retries` | `30` / `120` | Poll counts (~seconds) waiting for the video to drop after reboot / return at POST. |
 
 
 ## Usage
@@ -95,6 +98,26 @@ automation is set up:
 
 The key is embedded in the crafted ISO, so treat that ISO as sensitive and remove it
 with `--tags cleanup` once the install finishes.
+
+### Booting the target from the USB
+
+Attaching the ISO doesn't change the target's boot order, so unless its firmware
+already boots removable media first, set **`boot_keys`** on the target to navigate
+its firmware boot menu. After the reboot the role waits for the video signal to
+drop and return (POST), then sends each key (PiKVM `send_shortcut`, web
+KeyboardEvent.code names) spaced by `boot_key_delay` seconds. Example for a menu
+where the USB entry is reached with three downs, enter, one down, enter:
+
+```yaml
+pikvm_install_targets:
+  eros:
+    port: 1
+    iso: arm64-desktop
+    boot_keys: [ArrowDown, ArrowDown, ArrowDown, Enter, ArrowDown, Enter]
+    boot_key_delay: 0.5
+```
+
+Omit `boot_keys` to skip this and rely on the firmware boot order.
 
 ### Fast re-seed
 

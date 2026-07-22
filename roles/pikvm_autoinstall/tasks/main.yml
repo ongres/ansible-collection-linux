@@ -29,6 +29,8 @@
         _pikvm_iso_path: "{{ pikvm_msd_dir }}/{{ _pikvm_iso.file | regex_replace('\\.iso$', '') }}-autoinstall.iso"
         _pikvm_authkey: ""
         _pikvm_ts_up_args: "{{ pikvm_tailscale_up_args }}"
+        _pikvm_boot_keys: "{{ pikvm_install_targets[pikvm_target].boot_keys | default([]) }}"
+        _pikvm_boot_key_delay: "{{ pikvm_install_targets[pikvm_target].boot_key_delay | default(pikvm_boot_key_delay) }}"
         _pikvm_want_ts: "{{ (pikvm_tailscale | bool)
           or (pikvm_install_targets[pikvm_target].tailscale | default(false) | bool)
           or (pikvm_tailscale_authkey | length > 0) }}"
@@ -131,6 +133,10 @@
       loop: "{{ pikvm_sysrq_keys }}"
       loop_control:
         pause: "{{ pikvm_sysrq_pause }}"
+
+    - name: Select the boot device from the firmware menu (if configured)
+      ansible.builtin.include_tasks: boot_select.yml
+      when: _pikvm_boot_keys | length > 0
 
     - name: Restore read-only root filesystem
       ansible.builtin.command: ro
