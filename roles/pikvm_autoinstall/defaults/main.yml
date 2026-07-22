@@ -44,3 +44,13 @@ pikvm_sysrq_keys:
   - KeyU   # remount filesystems read-only
   - KeyB   # reboot immediately
 pikvm_sysrq_pause: 3   # seconds between SysRq chords
+
+# When set, the crafted autoinstall joins the target to Tailscale on first boot
+# (a cloud-init runcmd installs tailscale and runs `tailscale up`). This makes the
+# target reachable over Tailscale before its own playbook runs. The key is
+# ephemeral — pass it at runtime with -e, never commit it. Generate a one-off,
+# pre-approved key at https://login.tailscale.com/admin/settings/keys.
+pikvm_tailscale_authkey: ""
+# Extra args appended to `tailscale up`. The hostname is always set to the target
+# name so the MagicDNS name matches the inventory.
+pikvm_tailscale_up_args: ""

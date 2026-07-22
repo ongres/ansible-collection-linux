@@ -41,6 +41,8 @@ image is attached.
 | `pikvm_kernel_args` | `autoinstall ds=nocloud;s=/cdrom/nocloud/` | Kernel arguments injected into the ISO's GRUB config. |
 | `pikvm_sysrq_keys` | `[KeyS, KeyU, KeyB]` | Magic SysRq keys sent (as `Alt+SysRq+<key>`) to reboot the target. |
 | `pikvm_sysrq_pause` | `3` | Seconds to wait between SysRq chords. |
+| `pikvm_tailscale_authkey` | `""` | If set, the crafted autoinstall joins the target to Tailscale on first boot. Pass at runtime with `-e`; never commit it. |
+| `pikvm_tailscale_up_args` | `""` | Extra args for `tailscale up` (the hostname is always set to the target name). |
 
 
 ## Usage
@@ -58,6 +60,17 @@ ansible-playbook -i inventory -i tailscale-inventory.py \
 The default run performs the install (build + attach + reset); the crafted ISO is
 left in place so the target can boot it. Re-run with `--tags cleanup` once the
 install has completed to remove it.
+
+### Tailscale bootstrap
+
+Pass `-e pikvm_tailscale_authkey=tskey-auth-…` and the crafted autoinstall adds a
+first-boot cloud-init `runcmd` that installs Tailscale and runs
+`tailscale up --auth-key=… --hostname=<target>`. The target therefore comes up
+already on the tailnet, so it can immediately be reached over Tailscale to run its
+own playbook (whose `ongres.linux.tailscale` step is consequently unnecessary).
+Use a one-off, pre-approved key (<https://login.tailscale.com/admin/settings/keys>);
+it is embedded in the crafted ISO, so treat that ISO as sensitive until removed
+(`--tags cleanup`).
 
 ### Fast re-seed
 
