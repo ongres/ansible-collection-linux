@@ -11,31 +11,41 @@
     dest: "{{ pikvm_work_dir }}/user-data"
     mode: "0644"
 
-# When an auth key is given, add a first-boot Tailscale join so the target is
-# reachable over Tailscale as soon as it comes up (a prerequisite for running its
-# own playbook). This edits the target system's cloud-init user-data
-# (autoinstall.user-data.runcmd), which is installer-agnostic.
-- name: Add a first-boot Tailscale join to the autoinstall
-  when: _pikvm_authkey | default('') | length > 0
+# Append first-boot late-commands to the autoinstall. late-commands run during the
+# install (installer-agnostic — unlike cloud-init user-data, which the desktop
+# installer disables on the target). tailscaled isn't running in the installer
+# chroot, so we drop one-shot systemd units that act on first boot instead. Files
+# are written base64-decoded to sidestep quoting through the sh/curtin layers.
+- name: Add first-boot late-commands (radios / Tailscale)
+  when: (pikvm_disable_radios | bool) or (_pikvm_authkey | default('') | length > 0)
+  no_log: true          # the Tailscale command carries the auth key (inside base64)
   block:
     - name: Read the staged user-data
       ansible.builtin.slurp:
         src: "{{ pikvm_work_dir }}/user-data"
       register: _pikvm_ud_raw
 
-    - name: Merge the Tailscale runcmd into autoinstall.user-data
+    - name: Merge the late-commands into the autoinstall
       ansible.builtin.set_fact:
         _pikvm_ud_joined: >-
           {{ (_pikvm_ud_raw.content | b64decode | from_yaml)
-             | combine({'autoinstall': {'user-data': {'runcmd': _pikvm_runcmd}}}, recursive=True) }}
+             | combine({'autoinstall': {'late-commands': _pikvm_late}}, recursive=True) }}
       vars:
-        _pikvm_existing_runcmd: "{{ ((_pikvm_ud_raw.content | b64decode | from_yaml).autoinstall['user-data'] | default({})).runcmd | default([]) }}"
-        _pikvm_runcmd: "{{ _pikvm_existing_runcmd + _pikvm_ts_cmds }}"
-        _pikvm_ts_cmds:
-          - "curl -fsSL https://tailscale.com/install.sh | sh"
-          - "tailscale up --auth-key={{ _pikvm_authkey }} --hostname={{ pikvm_target }} {{ _pikvm_ts_up_args | default(pikvm_tailscale_up_args) }}"
+        _tt: "curtin in-target --target=/target --"
+        _existing_late: "{{ (_pikvm_ud_raw.content | b64decode | from_yaml).autoinstall['late-commands'] | default([]) }}"
+        _radios_late:
+          - "{{ _tt }} bash -c \"echo {{ lookup('template', 'disable-radios.sh.j2') | b64encode }} | base64 -d > /usr/local/sbin/disable-radios.sh; chmod 0755 /usr/local/sbin/disable-radios.sh\""
+          - "{{ _tt }} bash -c \"echo {{ lookup('template', 'disable-radios.service.j2') | b64encode }} | base64 -d > /etc/systemd/system/disable-radios.service\""
+          - "{{ _tt }} systemctl enable disable-radios.service"
+        _ts_late:
+          - "{{ _tt }} bash -c \"echo {{ lookup('template', 'tailscale-autojoin.sh.j2') | b64encode }} | base64 -d > /usr/local/sbin/tailscale-autojoin.sh; chmod 0755 /usr/local/sbin/tailscale-autojoin.sh\""
+          - "{{ _tt }} bash -c \"echo {{ lookup('template', 'tailscale-autojoin.service.j2') | b64encode }} | base64 -d > /etc/systemd/system/tailscale-autojoin.service\""
+          - "{{ _tt }} systemctl enable tailscale-autojoin.service"
+        _pikvm_late: "{{ _existing_late
+          + (pikvm_disable_radios | bool | ternary(_radios_late, []))
+          + ((_pikvm_authkey | default('') | length > 0) | ternary(_ts_late, [])) }}"
 
-    - name: Write user-data with the Tailscale join
+    - name: Write user-data with the late-commands
       ansible.builtin.copy:
         dest: "{{ pikvm_work_dir }}/user-data"
         mode: "0644"

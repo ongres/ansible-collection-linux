@@ -48,6 +48,7 @@ image is attached.
 | `pikvm_tailscale_key_expiry` | `3600` | Expiry (seconds) of a minted key. |
 | `pikvm_tailscale_keys_url` | `https://login.tailscale.com/admin/settings/keys` | Key-creation page shown/opened in the interactive prompt (tier 3). |
 | `pikvm_tailscale_up_args` | `""` | Extra args for `tailscale up` (the hostname is always set to the target name). |
+| `pikvm_disable_radios` | `true` | Disable Wi-Fi and Bluetooth on the target via a boot-time rfkill unit (headless servers). |
 
 
 ## Usage
@@ -69,11 +70,17 @@ install has completed to remove it.
 ### Tailscale bootstrap
 
 When a join is requested (`pikvm_tailscale: true` on the target, `-e pikvm_tailscale=true`,
-or simply passing an auth key), the crafted autoinstall gets a first-boot cloud-init
-`runcmd` that installs Tailscale and runs `tailscale up --auth-key=… --hostname=<target>`.
-The target comes up already on the tailnet, so it can immediately be reached over
-Tailscale to run its own playbook (whose `ongres.linux.tailscale` step is then
-unnecessary).
+or simply passing an auth key), the crafted autoinstall gets `late-commands` that drop
+a **first-boot systemd one-shot** which installs Tailscale and runs
+`tailscale up --auth-key=… --hostname=<target>`, then disables itself. The target comes
+up already on the tailnet, so it can immediately be reached over Tailscale to run its
+own playbook (whose `ongres.linux.tailscale` step is then unnecessary).
+
+`late-commands` are used rather than cloud-init `user-data`/`runcmd` because the desktop
+installer disables cloud-init on the installed system; `late-commands` run during the
+install regardless. The one-shot unit is needed because `tailscaled` is not running in
+the installer chroot. The same mechanism, controlled by `pikvm_disable_radios` (on by
+default), drops a boot unit that blocks Wi-Fi and Bluetooth via `rfkill`.
 
 The auth key is resolved in three tiers, so it never has to be created by hand when
 automation is set up:

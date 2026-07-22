@@ -1,0 +1,15 @@
+#!/bin/bash
+# First-boot Tailscale join, installed by the pikvm_autoinstall role. Runs once
+# (guarded by the systemd unit), installs Tailscale if missing, then joins.
+set -e
+if ! command -v tailscale >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y curl
+    curl -fsSL https://tailscale.com/install.sh | sh
+fi
+systemctl enable --now tailscaled
+tailscale up --auth-key={{ _pikvm_authkey }} --hostname={{ pikvm_target }} {{ _pikvm_ts_up_args | default(pikvm_tailscale_up_args) }}
+mkdir -p /var/lib/tailscale
+touch /var/lib/tailscale/autojoin.done
+systemctl disable tailscale-autojoin.service

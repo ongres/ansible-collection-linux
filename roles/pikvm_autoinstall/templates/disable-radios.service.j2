@@ -1,0 +1,10 @@
+[Unit]
+Description=Block Wi-Fi and Bluetooth radios (pikvm_autoinstall)
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/disable-radios.sh
+
+[Install]
+WantedBy=multi-user.target

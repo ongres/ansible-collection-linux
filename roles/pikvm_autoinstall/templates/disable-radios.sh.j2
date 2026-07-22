@@ -1,0 +1,6 @@
+#!/bin/sh
+# Block Wi-Fi and Bluetooth radios at boot, installed by the pikvm_autoinstall
+# role. Hardware-agnostic via rfkill (installed on first boot if missing).
+command -v rfkill >/dev/null 2>&1 || { apt-get update && apt-get install -y rfkill; }
+rfkill block wifi || true
+rfkill block bluetooth || true

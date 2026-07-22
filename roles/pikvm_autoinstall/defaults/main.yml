@@ -68,3 +68,8 @@ pikvm_tailscale_tags: []          # e.g. ["tag:server"]; required when minting v
 pikvm_tailscale_key_expiry: 3600  # seconds; minted keys are single-use + pre-approved
 # Where to send the operator to create a key by hand (tier 3).
 pikvm_tailscale_keys_url: "https://login.tailscale.com/admin/settings/keys"
+
+# Disable Wi-Fi and Bluetooth on the installed target (a boot-time systemd unit
+# blocks both radios via rfkill). On by default — these are headless rack servers;
+# set false for a host that needs them.
+pikvm_disable_radios: true

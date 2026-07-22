@@ -1,0 +1,12 @@
+[Unit]
+Description=First-boot Tailscale join (pikvm_autoinstall)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=!/var/lib/tailscale/autojoin.done
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tailscale-autojoin.sh
+
+[Install]
+WantedBy=multi-user.target
