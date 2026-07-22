@@ -80,6 +80,7 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | Role | Purpose | Playbook | Docs |
 |------|---------|----------|------|
 | `apt_repo` | Configure third-party APT repositories from a built-in catalog or custom entries | [apt_repo.yml](playbooks/apt_repo.yml) | [docs](docs/roles/apt_repo.md) |
+| `apt_packages_common` | Install/remove apt packages for all devices (included by the server and desktop roles) | [apt_packages_common.yml](playbooks/apt_packages_common.yml) | [docs](docs/roles/apt_packages_common.md) |
 | `apt_packages_server` | Install/remove apt packages for servers | [apt_packages_server.yml](playbooks/apt_packages_server.yml) | [docs](docs/roles/apt_packages_server.md) |
 | `apt_packages_desktop` | Install/remove apt packages for desktops | [apt_packages_desktop.yml](playbooks/apt_packages_desktop.yml) | [docs](docs/roles/apt_packages_desktop.md) |
 | `ubuntu_uutils_fix` | Replace buggy uutils with GNU coreutils (Ubuntu 25.10+) | [ubuntu_uutils_fix.yml](playbooks/ubuntu_uutils_fix.yml) | [docs](docs/roles/ubuntu_uutils_fix.md) |

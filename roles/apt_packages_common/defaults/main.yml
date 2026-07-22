@@ -1,0 +1,15 @@
+---
+# Packages to install on all devices, servers and desktops alike
+# (opinionated defaults)
+apt_packages_common_install_default:
+  - mtr-tiny
+  - nmap
+
+# Additional packages to install on all devices (user-defined)
+apt_packages_common_install_extra: []
+
+# Packages to remove on all devices (opinionated defaults)
+apt_packages_common_remove_default: []
+
+# Additional packages to remove on all devices (user-defined)
+apt_packages_common_remove_extra: []

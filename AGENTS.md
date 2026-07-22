@@ -13,3 +13,8 @@ When a role is added, removed, or renamed:
 
 3. **Playbook** must be created/removed under `playbooks/`:
    - One playbook per role, using `hosts: all`, `become: true`, and no variables
+
+
+## Documentation
+
+- Do **not** enumerate package list defaults in `docs/roles/*.md` variable tables — they drift out of sync as lists grow. Write *(see [defaults](../../roles/<role_name>/defaults/main.yml))* linking to the source instead.

@@ -15,7 +15,7 @@ Fact gathering must be enabled (`gather_facts: true`, the Ansible default) for d
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `bare_metal_skip_if_virtual` | `true` | Skip the role entirely on virtualized guests |
-| `bare_metal_packages_default` | `[smartmontools, lm-sensors, nvme-cli, memtester, memtest86+]` | Hardware tooling packages (opinionated defaults) |
+| `bare_metal_packages_default` | *(see [defaults](../../roles/bare_metal/defaults/main.yml))* | Hardware tooling packages (opinionated defaults) |
 | `bare_metal_packages_extra` | `[]` | Additional packages to install (user-defined) |
 | `bare_metal_smartd_enabled` | `true` | Enable and start the `smartd` SMART monitoring daemon |
 

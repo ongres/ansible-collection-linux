@@ -1,5 +1,9 @@
 ---
 
+- name: Manage common packages
+  ansible.builtin.include_role:
+    name: apt_packages_common
+
 - name: Remove packages (server)
   ansible.builtin.apt:
     name: "{{ apt_packages_server_remove_default + apt_packages_server_remove_extra }}"

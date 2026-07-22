@@ -1,0 +1,15 @@
+---
+- name: Remove packages (common)
+  ansible.builtin.apt:
+    name: "{{ apt_packages_common_remove_default + apt_packages_common_remove_extra }}"
+    state: absent
+    purge: yes
+  when: (apt_packages_common_remove_default + apt_packages_common_remove_extra) | length > 0
+
+- name: Install packages (common)
+  ansible.builtin.apt:
+    name: "{{ apt_packages_common_install_default + apt_packages_common_install_extra }}"
+    state: present
+    update_cache: yes
+    cache_valid_time: 3600
+  when: (apt_packages_common_install_default + apt_packages_common_install_extra) | length > 0

@@ -3,8 +3,7 @@
 apt_packages_server_upgrade: true
 
 # Packages to install on servers (opinionated defaults)
-apt_packages_server_install_default:
-  - mtr-tiny
+apt_packages_server_install_default: []
 
 # Additional packages to install on servers (user-defined)
 apt_packages_server_install_extra: []
