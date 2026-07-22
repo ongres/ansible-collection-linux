@@ -5,6 +5,7 @@ apt_packages_desktop_upgrade: true
 # Packages to install on desktops (opinionated defaults)
 apt_packages_desktop_install_default:
   - dconf-editor
+  - mtr-tiny
 
 # Additional packages to install on desktops (user-defined)
 apt_packages_desktop_install_extra: []

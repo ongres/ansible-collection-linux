@@ -8,7 +8,7 @@ Manages apt packages for server devices.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `apt_packages_server_upgrade` | `true` | Run dist-upgrade before installing packages |
-| `apt_packages_server_install_default` | `[]` | Packages to install (opinionated defaults) |
+| `apt_packages_server_install_default` | `[mtr-tiny]` | Packages to install (opinionated defaults) |
 | `apt_packages_server_install_extra` | `[]` | Additional packages to install (user-defined) |
 | `apt_packages_server_remove_default` | `[]` | Packages to remove (opinionated defaults) |
 | `apt_packages_server_remove_extra` | `[]` | Additional packages to remove (user-defined) |
