@@ -29,6 +29,10 @@ pikvm_install_targets: {}
 # The host to install this run — pass at runtime with -e pikvm_target=<host>.
 pikvm_target: ""
 
+# GRUB boot-loader menu timeout (seconds) in the crafted ISO. 0 boots the default
+# entry immediately — appropriate for an unattended install.
+pikvm_grub_timeout: 0
+
 # Kernel arguments appended to the installer so it runs unattended from the
 # NoCloud seed embedded at /nocloud on the crafted ISO. The datasource is quoted
 # because `;` is a command separator in GRUB — without the quotes GRUB truncates

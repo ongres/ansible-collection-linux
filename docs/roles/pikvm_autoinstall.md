@@ -39,6 +39,7 @@ image is attached.
 | `pikvm_force_rebuild` | `false` | Force a full rebuild instead of the fast session append. |
 | `pikvm_work_dir` | `/tmp/pikvm_autoinstall` | Scratch directory for building the ISO. |
 | `pikvm_kernel_args` | `autoinstall ds=nocloud;s=/cdrom/nocloud/` | Kernel arguments injected into the ISO's GRUB config. |
+| `pikvm_grub_timeout` | `0` | GRUB menu timeout (seconds) in the crafted ISO; 0 boots immediately. Applied on full build. |
 | `pikvm_sysrq_keys` | `[KeyS, KeyU, KeyB]` | Magic SysRq keys sent (as `Alt+SysRq+<key>`) to reboot the target. |
 | `pikvm_sysrq_pause` | `3` | Seconds to wait between SysRq chords. |
 | `pikvm_tailscale` | `false` | Request a first-boot Tailscale join for the target (also settable per target as `tailscale: true`). |

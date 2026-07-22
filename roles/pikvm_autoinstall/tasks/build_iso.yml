@@ -98,6 +98,12 @@
         regexp: '^(\s*linux\s+\S+)(.*)$'
         replace: '\1 {{ pikvm_kernel_args }}\2'
 
+    - name: Set the GRUB boot-loader timeout
+      ansible.builtin.replace:
+        path: "{{ pikvm_work_dir }}/grub.cfg"
+        regexp: '^(\s*set\s+timeout=)\d+'
+        replace: '\g<1>{{ pikvm_grub_timeout }}'
+
     - name: Remaster the ISO with the autoinstall seed (replaying the source boot setup)
       ansible.builtin.command:
         argv:
