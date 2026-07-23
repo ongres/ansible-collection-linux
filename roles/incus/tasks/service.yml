@@ -1,0 +1,31 @@
+---
+# Order incus.service after tailscaled and block (bounded) until the cluster/API address
+# DNS name resolves. Without this, incusd can start before Tailscale MagicDNS is up at
+# boot, fail to resolve its core/cluster https_address, and abort init. Only meaningful
+# when the address is a Tailscale MagicDNS name (gated by incus_service_wait_for_dns).
+- name: Install the incus DNS-wait helper
+  ansible.builtin.template:
+    src: incus-wait-dns.sh.j2
+    dest: /usr/local/sbin/incus-wait-dns.sh
+    mode: "0755"
+  register: _incus_wait_dns_script
+
+- name: Ensure the incus.service drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/incus.service.d
+    state: directory
+    mode: "0755"
+
+- name: Install the incus.service Tailscale-DNS ordering drop-in
+  ansible.builtin.template:
+    src: incus-tailscale-dns-wait.conf.j2
+    dest: /etc/systemd/system/incus.service.d/10-tailscale-dns-wait.conf
+    mode: "0644"
+  register: _incus_dns_wait_dropin
+
+# daemon-reload only — the drop-in affects boot ordering, not the running daemon, so there
+# is no need to restart incusd (a restart would be disruptive and is deliberately avoided).
+- name: Reload systemd so the ordering + drop-in take effect
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: _incus_wait_dns_script is changed or _incus_dns_wait_dropin is changed

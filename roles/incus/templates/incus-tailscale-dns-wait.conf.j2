@@ -1,0 +1,10 @@
+# Managed by Ansible (ongres.linux.incus) — do not edit on the host.
+# incusd binds its cluster/API address ({{ incus_service_dns_wait_name }}), a Tailscale
+# MagicDNS name. Order incus after tailscaled and wait for the name to resolve, so a boot
+# race with MagicDNS can't leave the daemon unable to bind and abort startup.
+[Unit]
+After=tailscaled.service
+Wants=tailscaled.service
+
+[Service]
+ExecStartPre=/usr/local/sbin/incus-wait-dns.sh

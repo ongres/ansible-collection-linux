@@ -57,6 +57,14 @@
 - name: Install and configure Incus
   ansible.builtin.include_tasks: install.yml
 
+# Order incus after tailscaled + resolve-wait when the address is a Tailscale MagicDNS name,
+# so a boot race with MagicDNS can't leave incusd unable to bind its DNS cluster address.
+- name: Order incus.service startup behind Tailscale DNS resolution
+  ansible.builtin.include_tasks: service.yml
+  when:
+    - incus_service_wait_for_dns
+    - incus_service_dns_wait_name | length > 0
+
 - name: Configure Incus flavor profiles
   ansible.builtin.include_tasks: profiles.yml
   when: incus_profiles | length > 0

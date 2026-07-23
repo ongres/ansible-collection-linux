@@ -22,6 +22,10 @@ Installs [Incus](https://linuxcontainers.org/incus/) and initializes it with a p
 | `incus_https_enabled` | `false` | Expose the remote API over HTTPS on port 8443 (ignored when clustering, which binds the API itself) |
 | `incus_metrics_enabled` | `false` | Expose the Prometheus/OpenMetrics endpoint on a dedicated listener, with authentication disabled (loopback default; for a local scraping agent) |
 | `incus_metrics_address` | `"127.0.0.1:8444"` | Address of the metrics listener; bind beyond loopback only with metrics certificates, which this role does not manage |
+
+| `incus_service_wait_for_dns` | `false` | Order `incus.service` after `tailscaled` and wait for the cluster/API DNS name to resolve before start (only needed when the address is a Tailscale MagicDNS name) |
+| `incus_service_dns_wait_name` | host of `incus_cluster_address` | Name the startup helper waits to resolve (`:port` stripped) |
+| `incus_service_dns_wait_timeout` | `60` | Upper bound (seconds) on the resolve-wait before incusd starts anyway |
 | `incus_cluster_enabled` | `false` | Bootstrap this host as the **first member** of a new Incus cluster |
 | `incus_cluster_server_name` | `"{{ inventory_hostname }}"` | This member's name in the cluster |
 | `incus_cluster_address` | `""` | `address:port` the member listens on for cluster + API traffic (must be reachable by other members); required when clustering |
@@ -127,6 +131,31 @@ incus_storage_source: "zp0/incus"                        # this member's local s
 > A single-member cluster works but has no redundancy. Scale **1 → 3 in one step** (a 2-member
 > cluster has no quorum majority and is worse than one); three voting members are the minimum for
 > quorum/HA.
+
+
+## Service startup ordering (Tailscale MagicDNS)
+
+When `incus_cluster_address` is a **Tailscale MagicDNS name** (e.g. `eros.tail44b5a.ts.net:8443`),
+`incusd` binds `core.https_address`/`cluster.https_address` to that name. Nothing orders
+`incus.service` after `tailscaled` by default (only `network-online.target`), so at boot `incusd` can
+start before MagicDNS is up, fail to resolve the name, and **abort init** (`Failed to initialize
+global database`). It only stays up because a long-running daemon bound the address earlier — making
+any reboot/upgrade a latent brick.
+
+Set `incus_service_wait_for_dns: true` to install a systemd drop-in
+(`/etc/systemd/system/incus.service.d/10-tailscale-dns-wait.conf`) that orders `incus.service`
+`After=tailscaled.service` plus a helper (`/usr/local/sbin/incus-wait-dns.sh`) run as `ExecStartPre`
+that blocks — bounded by `incus_service_dns_wait_timeout` — until `incus_service_dns_wait_name`
+resolves. The wait name defaults to the host portion of `incus_cluster_address`. Applying it only
+`daemon-reload`s (the drop-in affects boot ordering, not the running daemon — no restart).
+
+```yaml
+incus_cluster_address: "{{ ansible_host }}:8443"   # a MagicDNS name
+incus_service_wait_for_dns: true
+```
+
+> Alternatively, bind to the node's stable Tailscale **IP** to avoid DNS at boot entirely — at the
+> cost of the member URL showing an IP instead of the name.
 
 
 ## Flavor profiles

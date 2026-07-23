@@ -45,6 +45,21 @@ incus_https_enabled: false
 incus_metrics_enabled: false
 incus_metrics_address: "127.0.0.1:8444"
 
+# --- Service startup ordering (opt-in) ---
+# When the cluster/API address is a DNS name resolved by Tailscale MagicDNS, incusd must
+# not start before tailscaled is up and the name resolves, or it fails to bind at boot
+# (Incus init aborts on an unresolvable core/cluster https_address). Enable to install a
+# systemd drop-in ordering incus.service After tailscaled.service plus a helper that blocks
+# (bounded) until incus_service_dns_wait_name resolves. Off by default: only needed when
+# the address is a Tailscale MagicDNS name (pointless for IP-literal addresses).
+incus_service_wait_for_dns: false
+# Name the startup helper waits to resolve. Defaults to the host portion of
+# incus_cluster_address (its :port stripped).
+incus_service_dns_wait_name: "{{ incus_cluster_address | regex_replace(':[0-9]+$', '') }}"
+# Upper bound (seconds) on the resolve-wait; after it incusd starts anyway, so a tailscaled
+# failure cannot hang boot indefinitely.
+incus_service_dns_wait_timeout: 60
+
 # Clustering. When enabled, the host is bootstrapped as the FIRST member of a new
 # Incus cluster (further members join later with a token). Cluster mode binds the
 # HTTPS API to incus_cluster_address, so it implies the remote API is exposed;

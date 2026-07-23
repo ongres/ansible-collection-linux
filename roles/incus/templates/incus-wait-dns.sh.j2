@@ -1,0 +1,15 @@
+#!/bin/sh
+# Managed by Ansible (ongres.linux.incus) — do not edit on the host.
+# Block (bounded) until the Incus cluster/API address DNS name resolves, so incusd does
+# not lose a boot race with tailscaled/MagicDNS and fail to bind. Exits 0 regardless: a
+# tailscaled failure must let incusd try (and fail fast) rather than hang boot forever.
+name="{{ incus_service_dns_wait_name }}"
+timeout="{{ incus_service_dns_wait_timeout }}"
+n=0
+while [ "$n" -lt "$timeout" ]; do
+    getent hosts "$name" >/dev/null 2>&1 && exit 0
+    n=$((n + 1))
+    sleep 1
+done
+echo "incus-wait-dns: timed out after ${timeout}s waiting for '${name}' to resolve; starting incusd anyway" >&2
+exit 0
