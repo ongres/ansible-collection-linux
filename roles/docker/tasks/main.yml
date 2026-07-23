@@ -1,0 +1,36 @@
+---
+# Ensure the keyring directory exists before apt_repo writes Docker's GPG key there.
+- name: Ensure APT keyrings directory exists
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+# Docker's official APT repository (docker.com) from the apt_repo catalog.
+- name: Configure Docker's official APT repository
+  ansible.builtin.include_role:
+    name: apt_repo
+  vars:
+    apt_repos_enable:
+      - docker-ce
+
+- name: Install Docker Engine, CLI, containerd, and plugins
+  ansible.builtin.apt:
+    name: "{{ docker_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure the Docker service is enabled and running
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+
+- name: Add users to the docker group
+  ansible.builtin.user:
+    name: "{{ item }}"
+    groups: docker
+    append: true
+  loop: "{{ docker_users }}"
+  when: docker_users | length > 0

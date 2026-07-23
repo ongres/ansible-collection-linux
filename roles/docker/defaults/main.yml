@@ -1,0 +1,13 @@
+---
+# Packages from Docker's official APT repository (docker.com) — the Docker Engine, CLI,
+# containerd runtime, and the buildx/compose plugins. NOT the distro's docker.io.
+docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+
+# Users to add to the "docker" group. Membership grants root-equivalent control of the
+# daemon, so keep this list minimal (empty = manage Docker via sudo only).
+docker_users: []
