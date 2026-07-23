@@ -9,6 +9,14 @@ nix_install_checksums:
   x86_64: "sha256:0c3960a9792331a22081c3c7a5d8465db9b17c50b3acdf18587fa4c6f2cb1158"
   aarch64: "sha256:4d0302a2910f5eec1c33b8deef634f04899a75737e7001ec49908d003ae5efda"
 
+# Nix "system" string per architecture — used to build the installer tarball name and
+# URL (nix-<version>-<system>.tar.xz). The upstream nix-install role hardcodes
+# x86_64-linux, so we must pass the arch-correct build. Keys match
+# ansible_facts['architecture'] values.
+nix_install_systems:
+  x86_64: x86_64-linux
+  aarch64: aarch64-linux
+
 # Nixpkgs channel version (defaults to home_manager_nixpkgs_version for consistency)
 nix_install_nixpkgs_version: "{{ home_manager_nixpkgs_version | default('26.05') }}"
 

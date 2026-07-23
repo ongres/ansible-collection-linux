@@ -3,6 +3,7 @@
   ansible.builtin.assert:
     that:
       - ansible_facts['architecture'] in nix_install_checksums
+      - ansible_facts['architecture'] in nix_install_systems
     fail_msg: >-
       Unsupported architecture '{{ ansible_facts['architecture'] }}'.
       Supported: {{ nix_install_checksums.keys() | list | join(', ') }}
@@ -12,6 +13,9 @@
     name: nix-install
   vars:
     nix_version: "{{ nix_install_version }}"
+    # Override the upstream role's hardcoded x86_64-linux build string so the URL,
+    # temp tarball path, and unarchive all use the target's architecture.
+    nix_build: "nix-{{ nix_install_version }}-{{ nix_install_systems[ansible_facts['architecture']] }}"
     installer_checksum: "{{ nix_install_checksums[ansible_facts['architecture']] }}"
     config: "{{ nix_install_config }}"
     nix_commands: "{{ nix_install_commands }}"
