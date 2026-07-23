@@ -1,0 +1,86 @@
+---
+- name: Install build dependencies
+  ansible.builtin.apt:
+    name: "{{ capn_image_builder_build_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Check installed Go version
+  ansible.builtin.command:
+    cmd: "{{ capn_image_builder_go_prefix }}/bin/go version"
+  register: _capn_go_check
+  changed_when: false
+  failed_when: false
+
+- name: Install the Go toolchain ({{ capn_image_builder_go_version }})
+  when: "'go' + capn_image_builder_go_version + ' ' not in (_capn_go_check.stdout | default(''))"
+  block:
+    - name: Download the Go tarball
+      ansible.builtin.get_url:
+        url: "https://go.dev/dl/go{{ capn_image_builder_go_version }}.linux-{{ capn_image_builder_arch }}.tar.gz"
+        dest: "/tmp/go-{{ capn_image_builder_go_version }}.tar.gz"
+        mode: "0644"
+
+    - name: Remove any previous Go install
+      ansible.builtin.file:
+        path: "{{ capn_image_builder_go_prefix }}"
+        state: absent
+
+    - name: Unpack Go into /usr/local
+      ansible.builtin.unarchive:
+        src: "/tmp/go-{{ capn_image_builder_go_version }}.tar.gz"
+        dest: /usr/local
+        remote_src: true
+
+- name: Clone/checkout cluster-api-provider-incus at {{ capn_image_builder_ref }}
+  ansible.builtin.git:
+    repo: "{{ capn_image_builder_repo }}"
+    dest: "{{ capn_image_builder_src }}"
+    version: "{{ capn_image_builder_ref }}"
+    depth: 1
+  register: _capn_git
+
+- name: Check for the image-builder binary
+  ansible.builtin.stat:
+    path: "{{ capn_image_builder_src }}/bin/image-builder"
+  register: _capn_ib_bin
+
+- name: Build the image-builder binary
+  ansible.builtin.command:
+    cmd: make image-builder
+    chdir: "{{ capn_image_builder_src }}"
+  environment:
+    PATH: "{{ capn_image_builder_go_prefix }}/bin:{{ ansible_env.PATH }}"
+    GOCACHE: "{{ capn_image_builder_src }}/.gocache"
+    GOPATH: "{{ capn_image_builder_src }}/.gopath"
+  when: _capn_git is changed or not _capn_ib_bin.stat.exists
+  changed_when: true
+
+# Idempotency: only build images whose alias is not already in the local Incus store.
+- name: List existing local Incus image aliases
+  ansible.builtin.command:
+    cmd: incus image list --format csv --columns l
+  register: _capn_incus_aliases
+  changed_when: false
+
+- name: Build and publish kubeadm images into the local Incus store
+  # image-builder launches a builder instance (VM for virtual-machine images — needs Incus
+  # KVM support on this host), provisions the kubeadm stack, then `incus publish`es it under
+  # --image-alias. Talks to Incus over the local socket, so this runs as root.
+  ansible.builtin.command:
+    cmd: >-
+      {{ capn_image_builder_src }}/bin/image-builder kubeadm --v=4
+      --output {{ capn_image_builder_src }}/{{ item.alias | regex_replace('[/:]', '_') }}.tar.gz
+      --kubernetes-version {{ item.kubernetes_version }}
+      --base-image {{ item.base_image }}
+      --image-alias {{ item.alias }}
+      --instance-type {{ item.instance_type }}
+    chdir: "{{ capn_image_builder_src }}"
+  environment:
+    PATH: "{{ capn_image_builder_go_prefix }}/bin:{{ ansible_env.PATH }}"
+  loop: "{{ capn_images }}"
+  loop_control:
+    label: "{{ item.alias }} ({{ item.instance_type }}, {{ item.kubernetes_version }})"
+  when: item.alias not in _capn_incus_aliases.stdout
+  changed_when: true
