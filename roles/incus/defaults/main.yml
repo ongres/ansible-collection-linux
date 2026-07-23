@@ -44,3 +44,99 @@ incus_https_enabled: false
 # which this role does not manage
 incus_metrics_enabled: false
 incus_metrics_address: "127.0.0.1:8444"
+
+# Clustering. When enabled, the host is bootstrapped as the FIRST member of a new
+# Incus cluster (further members join later with a token). Cluster mode binds the
+# HTTPS API to incus_cluster_address, so it implies the remote API is exposed;
+# incus_https_enabled is therefore ignored while clustering is on.
+incus_cluster_enabled: false
+incus_cluster_server_name: "{{ inventory_hostname }}"
+# Address:port this member listens on for cluster + API traffic. Must be a routable
+# address other members can reach (e.g. the Tailscale IP). Required when clustering.
+incus_cluster_address: ""
+
+# Join an EXISTING cluster instead of bootstrapping a new one. Set on every member
+# except the seed. When true the member joins the cluster reachable at
+# incus_cluster_join_address using a one-time token minted on an existing member with
+# `incus cluster add <this server_name>`. incus_cluster_enabled must also be true.
+# Exactly one member bootstraps (join=false); the rest join.
+incus_cluster_join: false
+# address:port of an existing cluster member to join (required when joining).
+incus_cluster_join_address: ""
+# One-time join token from `incus cluster add <name>` on an existing member
+# (required when joining). Treat as a secret; source it from the secret store.
+incus_cluster_join_token: ""
+
+# Instance flavor profiles, applied idempotently on every run (in addition to the
+# "default" profile created at init). Each item: {name, description?, config?, devices?}.
+# config/devices mirror `incus profile show` (e.g. limits.cpu, limits.memory, a root
+# disk device with size). Profiles stack at launch: `--profile default --profile ct-small`.
+incus_profiles: []
+
+# Incus projects, applied idempotently (in addition to the built-in "default" project).
+# Each item: {name, description?, config?}. config mirrors `incus project show` (e.g.
+# features.*, restricted.*, limits.*). Use a dedicated project to isolate a workload
+# class (e.g. Kubernetes node VMs) from other instances on the same cluster.
+incus_projects: []
+
+# Client certificates to add to the daemon trust store, applied idempotently (matched
+# by name). Each item: {name, certificate, projects?, restricted?, type?}. `certificate`
+# is the PEM public cert (the private key stays in the secret store, never here); set
+# `restricted: true` with `projects: [<name>]` to scope an external controller to one
+# project. Requires the remote API to be reachable (cluster mode binds it to
+# incus_cluster_address).
+incus_trusted_certificates: []
+
+# --- OVN networking (opt-in) ---
+# When enabled, installs OVN/Open vSwitch, points Incus at the OVN northbound database,
+# and (optionally, on one designated node) creates an uplink + OVN overlay networks so
+# instances on any cluster member share a virtual L2/L3 independent of physical wiring.
+# The OVN control plane (ovn-central RAFT + ovn-controller encapsulation) is real host
+# plumbing driven by explicit vars (not inventory auto-discovery) to keep the role
+# generic; validate on hardware. DBs are configured insecure (TCP, no TLS) — run OVN
+# traffic over a trusted network (e.g. Tailscale) or add TLS as a hardening follow-up.
+incus_ovn_enabled: false
+
+# Packages: ovn-host (+ Open vSwitch) on every member; ovn-central on central nodes only.
+incus_ovn_host_packages:
+  - ovn-host
+  - openvswitch-switch
+incus_ovn_central_packages:
+  - ovn-central
+
+# Is THIS host an OVN central (RAFT NB/SB DB + northd) node?
+incus_ovn_central: false
+# This host's address for OVN DB binding + Geneve encapsulation (e.g. its Tailscale/LAN
+# IP). Required when incus_ovn_enabled; empty falls back to 127.0.0.1 for encapsulation.
+incus_ovn_local_address: ""
+# Addresses of ALL ovn-central nodes in stable order; the first is the RAFT bootstrap.
+# A single-central setup is just one address. Used to template /etc/default/ovn-central
+# and to derive the northbound/southbound connection strings.
+incus_ovn_central_addresses: []
+# Overrides for the derived connection strings (leave empty to derive from the addresses
+# above: tcp:<addr>:6641 for NB, tcp:<addr>:6642 for SB, or the local unix socket when a
+# single central node is also this host).
+incus_ovn_northbound_connection: ""
+incus_ovn_southbound_connection: ""
+
+# Uplink + OVN network creation is a cluster-level, run-once operation: enable it on ONE
+# designated node. The uplink is a physical network with a member-specific parent NIC.
+incus_ovn_manage_networks: false
+incus_ovn_uplink_name: ""          # e.g. "UPLINK"; empty = don't manage networks
+# Per-member parent interface for the uplink: list of {name: <server_name>, parent: <nic>}.
+incus_ovn_uplink_members: []
+# Cluster-wide uplink config (ipv4.gateway, ipv4.ovn.ranges, dns.nameservers, ...).
+incus_ovn_uplink_config: {}
+# OVN overlay networks attached to the uplink. Each: {name, config?} (config e.g.
+# ipv4.address: 10.100.0.1/24, ipv4.nat: "true").
+incus_ovn_networks: []
+
+# Resource-aware instance placement via a Starlark scriptlet (cluster scheduler).
+# Only meaningful in a cluster, but harmless to set on a single member.
+incus_placement_enabled: false
+# Inline scriptlet override. Empty string = render the role's placement.star.j2 template.
+incus_placement_scriptlet: ""
+# Free-RAM headroom (MiB) the bundled placement.star.j2 keeps on each member: a
+# candidate must have the instance's own memory need PLUS this much free, or it is
+# skipped. Placement fails if no member qualifies (so the cluster is not oversubscribed).
+incus_placement_min_free_ram_mb: 1024

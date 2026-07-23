@@ -1,0 +1,22 @@
+---
+# Loads the Starlark instance-placement scriptlet into global config, idempotently:
+# it is only (re)set when the running scriptlet differs from the desired one.
+
+- name: Determine desired placement scriptlet
+  ansible.builtin.set_fact:
+    _incus_placement_desired: >-
+      {{ incus_placement_scriptlet if (incus_placement_scriptlet | length > 0)
+         else lookup('template', 'placement.star.j2') }}
+
+- name: Read current placement scriptlet
+  ansible.builtin.command:
+    cmd: incus config get instances.placement.scriptlet
+  register: _incus_placement_current
+  changed_when: false
+
+- name: Load placement scriptlet
+  ansible.builtin.shell:
+    cmd: incus config set instances.placement.scriptlet=-
+    stdin: "{{ _incus_placement_desired }}"
+  when: (_incus_placement_current.stdout | trim) != (_incus_placement_desired | trim)
+  changed_when: true

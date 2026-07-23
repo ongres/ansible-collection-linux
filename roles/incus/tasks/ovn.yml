@@ -1,0 +1,138 @@
+---
+# Sets up OVN for Incus (opt-in via incus_ovn_enabled). Per-host: install OVN/OVS,
+# configure the ovn-central RAFT DB (central nodes) and the ovn-controller Geneve
+# encapsulation (all nodes), and point Incus at the OVN northbound DB. Cluster-level
+# (one designated node, incus_ovn_manage_networks): create the physical uplink and the
+# OVN overlay networks. Follows the Incus "How to set up OVN" guide.
+
+- name: Derive OVN connection settings
+  ansible.builtin.set_fact:
+    _incus_ovn_nb: >-
+      {{ incus_ovn_northbound_connection if (incus_ovn_northbound_connection | length > 0)
+         else (incus_ovn_central_addresses | map('regex_replace', '^', 'tcp:') | map('regex_replace', '$', ':6641') | join(',')) }}
+    _incus_ovn_sb: >-
+      {{ incus_ovn_southbound_connection if (incus_ovn_southbound_connection | length > 0)
+         else ('unix:/run/ovn/ovnsb_db.sock'
+               if (incus_ovn_central_addresses | length == 1 and incus_ovn_central)
+               else (incus_ovn_central_addresses | map('regex_replace', '^', 'tcp:') | map('regex_replace', '$', ':6642') | join(','))) }}
+    _incus_ovn_encap_ip: "{{ incus_ovn_local_address if (incus_ovn_local_address | length > 0) else '127.0.0.1' }}"
+
+# --- Packages ---
+- name: Install OVN host packages (all members)
+  ansible.builtin.apt:
+    name: "{{ incus_ovn_host_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install OVN central packages
+  ansible.builtin.apt:
+    name: "{{ incus_ovn_central_packages }}"
+    state: present
+  when: incus_ovn_central
+
+# --- OVN central RAFT DB (central nodes) ---
+- name: Configure ovn-central options
+  ansible.builtin.template:
+    src: ovn-central.j2
+    dest: /etc/default/ovn-central
+    mode: "0644"
+  register: _incus_ovn_central_conf
+  when: incus_ovn_central
+
+- name: Restart ovn-central after config change
+  ansible.builtin.systemd_service:
+    name: ovn-central
+    state: restarted
+    enabled: true
+  when: incus_ovn_central and _incus_ovn_central_conf is changed
+
+- name: Ensure ovn-central is enabled and running
+  ansible.builtin.systemd_service:
+    name: ovn-central
+    state: started
+    enabled: true
+  when: incus_ovn_central
+
+# --- ovn-controller encapsulation (all members) ---
+- name: Ensure ovn-host is enabled and running
+  ansible.builtin.systemd_service:
+    name: ovn-host
+    state: started
+    enabled: true
+
+- name: Read current OVS ovn-remote
+  ansible.builtin.command:
+    cmd: ovs-vsctl --if-exists get open_vswitch . external_ids:ovn-remote
+  register: _incus_ovs_remote
+  changed_when: false
+
+- name: Configure Open vSwitch for OVN
+  ansible.builtin.command:
+    cmd: >-
+      ovs-vsctl set open_vswitch .
+      external_ids:ovn-remote={{ _incus_ovn_sb }}
+      external_ids:ovn-encap-type=geneve
+      external_ids:ovn-encap-ip={{ _incus_ovn_encap_ip }}
+  when: (_incus_ovs_remote.stdout | trim | trim('"')) != _incus_ovn_sb
+  changed_when: true
+
+# --- Incus integration ---
+- name: Read current Incus OVN northbound connection
+  ansible.builtin.command:
+    cmd: incus config get network.ovn.northbound_connection
+  register: _incus_ovn_nb_current
+  changed_when: false
+
+- name: Set Incus OVN northbound connection
+  ansible.builtin.command:
+    cmd: incus config set network.ovn.northbound_connection {{ _incus_ovn_nb }}
+  when: (_incus_ovn_nb_current.stdout | trim) != (_incus_ovn_nb | trim)
+  changed_when: true
+
+# --- Uplink + OVN networks (one designated node) ---
+- name: Manage OVN uplink and overlay networks
+  when: incus_ovn_manage_networks and (incus_ovn_uplink_name | length > 0)
+  block:
+    - name: List existing Incus networks
+      ansible.builtin.command:
+        cmd: incus network list --format json
+      register: _incus_networks
+      changed_when: false
+
+    # Map name -> status ("Pending" until finalized, then "Created").
+    - name: Compute network status map
+      ansible.builtin.set_fact:
+        _incus_net_status: >-
+          {{ dict(_incus_networks.stdout | from_json | map(attribute='name') | list
+             | zip(_incus_networks.stdout | from_json | map(attribute='status') | list)) }}
+
+    - name: Create pending uplink on each member
+      ansible.builtin.command:
+        cmd: >-
+          incus network create {{ incus_ovn_uplink_name }} --type=physical
+          parent={{ item.parent }} --target={{ item.name }}
+      loop: "{{ incus_ovn_uplink_members }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: incus_ovn_uplink_name not in _incus_net_status
+      changed_when: true
+
+    - name: Finalize uplink network cluster-wide
+      ansible.builtin.command:
+        cmd: >-
+          incus network create {{ incus_ovn_uplink_name }} --type=physical
+          {% for k, v in incus_ovn_uplink_config.items() %}{{ k }}={{ v }} {% endfor %}
+      when: _incus_net_status.get(incus_ovn_uplink_name, '') != 'Created'
+      changed_when: true
+
+    - name: Create OVN overlay networks
+      ansible.builtin.command:
+        cmd: >-
+          incus network create {{ item.name }} --type=ovn network={{ incus_ovn_uplink_name }}
+          {% for k, v in (item.config | default({})).items() %}{{ k }}={{ v }} {% endfor %}
+      loop: "{{ incus_ovn_networks }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: item.name not in _incus_net_status
+      changed_when: true

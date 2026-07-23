@@ -1,0 +1,52 @@
+---
+# Adds client certificates to the Incus daemon trust store idempotently (matched by
+# trust NAME). Each cert is written to a temp file, added via `incus config trust
+# add-certificate`, then the temp file is removed. Existing entries are left untouched.
+#
+# Generate the client key/certificate pair out of band and keep the KEY in the secret
+# store (never in the repo); hand only the public certificate to this role. A restricted
+# certificate scoped to a project is the least-privilege way to grant an external
+# controller (e.g. cluster-api-provider-incus) access.
+
+- name: List existing trusted certificates
+  ansible.builtin.command:
+    cmd: incus config trust list --format json
+  register: _incus_trust_existing
+  changed_when: false
+
+- name: Compute existing trust names
+  ansible.builtin.set_fact:
+    _incus_trust_names: "{{ _incus_trust_existing.stdout | from_json | map(attribute='name') | list }}"
+
+- name: Write missing trusted certificates to temporary files
+  ansible.builtin.copy:
+    content: "{{ item.certificate }}"
+    dest: "/tmp/incus-trust-{{ item.name }}.crt"
+    mode: "0600"
+  loop: "{{ incus_trusted_certificates }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: item.name not in _incus_trust_names
+
+- name: Add missing certificates to the trust store
+  ansible.builtin.command:
+    cmd: >-
+      incus config trust add-certificate /tmp/incus-trust-{{ item.name }}.crt
+      --name {{ item.name }}
+      --type {{ item.type | default('client') }}
+      {{ '--restricted' if (item.restricted | default(false)) else '' }}
+      {{ ('--projects ' ~ (item.projects | join(','))) if (item.projects | default([])) else '' }}
+  loop: "{{ incus_trusted_certificates }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: item.name not in _incus_trust_names
+  changed_when: true
+
+- name: Remove temporary certificate files
+  ansible.builtin.file:
+    path: "/tmp/incus-trust-{{ item.name }}.crt"
+    state: absent
+  loop: "{{ incus_trusted_certificates }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: item.name not in _incus_trust_names

@@ -1,0 +1,60 @@
+# Resource- and architecture-aware instance placement for Incus. Managed by Ansible
+# (ongres.linux.incus); do not edit on the host. For each new instance it selects a
+# cluster member that (1) matches the instance architecture natively, (2) satisfies
+# optional user.* scheduling hints, and (3) has room for the instance's memory need
+# plus a free-RAM headroom floor. Among those it picks the most-free-RAM member
+# (lowest 1-minute load as tiebreak). If none qualify, placement fails so the cluster
+# is never oversubscribed. See:
+# https://linuxcontainers.org/incus/docs/main/explanation/clustering/#instance-placement-scriptlet
+
+RAM_HEADROOM = {{ incus_placement_min_free_ram_mb }} * 1024 * 1024  # bytes to keep free
+
+def instance_placement(request, candidate_members):
+    # request is the EXPANDED instance, so limits.cpu / limits.memory / root size from
+    # the flavor profile and any user.* hints are visible. get_instance_resources()
+    # returns those requirements (bytes for memory, count for cpu_cores).
+    need = get_instance_resources()
+    need_mem = need.memory_size          # 0 == no limits.memory set on the instance
+    arch = request.architecture
+    want_gpu = request.config.get("user.gpu", "") in ["1", "true", "yes", "required"]
+
+    log_info("placement: reason=", request.reason, " name=", request.name,
+             " arch=", arch, " mem=", need_mem, " cpu=", need.cpu_cores, " gpu=", want_gpu)
+    if need_mem == 0:
+        log_warn(request.name, ": no limits.memory (missing flavor?); headroom floor only")
+
+    best = None
+    best_free = -1
+    best_load = 0.0
+
+    for member in candidate_members:
+        # 1. Native architecture match (jobs must not run under slow cross-arch emulation).
+        if arch != "" and member.architecture != arch:
+            log_warn("skip ", member.server_name, ": arch ", member.architecture, " != ", arch)
+            continue
+
+        # 2. Optional hint: user.gpu=true requires a member that actually has a GPU.
+        if want_gpu and get_cluster_member_resources(member.server_name).gpu.total == 0:
+            log_warn("skip ", member.server_name, ": no GPU for user.gpu request")
+            continue
+
+        # 3. Memory must fit: the instance's declared need plus the headroom floor.
+        state = get_cluster_member_state(member.server_name)
+        free = state.sysinfo.free_ram
+        if free < need_mem + RAM_HEADROOM:
+            log_warn("skip ", member.server_name, ": free_ram ", free, " < need+headroom")
+            continue
+
+        # 4. Best fit: most free RAM, lowest 1-minute load as tiebreak.
+        # NB: `load` is a reserved word in Starlark (the load() statement), so use load_avg.
+        load_avg = state.sysinfo.load_averages[0] if state.sysinfo.load_averages else 0.0
+        if free > best_free or (free == best_free and load_avg < best_load):
+            best = member.server_name
+            best_free = free
+            best_load = load_avg
+
+    if best == None:
+        fail("no cluster member matches arch/resources/hints for " + request.name)
+
+    log_info("placing ", request.name, " on ", best, " (free_ram=", best_free, ")")
+    set_target(best)

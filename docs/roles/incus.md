@@ -1,12 +1,13 @@
 # incus
 
-Installs [Incus](https://linuxcontainers.org/incus/) from the [Zabbly APT repository](https://github.com/zabbly/incus) (LTS 6.0 channel) and initializes it with a preseed configuration. Repository setup is handled internally via the `apt_repo` role.
+Installs [Incus](https://linuxcontainers.org/incus/) and initializes it with a preseed configuration. Where the package comes from is governed by `incus_package_source`: `auto` (default) uses the distribution's own `incus` package when the release has one and adds the [Zabbly APT repository](https://github.com/zabbly/incus) only when it does not; `distro` never adds a repository; `zabbly` always does.
 
 
 ## Variables
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `incus_package_source` | `auto` | `auto`, `distro` or `zabbly` — see above |
 | `incus_packages` | `["incus"]` | Packages to install |
 | `incus_admin_users` | `[]` | Users to add to the `incus-admin` group (grants full daemon access) |
 | `incus_storage_pool_name` | `"default"` | Name of the storage pool to create |
@@ -18,11 +19,37 @@ Installs [Incus](https://linuxcontainers.org/incus/) from the [Zabbly APT reposi
 | `incus_network_ipv4_nat` | `"true"` | Managed mode: enable IPv4 NAT |
 | `incus_network_ipv6_address` | `"none"` | Managed mode: IPv6 address/subnet |
 | `incus_network_external_bridge` | `"br0"` | External mode: name of the pre-existing bridge |
-| `incus_https_enabled` | `false` | Expose the remote API over HTTPS on port 8443 |
+| `incus_https_enabled` | `false` | Expose the remote API over HTTPS on port 8443 (ignored when clustering, which binds the API itself) |
 | `incus_metrics_enabled` | `false` | Expose the Prometheus/OpenMetrics endpoint on a dedicated listener, with authentication disabled (loopback default; for a local scraping agent) |
 | `incus_metrics_address` | `"127.0.0.1:8444"` | Address of the metrics listener; bind beyond loopback only with metrics certificates, which this role does not manage |
+| `incus_cluster_enabled` | `false` | Bootstrap this host as the **first member** of a new Incus cluster |
+| `incus_cluster_server_name` | `"{{ inventory_hostname }}"` | This member's name in the cluster |
+| `incus_cluster_address` | `""` | `address:port` the member listens on for cluster + API traffic (must be reachable by other members); required when clustering |
+| `incus_cluster_join` | `false` | Join an **existing** cluster instead of bootstrapping a new one (set on every member except the seed; `incus_cluster_enabled` must also be true) |
+| `incus_cluster_join_address` | `""` | `address:port` of an existing cluster member to join; required when joining |
+| `incus_cluster_join_token` | `""` | One-time join token from `incus cluster add <name>`; required when joining (secret) |
+| `incus_profiles` | `[]` | Flavor profiles applied idempotently — list of `{name, description?, config?, devices?}` |
+| `incus_projects` | `[]` | Projects applied idempotently — list of `{name, description?, config?}` (config mirrors `incus project show`) |
+| `incus_trusted_certificates` | `[]` | Client certs added to the trust store idempotently — list of `{name, certificate, projects?, restricted?, type?}` |
+| `incus_ovn_enabled` | `false` | Install OVN/OVS, point Incus at the OVN northbound DB, and (optionally) create OVN networks |
+| `incus_ovn_host_packages` | `["ovn-host", "openvswitch-switch"]` | OVN/OVS packages installed on every member |
+| `incus_ovn_central_packages` | `["ovn-central"]` | Packages installed on OVN central nodes |
+| `incus_ovn_central` | `false` | Is this host an OVN central (RAFT NB/SB DB + northd) node? |
+| `incus_ovn_local_address` | `""` | This host's address for OVN DB binding + Geneve encapsulation |
+| `incus_ovn_central_addresses` | `[]` | Addresses of all OVN central nodes (first = RAFT bootstrap) |
+| `incus_ovn_northbound_connection` | `""` | Override the derived NB connection string (default `tcp:<addr>:6641,…`) |
+| `incus_ovn_southbound_connection` | `""` | Override the derived SB connection string (default `tcp:<addr>:6642,…` or local socket) |
+| `incus_ovn_manage_networks` | `false` | Create the uplink + OVN networks (enable on **one** designated node) |
+| `incus_ovn_uplink_name` | `""` | Name of the physical uplink network to create |
+| `incus_ovn_uplink_members` | `[]` | Per-member uplink parent NICs — list of `{name, parent}` |
+| `incus_ovn_uplink_config` | `{}` | Cluster-wide uplink config (`ipv4.gateway`, `ipv4.ovn.ranges`, `dns.nameservers`, …) |
+| `incus_ovn_networks` | `[]` | OVN overlay networks to create — list of `{name, config?}` |
+| `incus_placement_enabled` | `false` | Load a Starlark instance-placement scriptlet (cluster scheduler) |
+| `incus_placement_scriptlet` | `""` | Inline scriptlet override; empty = render the role's `placement.star.j2` |
+| `incus_placement_min_free_ram_mb` | `1024` | Threshold used by the bundled scriptlet: skip members with less free RAM |
 
-Initialization is idempotent: the preseed only runs if no storage pool exists yet.
+Initialization is idempotent: the preseed only runs if no storage pool exists yet. Profiles and the
+placement scriptlet are reconciled on every run and report no change when already correct.
 
 
 ## Networking modes
@@ -44,6 +71,10 @@ incus_network_external_bridge: br0
 
 The external bridge must be configured before running this role (e.g. via netplan).
 
+**OVN** — a virtual L2/L3 overlay (Geneve) so instances on any cluster member share a network
+independent of physical wiring. See the [OVN networking](#ovn-networking) section below. Managed and
+external bridges give per-member connectivity; OVN gives cluster-wide flat networking.
+
 
 ## Storage
 
@@ -55,3 +86,181 @@ incus_storage_source: tank
 ```
 
 For simple directory-based storage (default), no extra configuration is needed.
+
+
+## Clustering
+
+Set `incus_cluster_enabled: true` to bootstrap the host as the **first member** (seed) of a new
+Incus cluster. Cluster mode binds the HTTPS API to `incus_cluster_address`, so `incus_https_enabled`
+is not needed (and is ignored) while clustering.
+
+```yaml
+# Seed (bootstrap) member:
+incus_cluster_enabled: true
+incus_cluster_server_name: eros
+incus_cluster_address: "{{ ansible_host }}:8443"   # e.g. the Tailscale IP
+incus_storage_driver: zfs
+incus_storage_source: "zp0/incus"
+```
+
+In cluster mode the storage pool's `source` is member-specific, so the role emits it under the
+preseed's `cluster.member_config` rather than the pool `config` (handled automatically).
+
+**Joining more members.** Mint a one-time token on an existing member
+(`incus cluster add <new-server-name>`), then run the role on the joiner with `incus_cluster_join:
+true`. A joining member sends only the `cluster:` block (its `server_address`, the seed's
+`cluster_address`, the token, and member-specific config); it does **not** re-declare the
+cluster-wide pools/networks/profiles.
+
+```yaml
+# Joining member (e.g. yin):
+incus_cluster_enabled: true
+incus_cluster_join: true
+incus_cluster_server_name: yin
+incus_cluster_address: "{{ ansible_host }}:8443"        # this member's address
+incus_cluster_join_address: "<seed-tailscale-ip>:8443"  # an existing member
+incus_cluster_join_token: "{{ lookup(...) }}"           # from `incus cluster add yin`
+incus_storage_driver: zfs
+incus_storage_source: "zp0/incus"                        # this member's local source
+```
+
+> A single-member cluster works but has no redundancy. Scale **1 → 3 in one step** (a 2-member
+> cluster has no quorum majority and is worse than one); three voting members are the minimum for
+> quorum/HA.
+
+
+## Flavor profiles
+
+`incus_profiles` declares profiles applied idempotently on every run (the `default` profile is
+still created at init). Profiles stack at launch, e.g. `incus launch images:debian/13 c1 --profile
+default --profile ct-small`. Fields mirror `incus profile show`:
+
+```yaml
+incus_profiles:
+  - name: ct-small
+    description: "Small container: 2 vCPU, 2 GiB RAM, 20 GiB disk"
+    config:
+      limits.cpu: "2"
+      limits.memory: "2GiB"
+    devices:
+      root:
+        type: disk
+        path: /
+        pool: "{{ incus_storage_pool_name }}"
+        size: "20GiB"
+```
+
+Disk `size` is enforced strictly on ZFS/thick-LVM backends; on `dir`/thin backends it is advisory.
+
+
+## Projects
+
+`incus_projects` declares projects applied idempotently (the built-in `default` project is left
+alone unless you list it). Use a dedicated project to isolate a workload class — e.g. Kubernetes
+node VMs created by an external controller — from other instances on the same cluster. Fields mirror
+`incus project show`:
+
+```yaml
+incus_projects:
+  - name: capn
+    description: "cluster-api-provider-incus (Kubernetes node VMs)"
+    config:
+      features.images: "true"
+      features.profiles: "true"
+```
+
+
+## Trusted certificates
+
+`incus_trusted_certificates` adds client certificates to the daemon trust store idempotently
+(matched by name). Generate the key/cert pair out of band, keep the **private key in the secret
+store**, and pass only the public certificate here. A `restricted` certificate scoped to a project
+is the least-privilege way to grant an external controller API access:
+
+```yaml
+incus_trusted_certificates:
+  - name: capn
+    certificate: "{{ lookup(...) }}"   # PEM public cert; key stays in the secret store
+    restricted: true
+    projects: [capn]
+```
+
+Requires the remote API to be reachable — in cluster mode it is bound to `incus_cluster_address`
+(e.g. the Tailscale IP), so the client must be able to reach that address.
+
+
+## OVN networking
+
+Set `incus_ovn_enabled: true` to give the cluster an OVN overlay: a virtual L2/L3 (Geneve
+encapsulation) so instances on **any** member share a network independent of physical wiring — the
+flat networking a multi-member Kubernetes cluster needs. The role installs OVN/Open vSwitch,
+configures the `ovn-central` RAFT database (central nodes) and the `ovn-controller` encapsulation
+(all members), and points Incus at the OVN northbound DB. It follows the Incus
+[OVN setup guide](https://linuxcontainers.org/incus/docs/main/howto/network_ovn_setup/).
+
+> **Validate on hardware.** The OVN control plane is real host plumbing. Databases are configured
+> insecurely (TCP, no TLS), so run OVN traffic over a trusted network (e.g. Tailscale) or add TLS as
+> a follow-up. Central-node topology is driven by explicit vars, not inventory auto-discovery.
+
+Per host (central node shown; on non-central members set `incus_ovn_central: false`):
+
+```yaml
+incus_ovn_enabled: true
+incus_ovn_central: true                    # RAFT DB + northd on this node
+incus_ovn_local_address: "{{ ansible_host }}"     # e.g. the Tailscale IP
+incus_ovn_central_addresses:               # all central nodes; first = RAFT bootstrap
+  - "<eros-ip>"
+  # - "<yin-ip>"      # add the other two for a 3-node HA central
+  # - "<thanatos-ip>"
+```
+
+Uplink + overlay networks are a cluster-level, run-once operation — enable them on **one** node:
+
+```yaml
+incus_ovn_manage_networks: true
+incus_ovn_uplink_name: UPLINK
+incus_ovn_uplink_members:                  # member-specific parent NIC for the uplink
+  - { name: eros, parent: eth0 }
+  - { name: yin, parent: eth0 }
+incus_ovn_uplink_config:
+  ipv4.gateway: "10.0.0.1/24"
+  ipv4.ovn.ranges: "10.0.0.100-10.0.0.200"
+  dns.nameservers: "10.0.0.1"
+incus_ovn_networks:
+  - name: k8s
+    config:
+      ipv4.address: "10.100.0.1/24"
+      ipv4.nat: "true"
+```
+
+The uplink is created pending on each member first, then finalized cluster-wide; overlay networks
+attach to it. All creation steps are idempotent (skipped when the network already exists / is
+`Created`).
+
+
+## Instance placement scriptlet
+
+Set `incus_placement_enabled: true` to install a Starlark
+[placement scriptlet](https://linuxcontainers.org/incus/docs/main/explanation/clustering/#instance-placement-scriptlet)
+into global config (`instances.placement.scriptlet`). It runs on the cluster leader for every new
+instance, receiving the **expanded** instance request and each candidate member's live resources.
+
+The bundled `placement.star.j2` places each instance on a member that:
+
+1. **matches the instance architecture natively** (`request.architecture` vs `member.architecture`)
+   — essential in a mixed amd64/arm64 cluster, and avoids slow cross-arch emulation;
+2. **satisfies optional `user.*` hints** — e.g. `user.gpu=true` requires a member that actually
+   reports a GPU (`get_cluster_member_resources(...).gpu.total > 0`);
+3. **has room for the instance's memory need** (`get_instance_resources().memory_size`, derived
+   from the flavor profile's `limits.memory`) **plus** `incus_placement_min_free_ram_mb` MiB of
+   headroom.
+
+Among the survivors it picks the most-free-RAM member (lowest 1-min load as tiebreak) and `fail()`s
+if none qualify — Kubernetes-style "don't oversubscribe the node" behavior. The scriptlet reads
+requirements the caller passes down via the flavor profile (`limits.*`) and `user.*` keys, so
+extend it by adding more hints. Replace it wholesale with `incus_placement_scriptlet`.
+
+```yaml
+incus_placement_enabled: true
+incus_placement_min_free_ram_mb: 2048
+```

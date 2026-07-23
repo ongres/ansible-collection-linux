@@ -1,0 +1,20 @@
+{# Managed by Ansible (ongres.linux.incus). ovn-central RAFT DB + northd options.
+   The first address in incus_ovn_central_addresses is the RAFT bootstrap node; the
+   others point their cluster-remote-addr at it. DBs listen insecurely over TCP — keep
+   OVN traffic on a trusted network. #}
+{% set _first = incus_ovn_central_addresses[0] %}
+{% set _nb = incus_ovn_central_addresses | map('regex_replace', '^', 'tcp:') | map('regex_replace', '$', ':6641') | join(',') %}
+{% set _sb = incus_ovn_central_addresses | map('regex_replace', '^', 'tcp:') | map('regex_replace', '$', ':6642') | join(',') %}
+OVN_CTL_OPTS=" \
+    --db-nb-addr={{ incus_ovn_local_address }} \
+    --db-nb-create-insecure-remote=yes \
+    --db-sb-addr={{ incus_ovn_local_address }} \
+    --db-sb-create-insecure-remote=yes \
+    --db-nb-cluster-local-addr={{ incus_ovn_local_address }} \
+    --db-sb-cluster-local-addr={{ incus_ovn_local_address }} \
+{% if incus_ovn_local_address != _first %}
+    --db-nb-cluster-remote-addr={{ _first }} \
+    --db-sb-cluster-remote-addr={{ _first }} \
+{% endif %}
+    --ovn-northd-nb-db={{ _nb }} \
+    --ovn-northd-sb-db={{ _sb }}"

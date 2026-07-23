@@ -56,3 +56,24 @@
 
 - name: Install and configure Incus
   ansible.builtin.include_tasks: install.yml
+
+- name: Configure Incus flavor profiles
+  ansible.builtin.include_tasks: profiles.yml
+  when: incus_profiles | length > 0
+
+- name: Configure Incus projects
+  ansible.builtin.include_tasks: projects.yml
+  when: incus_projects | length > 0
+
+# After projects: a restricted trust certificate may be scoped to a project.
+- name: Configure Incus trusted certificates
+  ansible.builtin.include_tasks: trust.yml
+  when: incus_trusted_certificates | length > 0
+
+- name: Set up OVN networking
+  ansible.builtin.include_tasks: ovn.yml
+  when: incus_ovn_enabled
+
+- name: Configure instance placement scriptlet
+  ansible.builtin.include_tasks: placement.yml
+  when: incus_placement_enabled

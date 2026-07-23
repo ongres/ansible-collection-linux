@@ -1,0 +1,47 @@
+---
+# Applies incus_profiles idempotently. Each profile is created if missing, then its
+# full definition (config + devices + description) is pushed via `incus profile edit`
+# only when it differs from the running definition, so re-runs report no change.
+
+- name: List existing Incus profiles
+  ansible.builtin.command:
+    cmd: incus profile list --format csv --columns n
+  register: _incus_profiles_existing
+  changed_when: false
+
+- name: Create missing Incus profiles
+  ansible.builtin.command:
+    cmd: incus profile create {{ item.name }}
+  loop: "{{ incus_profiles }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: item.name not in _incus_profiles_existing.stdout_lines
+  changed_when: true
+
+- name: Read current Incus profile definitions
+  ansible.builtin.command:
+    cmd: incus profile show {{ item.name }}
+  loop: "{{ incus_profiles }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _incus_profile_show
+  changed_when: false
+
+- name: Apply Incus profile definitions
+  ansible.builtin.shell:
+    cmd: incus profile edit {{ item.item.name }}
+    stdin: "{{ _desired | to_nice_yaml }}"
+  loop: "{{ _incus_profile_show.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  vars:
+    _current: "{{ item.stdout | from_yaml }}"
+    _desired:
+      config: "{{ item.item.config | default({}) }}"
+      description: "{{ item.item.description | default('') }}"
+      devices: "{{ item.item.devices | default({}) }}"
+  when: >-
+    (_current.config | default({})) != _desired.config or
+    (_current.devices | default({})) != _desired.devices or
+    (_current.description | default('')) != _desired.description
+  changed_when: true

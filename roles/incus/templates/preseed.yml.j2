@@ -1,7 +1,16 @@
+{# Bootstrap member: bind the API and declare cluster-wide pools/networks/profiles.
+   Joining member: send ONLY the cluster: block (server_address + cluster_address +
+   token + member-specific config); the cluster-wide entities already exist. #}
+{% if incus_cluster_enabled and not incus_cluster_join %}
+config:
+  core.https_address: "{{ incus_cluster_address }}"
+{% endif %}
+{% if not incus_cluster_join %}
 storage_pools:
   - name: {{ incus_storage_pool_name }}
     driver: {{ incus_storage_driver }}
-{% if incus_storage_source %}
+{# In cluster mode the pool "source" is member-specific and goes under cluster.member_config, not here. #}
+{% if incus_storage_source and not incus_cluster_enabled %}
     config:
       source: {{ incus_storage_source }}
 {% endif %}
@@ -32,4 +41,23 @@ profiles:
         nictype: bridged
         parent: {{ incus_network_external_bridge }}
         type: nic
+{% endif %}
+{% endif %}
+{% if incus_cluster_enabled %}
+
+cluster:
+  server_name: {{ incus_cluster_server_name }}
+  enabled: true
+{% if incus_cluster_join %}
+  server_address: {{ incus_cluster_address }}
+  cluster_address: {{ incus_cluster_join_address }}
+  cluster_token: {{ incus_cluster_join_token }}
+{% endif %}
+{% if incus_storage_source %}
+  member_config:
+    - entity: storage-pool
+      name: {{ incus_storage_pool_name }}
+      key: source
+      value: {{ incus_storage_source }}
+{% endif %}
 {% endif %}
