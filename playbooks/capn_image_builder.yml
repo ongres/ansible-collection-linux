@@ -2,4 +2,7 @@
 - hosts: all
   become: true
   roles:
+    # Reconcile the Ubuntu 25.10+ uutils/coreutils situation first (no-op elsewhere) so the
+    # host is in the intended GNU-coreutils state before building.
+    - role: ongres.linux.ubuntu_uutils_fix
     - role: ongres.linux.capn_image_builder

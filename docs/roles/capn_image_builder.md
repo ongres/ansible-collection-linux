@@ -26,7 +26,7 @@ rebuilt when the checkout changes.
 | `capn_image_builder_src` | `/var/lib/capn-image-builder` | Clone/build directory |
 | `capn_image_builder_go_version` | `1.23.6` | Go toolchain version (installed from the official tarball) |
 | `capn_image_builder_go_prefix` | `/usr/local/go` | Go install prefix |
-| `capn_image_builder_build_packages` | `[git, build-essential]` | apt build dependencies |
+| `capn_image_builder_build_packages` | `[git]` | apt build dependencies (git only — a pure-Go `go build` with CGO off, so no `build-essential`, which conflicts with `ubuntu_uutils_fix` on Ubuntu 26.04) |
 | `capn_image_builder_arch` | derived (`arm64`/`amd64`) | GOARCH-style arch of this host |
 | `capn_images` | `[]` | Images to build — list of `{kubernetes_version, instance_type, base_image, alias}` |
 

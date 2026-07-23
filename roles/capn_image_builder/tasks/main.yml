@@ -46,12 +46,15 @@
     path: "{{ capn_image_builder_src }}/bin/image-builder"
   register: _capn_ib_bin
 
+# Build directly with `go build` (not `make image-builder`) and CGO disabled, so no C
+# toolchain / build-essential is pulled — see the note in defaults on the uutils conflict.
 - name: Build the image-builder binary
   ansible.builtin.command:
-    cmd: make image-builder
+    cmd: go build -o bin/image-builder ./cmd/exp/image-builder
     chdir: "{{ capn_image_builder_src }}"
   environment:
     PATH: "{{ capn_image_builder_go_prefix }}/bin:{{ ansible_env.PATH }}"
+    CGO_ENABLED: "0"
     GOCACHE: "{{ capn_image_builder_src }}/.gocache"
     GOPATH: "{{ capn_image_builder_src }}/.gopath"
   when: _capn_git is changed or not _capn_ib_bin.stat.exists
@@ -63,6 +66,15 @@
     cmd: incus image list --format csv --columns l
   register: _capn_incus_aliases
   changed_when: false
+
+# image-builder's export stage renames its temp tarball (default TMPDIR=/tmp, often tmpfs)
+# onto --output; if those are different filesystems the rename fails EXDEV
+# ("invalid cross-device link"). Point TMPDIR at the same filesystem as --output.
+- name: Ensure the image-builder temp directory exists (same fs as --output)
+  ansible.builtin.file:
+    path: "{{ capn_image_builder_src }}/.tmp"
+    state: directory
+    mode: "0700"
 
 - name: Build and publish kubeadm images into the local Incus store
   # image-builder launches a builder instance (VM for virtual-machine images — needs Incus
@@ -79,6 +91,7 @@
     chdir: "{{ capn_image_builder_src }}"
   environment:
     PATH: "{{ capn_image_builder_go_prefix }}/bin:{{ ansible_env.PATH }}"
+    TMPDIR: "{{ capn_image_builder_src }}/.tmp"
   loop: "{{ capn_images }}"
   loop_control:
     label: "{{ item.alias }} ({{ item.instance_type }}, {{ item.kubernetes_version }})"

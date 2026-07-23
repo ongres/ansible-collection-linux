@@ -16,10 +16,13 @@ capn_image_builder_src: /var/lib/capn-image-builder
 capn_image_builder_go_version: "1.23.6"
 capn_image_builder_go_prefix: /usr/local/go
 
-# apt build dependencies (git to clone, make + gcc via build-essential to build).
+# apt build dependencies. Only git is needed (to clone); image-builder is a pure-Go build
+# done with `go build` (CGO disabled), so NO gcc/make/build-essential. Important on Ubuntu
+# 26.04: the build-essential metapackage depends on `coreutils-from-uutils`, which
+# ongres.linux.ubuntu_uutils_fix removes and apt-pins out — so build-essential is
+# uninstallable on a uutils-fixed host. Avoid it entirely.
 capn_image_builder_build_packages:
   - git
-  - build-essential
 
 # GOARCH-style arch of this host (image = this host's arch).
 capn_image_builder_arch: "{{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'amd64' }}"
