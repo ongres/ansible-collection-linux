@@ -5,3 +5,14 @@ tailscale_authkey: ""
 
 # Extra arguments passed to `tailscale up` (e.g. "--advertise-routes=10.0.0.0/24 --accept-dns=false")
 tailscale_up_args: ""
+
+# After joining, require this host to own its exact Tailscale name. If Tailscale hands
+# out a suffixed name (e.g. "<host>-1"), the intended name is already held by another
+# device — typically a stale, offline node left over from a previous install of THIS
+# machine — so the play fails with removal instructions instead of proceeding under the
+# wrong name (its MagicDNS name, and cluster addresses derived from it, would be wrong).
+# Set false to tolerate a suffixed name.
+tailscale_require_exact_hostname: true
+# The Tailscale machine name this host must own. Defaults to the repo device name, which
+# by convention equals the OS hostname Tailscale registers under.
+tailscale_expected_hostname: "{{ inventory_hostname }}"

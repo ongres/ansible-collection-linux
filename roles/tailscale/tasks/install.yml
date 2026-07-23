@@ -25,3 +25,45 @@
     - (_tailscale_status.rc != 0) or ((_tailscale_status.stdout | from_json).BackendState | default('') != 'Running')
   changed_when: true
   no_log: true
+
+- name: Re-read Tailscale status after join
+  ansible.builtin.command:
+    cmd: tailscale status --json
+  register: _tailscale_status_post
+  changed_when: false
+  failed_when: false
+
+- name: Capture Tailscale registration state
+  ansible.builtin.set_fact:
+    _tailscale_state: "{{ _tailscale_status_post.stdout | default('{}', true) | from_json }}"
+
+# Guardrail: a suffixed name (e.g. "<host>-1") means the intended name is already taken
+# by another (usually stale, offline) device from a previous install of this machine.
+# Fail with removal instructions rather than run under the wrong name.
+- name: Require this host to own its exact Tailscale name
+  vars:
+    _self_label: "{{ _tailscale_state.Self.DNSName | default('') | split('.') | first }}"
+  ansible.builtin.assert:
+    that:
+      - _self_label == tailscale_expected_hostname
+    quiet: true
+    success_msg: "Tailscale name '{{ _self_label }}' matches '{{ tailscale_expected_hostname }}'."
+    fail_msg: |
+      Tailscale registered this host as '{{ _self_label }}', not '{{ tailscale_expected_hostname }}'.
+      The name '{{ tailscale_expected_hostname }}' is already held by another device — typically a
+      stale, OFFLINE node left over from a previous install of this same machine — so Tailscale
+      appended a numeric suffix. Refusing to continue: its MagicDNS name, and any cluster/API
+      addresses derived from it, would be wrong.
+
+      Fix it, then re-run this playbook:
+        1. Delete the stale device. In the admin console
+           (https://login.tailscale.com/admin/machines), find the OFFLINE
+           '{{ tailscale_expected_hostname }}' and remove it. Or via the API:
+             curl -sS -X DELETE -H "Authorization: Bearer tskey-api-XXXX" \
+               https://api.tailscale.com/api/v2/device/<deviceId>
+        2. Reclaim the name on this host:
+             sudo tailscale set --hostname={{ tailscale_expected_hostname }}
+           (or delete THIS node too and re-run for a fresh, clean join).
+  when:
+    - tailscale_require_exact_hostname
+    - (_tailscale_state.BackendState | default('')) == 'Running'
