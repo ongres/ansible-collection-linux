@@ -10,6 +10,20 @@
   environment:
     DEBIAN_FRONTEND: noninteractive
 
+- name: Install python3-pip
+  ansible.builtin.apt:
+    name: python3-pip
+    state: present
+  when: odoo_pip_packages | length > 0
+
+- name: Install Odoo addon pip packages
+  ansible.builtin.pip:
+    name: "{{ odoo_pip_packages }}"
+    state: present
+    extra_args: --break-system-packages
+  when: odoo_pip_packages | length > 0
+  notify: Restart odoo
+
 - name: Deploy odoo.conf
   ansible.builtin.template:
     src: odoo.conf.j2
@@ -18,6 +32,44 @@
     group: odoo
     mode: "0640"
   notify: Restart odoo
+
+- name: Check if Odoo database exists
+  community.postgresql.postgresql_query:
+    login_host: "{{ odoo_db_host }}"
+    login_port: "{{ odoo_db_port }}"
+    login_user: "{{ odoo_db_user }}"
+    login_password: "{{ odoo_db_password }}"
+    login_db: postgres
+    query: "SELECT 1 FROM pg_database WHERE datname = %s"
+    positional_args:
+      - "{{ odoo_init_db_name }}"
+  register: _odoo_db_check
+  when: odoo_init_db_name | length > 0
+
+- name: Stop Odoo before database initialization
+  ansible.builtin.service:
+    name: odoo
+    state: stopped
+  when:
+    - odoo_init_db_name | length > 0
+    - _odoo_db_check.rowcount == 0
+
+- name: Initialize Odoo database '{{ odoo_init_db_name }}'
+  become_user: odoo
+  ansible.builtin.command:
+    cmd: >-
+      odoo
+      -d {{ odoo_init_db_name }}
+      {% if odoo_init_without_demo | bool %}--without-demo=all{% endif %}
+      {% if odoo_init_language | length > 0 %}--load-language={{ odoo_init_language }}{% endif %}
+      {% if odoo_init_modules | length > 0 %}-i {{ odoo_init_modules | join(',') }}{% endif %}
+      --stop-after-init
+      --config {{ odoo_config_path }}
+  when:
+    - odoo_init_db_name | length > 0
+    - _odoo_db_check.rowcount == 0
+  timeout: "{{ odoo_init_timeout }}"
+  changed_when: true
 
 - name: Ensure Odoo service is started and enabled
   ansible.builtin.service:

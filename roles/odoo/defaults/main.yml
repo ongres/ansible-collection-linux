@@ -30,3 +30,21 @@ odoo_postgresql_version: "{{ postgresql_pgdg_version | default('18') }}"
 
 # Odoo config file path
 odoo_config_path: "/etc/odoo/odoo.conf"
+
+# Additional Odoo addon packages installed via pip (e.g. OCA addons,
+# published as odoo-addon-* wheels on PyPI). The Odoo service is
+# restarted when packages change
+odoo_pip_packages: []
+
+# Database initialization (optional). When odoo_init_db_name is set and
+# the database does not exist, it is created and initialized with
+# odoo_init_modules. Works against any reachable PostgreSQL, managed by
+# Ansible or not: only the odoo_db_* connection credentials are used
+# (the database user needs the CREATEDB privilege so Odoo can create
+# the database)
+odoo_init_db_name: ""
+odoo_init_modules:
+  - base
+odoo_init_language: ""
+odoo_init_without_demo: true
+odoo_init_timeout: 600

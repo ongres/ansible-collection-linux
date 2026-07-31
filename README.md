@@ -10,7 +10,7 @@ Each role is a self-contained unit that can be cherry-picked per device. The col
 - Ansible >= 2.14
 - Target OS: Ubuntu 24.04+ (some roles are distribution-agnostic)
 - `community.general` >= 5.0.0 (for the `zfs` module, required by ZFS roles only)
-- `community.postgresql` >= 3.0.0 (for the `postgresql_pgdg` role only)
+- `community.postgresql` >= 3.0.0 (for the `postgresql_pgdg` role, and the `odoo` role's optional database initialization)
 
 
 ## Installation
