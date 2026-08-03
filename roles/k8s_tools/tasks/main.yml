@@ -1,0 +1,7 @@
+---
+- name: Install Kubernetes bootstrap CLIs
+  ansible.builtin.include_tasks: install_tool.yml
+  loop: "{{ k8s_tools }}"
+  loop_control:
+    loop_var: tool
+    label: "{{ tool.name }} {{ tool.version }}"

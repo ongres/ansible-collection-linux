@@ -1,0 +1,15 @@
+---
+- name: "{{ tool.name }} | check current version"
+  ansible.builtin.command:
+    cmd: "{{ tool.version_cmd }}"
+  register: _k8s_tool_ver
+  changed_when: false
+  failed_when: false
+
+- name: "{{ tool.name }} | install/upgrade to {{ tool.version }}"
+  ansible.builtin.get_url:
+    url: "{{ tool.url }}"
+    dest: "/usr/local/bin/{{ tool.name }}"
+    mode: "0755"
+    force: true
+  when: tool.version not in (_k8s_tool_ver.stdout | default(''))
