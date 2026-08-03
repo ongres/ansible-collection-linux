@@ -1,0 +1,26 @@
+---
+# Prepare a host to run the CAPN kind -> pivot bootstrap: ASSERT the prerequisites are in
+# place and STAGE the cluster manifests. Does not run the bootstrap itself (that is
+# imperative clusterctl/kind orchestration in the playbook).
+
+capn_bootstrap_workdir: /var/lib/capi-bootstrap
+
+# Control-node path to the kubernetes/clusters manifests to stage onto the host. Empty =
+# skip staging (assert-only).
+capn_bootstrap_manifests_src: ""
+
+# --- Prerequisites to assert ---
+# Binaries that must be on PATH (docker for kind; the Kubernetes/CAPI CLIs).
+capn_bootstrap_required_binaries:
+  - docker
+  - kubectl
+  - kind
+  - clusterctl
+# Incus project the node image + trust cert must be scoped to.
+capn_bootstrap_project: capn
+# Node image alias that must already exist in that project (built by capn_image_builder).
+# Empty = don't assert an image.
+capn_bootstrap_image_alias: ""
+# Incus trust entry (name) that must exist (added via incus_trusted_certificates). Empty =
+# don't assert a trust cert.
+capn_bootstrap_trust_name: capn

@@ -1,0 +1,56 @@
+---
+- name: Assert required binaries are on PATH
+  ansible.builtin.shell: "command -v {{ item }}"
+  changed_when: false
+  loop: "{{ capn_bootstrap_required_binaries }}"
+  loop_control:
+    label: "{{ item }}"
+
+- name: Check the Docker service is active
+  ansible.builtin.command: systemctl is-active docker
+  register: _capn_prep_docker
+  changed_when: false
+  failed_when: _capn_prep_docker.stdout != "active"
+
+- name: Read Incus images in the {{ capn_bootstrap_project }} project
+  ansible.builtin.command: "incus image list --project {{ capn_bootstrap_project }} --format csv --columns l"
+  register: _capn_prep_images
+  changed_when: false
+  when: capn_bootstrap_image_alias | length > 0
+
+- name: Assert the kubeadm node image is present
+  ansible.builtin.assert:
+    that: capn_bootstrap_image_alias in _capn_prep_images.stdout
+    quiet: true
+    fail_msg: >-
+      Image '{{ capn_bootstrap_image_alias }}' not found in project '{{ capn_bootstrap_project }}'.
+      Build it first with the ongres.linux.capn_image_builder role.
+  when: capn_bootstrap_image_alias | length > 0
+
+- name: Read the Incus trust store
+  ansible.builtin.command: incus config trust list --format csv
+  register: _capn_prep_trust
+  changed_when: false
+  when: capn_bootstrap_trust_name | length > 0
+
+- name: Assert the CAPN trust certificate is present
+  ansible.builtin.assert:
+    that: capn_bootstrap_trust_name in _capn_prep_trust.stdout
+    quiet: true
+    fail_msg: >-
+      Trust certificate '{{ capn_bootstrap_trust_name }}' not found in the Incus trust store.
+      Apply eros.yaml incus_trusted_certificates via the ongres.linux.incus role.
+  when: capn_bootstrap_trust_name | length > 0
+
+- name: Ensure the work directory exists
+  ansible.builtin.file:
+    path: "{{ capn_bootstrap_workdir }}"
+    state: directory
+    mode: "0700"
+
+- name: Stage the cluster manifests
+  ansible.builtin.copy:
+    src: "{{ capn_bootstrap_manifests_src }}"
+    dest: "{{ capn_bootstrap_workdir }}/clusters/"
+    mode: "0644"
+  when: capn_bootstrap_manifests_src | length > 0
