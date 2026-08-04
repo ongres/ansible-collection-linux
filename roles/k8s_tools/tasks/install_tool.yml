@@ -6,10 +6,41 @@
   changed_when: false
   failed_when: false
 
-- name: "{{ tool.name }} | install/upgrade to {{ tool.version }}"
+- name: "{{ tool.name }} | install/upgrade to {{ tool.version }} (direct binary)"
   ansible.builtin.get_url:
     url: "{{ tool.url }}"
     dest: "/usr/local/bin/{{ tool.name }}"
     mode: "0755"
     force: true
-  when: tool.version not in (_k8s_tool_ver.stdout | default(''))
+  when:
+    - tool.version not in (_k8s_tool_ver.stdout | default(''))
+    - not (tool.archive | default(false))
+
+- name: "{{ tool.name }} | install/upgrade to {{ tool.version }} (from archive)"
+  when:
+    - tool.version not in (_k8s_tool_ver.stdout | default(''))
+    - tool.archive | default(false)
+  block:
+    - name: "{{ tool.name }} | create temp dir"
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: "{{ tool.name }}"
+      register: _k8s_tool_tmp
+
+    - name: "{{ tool.name }} | download + extract archive"
+      ansible.builtin.unarchive:
+        src: "{{ tool.url }}"
+        dest: "{{ _k8s_tool_tmp.path }}"
+        remote_src: true
+
+    - name: "{{ tool.name }} | install the binary"
+      ansible.builtin.copy:
+        src: "{{ _k8s_tool_tmp.path }}/{{ tool.archive_member }}"
+        dest: "/usr/local/bin/{{ tool.name }}"
+        mode: "0755"
+        remote_src: true
+
+    - name: "{{ tool.name }} | remove temp dir"
+      ansible.builtin.file:
+        path: "{{ _k8s_tool_tmp.path }}"
+        state: absent
