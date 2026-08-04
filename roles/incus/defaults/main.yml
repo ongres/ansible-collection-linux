@@ -155,3 +155,10 @@ incus_placement_scriptlet: ""
 # candidate must have the instance's own memory need PLUS this much free, or it is
 # skipped. Placement fails if no member qualifies (so the cluster is not oversubscribed).
 incus_placement_min_free_ram_mb: 1024
+# Disk gate (reservation model) for placement.star.j2: it sums each instance's root-disk size
+# CAP on a candidate member — across ALL projects (get_instances(member, "")) — and requires the
+# new instance's cap to leave incus_placement_min_free_disk_mb free under the budget, failing
+# closed like the RAM check. incus_placement_pool_budget_gb == 0 (default) DISABLES the disk gate;
+# set it per host to the usable pool size MINUS non-instance consumers (OS datasets, image store).
+incus_placement_pool_budget_gb: 0
+incus_placement_min_free_disk_mb: 10240

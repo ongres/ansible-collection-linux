@@ -51,6 +51,8 @@ Installs [Incus](https://linuxcontainers.org/incus/) and initializes it with a p
 | `incus_placement_enabled` | `false` | Load a Starlark instance-placement scriptlet (cluster scheduler) |
 | `incus_placement_scriptlet` | `""` | Inline scriptlet override; empty = render the role's `placement.star.j2` |
 | `incus_placement_min_free_ram_mb` | `1024` | Threshold used by the bundled scriptlet: skip members with less free RAM |
+| `incus_placement_pool_budget_gb` | `0` | Disk-gate budget (usable pool GiB for instance root disks); `0` disables the disk gate |
+| `incus_placement_min_free_disk_mb` | `10240` | Disk headroom the bundled scriptlet keeps unreserved under the budget |
 
 Initialization is idempotent: the preseed only runs if no storage pool exists yet. Profiles and the
 placement scriptlet are reconciled on every run and report no change when already correct.
@@ -290,7 +292,15 @@ The bundled `placement.star.j2` places each instance on a member that:
    reports a GPU (`get_cluster_member_resources(...).gpu.total > 0`);
 3. **has room for the instance's memory need** (`get_instance_resources().memory_size`, derived
    from the flavor profile's `limits.memory`) **plus** `incus_placement_min_free_ram_mb` MiB of
-   headroom.
+   headroom;
+4. **keeps the pool's reserved disk under budget** (opt-in). When `incus_placement_pool_budget_gb`
+   is non-zero, the scriptlet sums the root-disk **size cap** of every instance already on a
+   candidate member — across **all** projects (`get_instances(member, "")`, `""` = every project) —
+   and skips the member unless the new instance's cap leaves `incus_placement_min_free_disk_mb` MiB
+   free under the budget. It is a **reservation** model, not a live-free check: it bounds the worst
+   case (all thin disks fully grown), which is what matters on a shared, thin-provisioned ZFS pool.
+   Set the budget to the usable pool size **minus** non-instance consumers (OS datasets, image
+   store) — not the raw pool size. `0` (default) disables the gate.
 
 Among the survivors it picks the most-free-RAM member (lowest 1-min load as tiebreak) and `fail()`s
 if none qualify — Kubernetes-style "don't oversubscribe the node" behavior. The scriptlet reads
@@ -300,4 +310,6 @@ extend it by adding more hints. Replace it wholesale with `incus_placement_scrip
 ```yaml
 incus_placement_enabled: true
 incus_placement_min_free_ram_mb: 2048
+incus_placement_pool_budget_gb: 600      # usable zp0/incus minus /nix, /home, image store; 0 = off
+incus_placement_min_free_disk_mb: 10240
 ```
