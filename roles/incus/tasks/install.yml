@@ -32,6 +32,41 @@
         path: /tmp/incus-preseed.yml
         state: absent
 
+# `incus admin init` runs only on a fresh daemon (storage list empty). If Incus was ever
+# initialized BEFORE incus_storage_source was set, Incus auto-created the pool on the wrong
+# backing (e.g. a loop file instead of the intended ZFS dataset); every later run then skips
+# init and silently accepts it. When we expect a specific source, verify the existing pool
+# actually uses it and fail loudly otherwise, rather than masking the misconfiguration.
+- name: Verify the existing storage pool is backed by the intended source
+  when:
+    - _incus_storage_check.stdout != ""
+    - incus_storage_source | length > 0
+  block:
+    - name: Read the configured source of storage pool '{{ incus_storage_pool_name }}'
+      ansible.builtin.command:
+        cmd: >-
+          incus storage get {{ incus_storage_pool_name }} source
+          {{ '--target ' + incus_cluster_server_name if incus_cluster_enabled else '' }}
+      register: _incus_pool_source
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the pool source matches incus_storage_source
+      ansible.builtin.assert:
+        that:
+          - (_incus_pool_source.stdout | trim) == incus_storage_source
+        fail_msg: >-
+          Incus storage pool '{{ incus_storage_pool_name }}' is backed by
+          '{{ (_incus_pool_source.stdout | trim) | default('<empty>', true) }}', not the intended
+          '{{ incus_storage_source }}'. Incus was almost certainly initialized before
+          incus_storage_source was configured; init is skipped on an already-initialized daemon,
+          so the pool must be recreated on the correct backing (delete + two-step
+          `incus storage create ... --target`). Refusing to continue so the mis-backed pool is
+          not silently accepted.
+        success_msg: >-
+          Incus storage pool '{{ incus_storage_pool_name }}' is correctly backed by
+          '{{ incus_storage_source }}'.
+
 - name: Add users to incus-admin group
   ansible.builtin.user:
     name: "{{ item }}"

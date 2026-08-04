@@ -53,6 +53,9 @@ cluster:
   cluster_address: {{ incus_cluster_join_address }}
   cluster_token: {{ incus_cluster_join_token }}
 {% endif %}
+{# member_config carries the member-specific `source` for THIS member. Required for the
+   bootstrap member AND joiners alike: `source` (like size/zfs.pool_name) is member-specific
+   and cannot live in the cluster-wide storage_pools config above — do not move it there. #}
 {% if incus_storage_source %}
   member_config:
     - entity: storage-pool

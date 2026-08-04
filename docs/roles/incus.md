@@ -55,6 +55,14 @@ Installs [Incus](https://linuxcontainers.org/incus/) and initializes it with a p
 Initialization is idempotent: the preseed only runs if no storage pool exists yet. Profiles and the
 placement scriptlet are reconciled on every run and report no change when already correct.
 
+Because init is skipped once a pool exists, a daemon first initialized *before* `incus_storage_source`
+was set would keep the wrong backing (e.g. an auto-created loop file instead of the intended ZFS
+dataset) indefinitely. When `incus_storage_source` is set the role therefore **asserts** the existing
+pool's member `source` matches it and fails loudly on mismatch, rather than silently accepting a
+mis-backed pool. Fixing a mismatch requires recreating the pool (delete + the two-step
+`incus storage create <pool> <driver> source=<src> --target <member>` / `incus storage create <pool>
+<driver>`), since Incus cannot repoint a pool's source in place.
+
 
 ## Networking modes
 
