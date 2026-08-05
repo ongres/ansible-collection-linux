@@ -45,6 +45,18 @@ incus_https_enabled: false
 incus_metrics_enabled: false
 incus_metrics_address: "127.0.0.1:8444"
 
+# Arbitrary daemon (server) configuration, applied idempotently as `incus config set <k> <v>`
+# (see https://linuxcontainers.org/incus/docs/main/server_config/). For keys the role has no
+# dedicated variable for — most notably the Prometheus metrics listener:
+#
+#   incus_config:
+#     core.metrics_address: ":8444"     # /1.0/metrics; needs a `metrics`-type trust cert
+#
+# NB member-specific keys (core.https_address, core.metrics_address, storage.*) are read and
+# written for THIS host, so set them per host rather than once per cluster. Do not set
+# core.https_address here — clustering and incus_https_enabled already own it.
+incus_config: {}
+
 # --- Service startup ordering (opt-in) ---
 # When the cluster/API address is a DNS name resolved by Tailscale MagicDNS, incusd must
 # not start before tailscaled is up and the name resolves, or it fails to bind at boot

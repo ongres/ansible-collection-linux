@@ -57,6 +57,11 @@
 - name: Install and configure Incus
   ansible.builtin.include_tasks: install.yml
 
+# Arbitrary daemon (server) config keys — e.g. exposing the Prometheus metrics endpoint.
+- name: Apply Incus daemon configuration
+  ansible.builtin.include_tasks: config.yml
+  when: incus_config | length > 0
+
 # Order incus after tailscaled + resolve-wait when the address is a Tailscale MagicDNS name,
 # so a boot race with MagicDNS can't leave incusd unable to bind its DNS cluster address.
 - name: Order incus.service startup behind Tailscale DNS resolution

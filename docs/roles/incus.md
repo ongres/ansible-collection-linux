@@ -23,6 +23,7 @@ Installs [Incus](https://linuxcontainers.org/incus/) and initializes it with a p
 | `incus_metrics_enabled` | `false` | Expose the Prometheus/OpenMetrics endpoint on a dedicated listener, with authentication disabled (loopback default; for a local scraping agent) |
 | `incus_metrics_address` | `"127.0.0.1:8444"` | Address of the metrics listener; bind beyond loopback only with metrics certificates, which this role does not manage |
 
+| `incus_config` | `{}` | Arbitrary [daemon config](https://linuxcontainers.org/incus/docs/main/server_config/) keys, applied idempotently as `incus config set` (e.g. `core.metrics_address: ":8444"`). Member-specific keys apply to **this** host |
 | `incus_service_wait_for_dns` | `false` | Order `incus.service` after `tailscaled` and wait for the cluster/API DNS name to resolve before start (only needed when the address is a Tailscale MagicDNS name) |
 | `incus_service_dns_wait_name` | host of `incus_cluster_address` | Name the startup helper waits to resolve (`:port` stripped) |
 | `incus_service_dns_wait_timeout` | `60` | Upper bound (seconds) on the resolve-wait before incusd starts anyway |
@@ -226,6 +227,22 @@ incus_trusted_certificates:
 
 Requires the remote API to be reachable — in cluster mode it is bound to `incus_cluster_address`
 (e.g. the Tailscale IP), so the client must be able to reach that address.
+
+A **metrics** certificate (`type: metrics`) is the read-only variant used by Prometheus: paired with
+`core.metrics_address`, it grants access to `/1.0/metrics` and nothing else. Restrict it to the
+projects whose instances should be visible — Incus filters the exported metrics by the certificate's
+projects:
+
+```yaml
+incus_config:
+  core.metrics_address: ":8444"          # core.metrics_authentication stays true (default)
+incus_trusted_certificates:
+  - name: metrics
+    certificate: "{{ lookup(...) }}"
+    type: metrics
+    restricted: true
+    projects: [default, capn]
+```
 
 
 ## OVN networking
