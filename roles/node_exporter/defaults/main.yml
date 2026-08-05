@@ -1,0 +1,19 @@
+---
+# Prometheus node exporter — host-level metrics (CPU, load, memory, filesystem, network,
+# ZFS, hwmon/thermal) served as plain HTTP on /metrics. Installed from the distribution's
+# own package, which ships the systemd unit and a dedicated unprivileged system user.
+node_exporter_packages:
+  - prometheus-node-exporter
+
+# Address:port the exporter binds. The default listens on EVERY interface, which is the
+# right choice on a host whose only reachable paths are already private (e.g. Tailscale +
+# LAN, no port forwarding): binding a single name/address would either pin the exporter to
+# one path or reintroduce a boot-time name-resolution dependency. Narrow it to one address
+# on hosts that are exposed more widely.
+node_exporter_listen_address: ":9100"
+
+# Extra command-line flags, e.g. a non-default collector or the textfile collector:
+#   node_exporter_extra_args:
+#     - --collector.processes
+#     - --collector.textfile.directory=/var/lib/prometheus/node-exporter
+node_exporter_extra_args: []

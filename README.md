@@ -122,6 +122,7 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | `pipx_packages` | Install PyPI-only applications into isolated virtualenvs with pipx | [pipx_packages.yml](playbooks/pipx_packages.yml) | [docs](docs/roles/pipx_packages.md) |
 | `chezmoi` | Install [chezmoi](https://www.chezmoi.io/) and optionally initialize a user's dotfiles from git | [chezmoi.yml](playbooks/chezmoi.yml) | [docs](docs/roles/chezmoi.md) |
 | `pikvm_autoinstall` | Use a PiKVM to install Ubuntu unattended onto a switched target host | [pikvm_autoinstall.yml](playbooks/pikvm_autoinstall.yml) | [docs](docs/roles/pikvm_autoinstall.md) |
+| `node_exporter` | Install the Prometheus node exporter (host metrics on `:9100`), configured via a systemd drop-in | [node_exporter.yml](playbooks/node_exporter.yml) | [docs](docs/roles/node_exporter.md) |
 
 
 ## Lookup plugins

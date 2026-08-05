@@ -1,0 +1,31 @@
+---
+- name: Install the Prometheus node exporter
+  ansible.builtin.apt:
+    name: "{{ node_exporter_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# The command line is set through a systemd drop-in rather than by editing
+# /etc/default/prometheus-node-exporter: that file is a dpkg conffile, and modifying it
+# makes every package upgrade a conffile conflict. Drop-ins are applied AFTER the unit's
+# own EnvironmentFile=, so Environment=ARGS here wins with the conffile left pristine.
+- name: Ensure the node exporter systemd drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/prometheus-node-exporter.service.d
+    state: directory
+    mode: "0755"
+
+- name: Configure the node exporter command line
+  ansible.builtin.template:
+    src: override.conf.j2
+    dest: /etc/systemd/system/prometheus-node-exporter.service.d/override.conf
+    mode: "0644"
+  notify: Restart the node exporter
+
+- name: Ensure the node exporter is enabled and running
+  ansible.builtin.systemd_service:
+    name: prometheus-node-exporter
+    state: started
+    enabled: true
+    daemon_reload: true

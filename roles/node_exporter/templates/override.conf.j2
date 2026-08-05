@@ -1,0 +1,9 @@
+# Managed by Ansible (ongres.linux.node_exporter) — do not edit by hand.
+#
+# The distribution unit runs `prometheus-node-exporter $ARGS` with $ARGS coming from the
+# /etc/default/prometheus-node-exporter conffile. This drop-in is parsed after that unit,
+# so the assignment below takes precedence and the conffile is never touched. The whole
+# assignment is quoted because Environment= otherwise splits on whitespace and would read
+# each flag as a separate variable.
+[Service]
+Environment="ARGS=--web.listen-address={{ node_exporter_listen_address }}{% for arg in node_exporter_extra_args %} {{ arg }}{% endfor %}"
