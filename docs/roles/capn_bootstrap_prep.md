@@ -7,7 +7,7 @@ imperative `clusterctl`/`kind` orchestration in the calling playbook.
 
 Asserts (fails fast with a clear message if unmet):
 - the required binaries are on `PATH` (`docker`, `kubectl`, `kind`, `clusterctl`);
-- the Docker service is active;
+- the Docker service is active (only when `capn_bootstrap_require_docker`, default true);
 - the kubeadm node image (`capn_bootstrap_image_alias`) exists in the Incus project
   (`capn_bootstrap_project`) — built by [`capn_image_builder`](capn_image_builder.md);
 - the CAPN trust certificate (`capn_bootstrap_trust_name`) is in the Incus trust store — added via
@@ -26,6 +26,7 @@ Then stages `capn_bootstrap_manifests_src` → `{{ capn_bootstrap_workdir }}/clu
 | `capn_bootstrap_project` | `capn` | Incus project the image + trust cert are scoped to |
 | `capn_bootstrap_image_alias` | `""` | Node image alias that must exist in the project (empty = skip) |
 | `capn_bootstrap_trust_name` | `capn` | Incus trust entry that must exist (empty = skip) |
+| `capn_bootstrap_require_docker` | `true` | Assert the Docker service is active. Only the kind → pivot path needs Docker; set false when preparing a host for a workload cluster |
 
 ```yaml
 - role: ongres.linux.capn_bootstrap_prep

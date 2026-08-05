@@ -11,6 +11,7 @@
   register: _capn_prep_docker
   changed_when: false
   failed_when: _capn_prep_docker.stdout != "active"
+  when: capn_bootstrap_require_docker
 
 - name: Read Incus images in the {{ capn_bootstrap_project }} project
   ansible.builtin.command: "incus image list --project {{ capn_bootstrap_project }} --format csv --columns l"

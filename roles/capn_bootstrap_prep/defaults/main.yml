@@ -24,3 +24,8 @@ capn_bootstrap_image_alias: ""
 # Incus trust entry (name) that must exist (added via incus_trusted_certificates). Empty =
 # don't assert a trust cert.
 capn_bootstrap_trust_name: capn
+# Assert that the Docker service is running. Docker is only needed by the kind -> pivot path
+# (kind runs its nodes as containers); a workload cluster is created straight on the management
+# cluster and never touches Docker, so that flow sets this false rather than coupling itself to
+# an unrelated daemon.
+capn_bootstrap_require_docker: true
