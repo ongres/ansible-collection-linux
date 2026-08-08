@@ -64,21 +64,34 @@ def instance_placement(request, candidate_members):
     best_load = 0.0
 
     for member in candidate_members:
+        res = get_cluster_member_resources(member.server_name)
+
         # 1. Native architecture match (jobs must not run under slow cross-arch emulation).
         if arch != "" and member.architecture != arch:
             log_warn("skip ", member.server_name, ": arch ", member.architecture, " != ", arch)
             continue
 
         # 2. Optional hint: user.gpu=true requires a member that actually has a GPU.
-        if want_gpu and get_cluster_member_resources(member.server_name).gpu.total == 0:
+        if want_gpu and res.gpu.total == 0:
             log_warn("skip ", member.server_name, ": no GPU for user.gpu request")
             continue
 
         # 3. Memory must fit: the instance's declared need plus the headroom floor.
-        state = get_cluster_member_state(member.server_name)
-        free = state.sysinfo.free_ram
+        #
+        # RECLAIMABLE-AWARE, and deliberately so. `sysinfo.free_ram` is the kernel's MemFree, which
+        # counts page cache and the ZFS ARC as unavailable — on a ZFS host that understates
+        # placeable memory by tens of GiB and refuses VMs the host can comfortably run (measured on
+        # eros: MemFree 20 GiB, MemAvailable 33 GiB, ARC 11 GiB). The resources API's total-minus-
+        # used excludes reclaimable memory from `used`, so it is the closest thing the placement
+        # API offers to MemAvailable — sysinfo exposes no `available` field at all.
+        #
+        # The trade-off: this trusts the kernel to reclaim cache/ARC as a guest faults its memory
+        # in. That is normal behaviour, but it is only bounded if the ARC itself is bounded — pair
+        # this with `zfs_pool_arc_max_bytes` on any ZFS host that places large VMs.
+        free = res.memory.total - res.memory.used
         if free < need_mem + RAM_HEADROOM:
-            log_warn("skip ", member.server_name, ": free_ram ", free, " < need+headroom")
+            log_warn("skip ", member.server_name, ": free ", free, " < need+headroom",
+                     " (MemFree ", get_cluster_member_state(member.server_name).sysinfo.free_ram, ")")
             continue
 
         # 4. Disk must fit (reservation model): sum the root-disk CAP of every instance already
@@ -104,6 +117,7 @@ def instance_placement(request, candidate_members):
 
         # 5. Best fit: most free RAM, lowest 1-minute load as tiebreak.
         # NB: `load` is a reserved word in Starlark (the load() statement), so use load_avg.
+        state = get_cluster_member_state(member.server_name)
         load_avg = state.sysinfo.load_averages[0] if state.sysinfo.load_averages else 0.0
         if free > best_free or (free == best_free and load_avg < best_load):
             best = member.server_name
