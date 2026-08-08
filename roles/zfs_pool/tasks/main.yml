@@ -34,3 +34,28 @@
       {% endfor %}
       {{ zfs_pool_name }} {{ zfs_pool_vdev_string }}
   when: pool_exists.rc != 0 and _pool_import.rc != 0
+
+# --- ARC cap (optional) ------------------------------------------------------------------
+# zfs_arc_max is a MODULE parameter, not a sysctl: it is set persistently in modprobe.d (read at
+# module load) and can be changed live through /sys, so do both — no reboot needed, and the value
+# survives one. Skipped entirely when zfs_pool_arc_max_bytes is 0, which keeps existing hosts
+# on ZFS's own default.
+- name: Pin the ZFS ARC maximum (persistent, module parameter)
+  ansible.builtin.copy:
+    dest: /etc/modprobe.d/zfs-arc.conf
+    content: |
+      # Managed by Ansible (ongres.linux.zfs_pool). ARC counts as used memory, so an uncapped ARC
+      # shrinks the memory a hypervisor sees as free — see the role defaults.
+      options zfs zfs_arc_max={{ zfs_pool_arc_max_bytes }}
+    owner: root
+    group: root
+    mode: "0644"
+  when: zfs_pool_arc_max_bytes | int > 0
+
+- name: Apply the ZFS ARC maximum to the running kernel
+  ansible.builtin.copy:
+    dest: /sys/module/zfs/parameters/zfs_arc_max
+    content: "{{ zfs_pool_arc_max_bytes | int }}"
+    unsafe_writes: true
+  changed_when: true
+  when: zfs_pool_arc_max_bytes | int > 0

@@ -10,3 +10,9 @@ zfs_pool_fs_properties:
   compression: lz4
   normalization: formD
   relatime: "on"
+
+# ARC size cap in BYTES (module parameter zfs_arc_max). 0 / undefined leaves ZFS's default, which
+# is ~half of RAM and, on hosts that run large VMs, is a problem: the ARC counts as USED memory,
+# so it silently shrinks what a hypervisor's admission check sees as free. Set it on any host that
+# must place VMs comparable in size to its RAM. See docs/roles/zfs_pool.md.
+zfs_pool_arc_max_bytes: 0
