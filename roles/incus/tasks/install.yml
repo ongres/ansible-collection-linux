@@ -45,3 +45,15 @@
     cmd: incus config set core.https_address :8443
   when: incus_https_enabled | bool
   changed_when: false
+
+- name: Expose metrics endpoint on loopback
+  ansible.builtin.command:
+    cmd: incus config set core.metrics_address {{ incus_metrics_address }}
+  when: incus_metrics_enabled | bool
+  changed_when: false
+
+- name: Disable metrics endpoint authentication (local scrape only)
+  ansible.builtin.command:
+    cmd: incus config set core.metrics_authentication false
+  when: incus_metrics_enabled | bool
+  changed_when: false

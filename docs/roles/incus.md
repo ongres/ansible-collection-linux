@@ -19,6 +19,8 @@ Installs [Incus](https://linuxcontainers.org/incus/) from the [Zabbly APT reposi
 | `incus_network_ipv6_address` | `"none"` | Managed mode: IPv6 address/subnet |
 | `incus_network_external_bridge` | `"br0"` | External mode: name of the pre-existing bridge |
 | `incus_https_enabled` | `false` | Expose the remote API over HTTPS on port 8443 |
+| `incus_metrics_enabled` | `false` | Expose the Prometheus/OpenMetrics endpoint on a dedicated listener, with authentication disabled (loopback default; for a local scraping agent) |
+| `incus_metrics_address` | `"127.0.0.1:8444"` | Address of the metrics listener; bind beyond loopback only with metrics certificates, which this role does not manage |
 
 Initialization is idempotent: the preseed only runs if no storage pool exists yet.
 

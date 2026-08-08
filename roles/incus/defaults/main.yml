@@ -24,3 +24,12 @@ incus_network_external_bridge: br0
 
 # Expose the Incus remote API over HTTPS (port 8443)
 incus_https_enabled: false
+
+# Expose the Incus metrics endpoint (Prometheus/OpenMetrics) on a
+# dedicated listener. The default binds to loopback with authentication
+# disabled, for a local scraping agent (e.g. Grafana Alloy) that pushes
+# to a remote store; nothing is reachable from the network. Bind to a
+# non-loopback address only with authentication (metrics certificates),
+# which this role does not manage
+incus_metrics_enabled: false
+incus_metrics_address: "127.0.0.1:8444"
