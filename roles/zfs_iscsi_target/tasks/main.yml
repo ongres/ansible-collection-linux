@@ -1,0 +1,130 @@
+---
+# Fail before touching anything: both of these are required and a missing key produces an account
+# nothing can log into, which looks like a working run until the CSI controller times out.
+- name: Assert the pool and the CSI public key were supplied
+  ansible.builtin.assert:
+    that:
+      - zfs_iscsi_target_pool | length > 0
+      - zfs_iscsi_target_authorized_key | length > 0
+    quiet: true
+    fail_msg: >-
+      zfs_iscsi_target_pool and zfs_iscsi_target_authorized_key are both required
+      (pool='{{ zfs_iscsi_target_pool }}', key
+      {{ 'set' if zfs_iscsi_target_authorized_key | length > 0 else 'MISSING' }}).
+
+- name: Assert the ZFS pool exists
+  ansible.builtin.command:
+    cmd: "zpool list -H -o name {{ zfs_iscsi_target_pool }}"
+  register: _zit_pool
+  changed_when: false
+  failed_when: _zit_pool.rc != 0
+
+# --- iSCSI target userland + kernel ----------------------------------------------------------
+- name: Install the iSCSI target userland
+  ansible.builtin.apt:
+    name: "{{ zfs_iscsi_target_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Pin the LIO kernel modules for boot
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/zfs-iscsi-target.conf
+    content: |
+      # Managed by Ansible (ongres.linux.zfs_iscsi_target). In-kernel iSCSI target (LIO).
+      {% for _module in zfs_iscsi_target_modules %}
+      {{ _module }}
+      {% endfor %}
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Check which LIO modules are already loaded
+  ansible.builtin.stat:
+    path: "/sys/module/{{ item }}"
+  loop: "{{ zfs_iscsi_target_modules }}"
+  register: _zit_modules
+  changed_when: false
+
+- name: Load the LIO kernel modules now
+  ansible.builtin.command:
+    cmd: "modprobe {{ item.item }}"
+  loop: "{{ _zit_modules.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: not item.stat.exists
+  changed_when: true
+
+- name: Enable the LIO configuration restore service
+  ansible.builtin.systemd_service:
+    name: "{{ zfs_iscsi_target_restore_service }}"
+    enabled: true
+
+# --- CSI datasets ----------------------------------------------------------------------------
+# mountpoint=none: the parent holds ZVOLs (block devices), and the snapshots sibling holds
+# driver-managed copies. Neither should ever be mounted on this host.
+- name: Check the CSI datasets
+  ansible.builtin.command:
+    cmd: "zfs list -H -o name {{ item }}"
+  loop:
+    - "{{ zfs_iscsi_target_pool }}/{{ zfs_iscsi_target_dataset }}"
+    - "{{ zfs_iscsi_target_pool }}/{{ zfs_iscsi_target_snapshots_dataset }}"
+  register: _zit_datasets
+  changed_when: false
+  failed_when: false
+
+- name: Create the CSI datasets
+  ansible.builtin.command:
+    cmd: "zfs create -p -o mountpoint=none {{ item.item }}"
+  loop: "{{ _zit_datasets.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.rc != 0
+  changed_when: true
+
+- name: Read the current quota on the CSI parent dataset
+  ansible.builtin.command:
+    cmd: "zfs get -H -o value quota {{ zfs_iscsi_target_pool }}/{{ zfs_iscsi_target_dataset }}"
+  register: _zit_quota
+  changed_when: false
+
+- name: Cap what the cluster can provision
+  ansible.builtin.command:
+    cmd: >-
+      zfs set quota={{ zfs_iscsi_target_quota }}
+      {{ zfs_iscsi_target_pool }}/{{ zfs_iscsi_target_dataset }}
+  when:
+    - zfs_iscsi_target_quota | length > 0
+    - _zit_quota.stdout | trim != zfs_iscsi_target_quota
+  changed_when: true
+
+# --- the CSI service account -----------------------------------------------------------------
+- name: Create the CSI service account
+  ansible.builtin.user:
+    name: "{{ zfs_iscsi_target_user }}"
+    home: "{{ zfs_iscsi_target_user_home }}"
+    shell: "{{ zfs_iscsi_target_user_shell }}"
+    create_home: true
+    system: true
+    state: present
+
+- name: Add the CSI controller's SSH key
+  ansible.builtin.authorized_key:
+    user: "{{ zfs_iscsi_target_user }}"
+    key: "{{ zfs_iscsi_target_authorized_key }}"
+    state: present
+    exclusive: true
+
+# democratic-csi runs `sudo zfs …` / `sudo targetcli …` non-interactively, so NOPASSWD is
+# required, and requiretty must not apply (Ubuntu's default sudoers does not set it).
+- name: Grant the CSI account restricted sudo
+  ansible.builtin.copy:
+    dest: "/etc/sudoers.d/50-{{ zfs_iscsi_target_user }}-storage"
+    content: |
+      # Managed by Ansible (ongres.linux.zfs_iscsi_target).
+      # The CSI controller drives ZFS and LIO over SSH; these are the only commands it needs.
+      {{ zfs_iscsi_target_user }} ALL=(root) NOPASSWD: {{ zfs_iscsi_target_sudo_commands | join(', ') }}
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
