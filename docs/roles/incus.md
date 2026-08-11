@@ -35,6 +35,7 @@ Installs [Incus](https://linuxcontainers.org/incus/) and initializes it with a p
 | `incus_cluster_join_token` | `""` | One-time join token from `incus cluster add <name>`; required when joining (secret) |
 | `incus_profiles` | `[]` | Flavor profiles applied idempotently — list of `{name, description?, config?, devices?}` |
 | `incus_projects` | `[]` | Projects applied idempotently — list of `{name, description?, config?}` (config mirrors `incus project show`) |
+| `incus_storage_volumes` | `[]` | Custom storage volumes applied idempotently — list of `{name, pool?, project?, type?, description?, config?}` (see [Shared volumes](#shared-volumes)) |
 | `incus_trusted_certificates` | `[]` | Client certs added to the trust store idempotently — list of `{name, certificate, projects?, restricted?, type?}` |
 | `incus_ovn_enabled` | `false` | Install OVN/OVS, point Incus at the OVN northbound DB, and (optionally) create OVN networks |
 | `incus_ovn_host_packages` | `["ovn-host", "openvswitch-switch"]` | OVN/OVS packages installed on every member |
@@ -101,6 +102,51 @@ incus_storage_source: tank
 ```
 
 For simple directory-based storage (default), no extra configuration is needed.
+
+
+### Shared volumes
+
+`incus_storage_volumes` creates **custom** volumes on a pool. A volume with content type
+`filesystem` (the default) can be attached to **several instances at once** — Incus records every
+consumer in `used_by` and asks for no opt-in flag — which makes it the way to give every instance
+on a member the same directory:
+
+```yaml
+incus_storage_volumes:
+  - name: shared-cache
+    project: capn
+    type: filesystem
+    config:
+      size: 64GiB          # a quota, thin on ZFS
+
+incus_profiles:
+  - name: k8s-node-large
+    devices:
+      shared-cache:
+        type: disk
+        pool: default
+        source: shared-cache
+        path: /var/lib/shared-cache
+```
+
+Containers get a bind mount; **VMs get it over virtiofs**, so every write goes through one
+host-side `virtiofsd` against one directory. That makes the data genuinely coherent between VMs
+rather than merely concurrent — unlike a block volume, which two guests cannot safely mount at
+once.
+
+Two limits are worth knowing before relying on it:
+
+- **File locks do not cross VMs.** virtiofsd implements no remote locking (there is no such
+  option in 1.13), so `flock` and POSIX `fcntl` locks are scoped to each guest kernel. Two VMs
+  will both believe they hold the same lock. Data written to *separate* paths is safe; a
+  lock-protected shared database (a container image store, an sqlite file) is not.
+- **The device must be present at instance creation.** Hot-attaching one to a running VM wedges
+  its `incus-agent`.
+
+On **non-x86_64**, Incus 6.0 does not give the guest a shareable memory backend, so virtiofsd
+cannot map guest RAM and every virtiofs mount hangs. The instance needs `raw.qemu.conf` to supply
+one — see the `raw.qemu.conf` note in `incus_profiles` usage and upstream commit `d416f3c62`,
+which fixes this after the 6.0 LTS series.
 
 
 ## Clustering

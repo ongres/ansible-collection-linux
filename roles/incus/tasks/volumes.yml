@@ -1,0 +1,82 @@
+---
+# Applies incus_storage_volumes idempotently: CUSTOM storage volumes on an Incus storage pool.
+# Each volume is created if missing, then its config + description are pushed with
+# `incus storage volume edit` only when they differ from the running definition, so re-runs
+# report no change.
+#
+# Volumes are PER-PROJECT wherever the project sets `features.storage.volumes: true`, so
+# `project` is part of a volume's identity — the same name in two projects is two different
+# volumes. Runs AFTER projects.yml (the project must exist) and BEFORE profiles.yml, because a
+# profile `disk` device that names a volume is validated against it at profile-edit time.
+#
+# Only `custom` volumes are managed here. A pool also holds `container`/`virtual-machine`/`image`
+# volumes, which belong to instances and images and are Incus's to create and destroy — the type
+# filter below is what keeps those from ever being mistaken for a missing custom volume.
+#
+# ONE `list --format json` supplies BOTH the existence check and the current definition, rather
+# than following up with `incus storage volume show`. That is not just to save a round trip:
+# `show` emits `created_at` as a YAML timestamp, PyYAML parses it into a datetime, and a dict
+# carrying a datetime cannot survive Ansible's template conversion — it comes back as the *string*
+# repr of the dict, so `.config` is undefined and the comparison below can never match, leaving
+# the volume reported `changed` on every run. `from_json` keeps `created_at` a plain string and
+# the dict stays a dict. (`incus profile show` has no such field, which is why profiles.yml can
+# safely parse YAML.)
+
+- name: List existing Incus custom storage volumes
+  ansible.builtin.command:
+    cmd: >-
+      incus storage volume list {{ item.pool | default(incus_storage_pool_name) }}
+      --project {{ item.project | default('default') }} --format json
+  loop: "{{ incus_storage_volumes }}"
+  loop_control:
+    label: >-
+      {{ item.project | default('default') }}/{{ item.pool | default(incus_storage_pool_name) }}/{{ item.name }}
+  register: _incus_volume_list
+  changed_when: false
+
+- name: Create missing Incus custom storage volumes
+  ansible.builtin.command:
+    cmd: >-
+      incus storage volume create
+      {{ item.item.pool | default(incus_storage_pool_name) }}
+      {{ item.item.name }}
+      --project {{ item.item.project | default('default') }}
+      --type {{ item.item.type | default('filesystem') }}
+  loop: "{{ _incus_volume_list.results }}"
+  loop_control:
+    label: >-
+      {{ item.item.project | default('default') }}/{{ item.item.pool | default(incus_storage_pool_name) }}/{{ item.item.name }}
+  # `type` here is the volume's CONTENT type and is fixed at creation: `filesystem` gets a
+  # directory (shared over virtiofs to VMs, bind-mounted into containers) and can be attached to
+  # several instances at once; `block` gets a raw block device and cannot. Changing it later means
+  # deleting the volume, so it is deliberately not reconciled below.
+  when: item.item.name not in _existing
+  vars:
+    _existing: >-
+      {{ item.stdout | from_json | selectattr('type', 'eq', 'custom') | map(attribute='name') | list }}
+  changed_when: true
+
+- name: Apply Incus custom storage volume definitions
+  ansible.builtin.shell:
+    cmd: >-
+      incus storage volume edit
+      {{ item.item.pool | default(incus_storage_pool_name) }} {{ item.item.name }}
+      --project {{ item.item.project | default('default') }}
+    stdin: "{{ _desired | to_nice_yaml }}"
+  loop: "{{ _incus_volume_list.results }}"
+  loop_control:
+    label: >-
+      {{ item.item.project | default('default') }}/{{ item.item.pool | default(incus_storage_pool_name) }}/{{ item.item.name }}
+  vars:
+    # Empty for a volume this run just created (it post-dates the listing above), so its
+    # definition is pushed now and matches on the next run.
+    _current: >-
+      {{ item.stdout | from_json | selectattr('type', 'eq', 'custom')
+         | selectattr('name', 'eq', item.item.name) | list | first | default({}, true) }}
+    _desired:
+      config: "{{ item.item.config | default({}) }}"
+      description: "{{ item.item.description | default('') }}"
+  when: >-
+    (_current.config | default({})) != _desired.config or
+    (_current.description | default('')) != _desired.description
+  changed_when: true

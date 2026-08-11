@@ -45,3 +45,29 @@
     (_current.devices | default({})) != _desired.devices or
     (_current.description | default('')) != _desired.description
   changed_when: true
+  register: _incus_profile_edit
+  # Some keys (raw.qemu.conf, limits.memory.hugepages, …) cannot be applied to a RUNNING
+  # instance. Incus still writes the profile — it says so: "profile change still saved" — and
+  # then exits non-zero because it could not push the change into the live instances. Treating
+  # that as a failure would make this role unrunnable on a host with running VMs, and rerunning
+  # it would report no change (the profile already matches), hiding the real state.
+  #
+  # So it is tolerated, and the next task says out loud which instances still carry the OLD
+  # config. They pick it up on their next start; nothing here restarts them, because on a
+  # Kubernetes rack that is a node roll and belongs to whoever is watching the workload.
+  failed_when: >-
+    _incus_profile_edit.rc is defined and _incus_profile_edit.rc != 0 and
+    'profile change still saved' not in (_incus_profile_edit.stderr | default(''))
+
+- name: Report profiles whose change awaits an instance restart
+  ansible.builtin.debug:
+    msg: >-
+      Profile '{{ item.item.item.name }}' was saved, but running instances keep their previous
+      configuration until they are restarted:
+      {{ item.stderr_lines | select('match', '^ - ') | list | join('; ') | default('see incus output', true) }}
+  loop: "{{ _incus_profile_edit.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.item.name | default('') }}"
+  when:
+    - not (item.skipped | default(false))
+    - item.rc | default(0) != 0

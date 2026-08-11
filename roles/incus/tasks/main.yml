@@ -70,13 +70,19 @@
     - incus_service_wait_for_dns
     - incus_service_dns_wait_name | length > 0
 
-- name: Configure Incus flavor profiles
-  ansible.builtin.include_tasks: profiles.yml
-  when: incus_profiles | length > 0
-
 - name: Configure Incus projects
   ansible.builtin.include_tasks: projects.yml
   when: incus_projects | length > 0
+
+# After projects (a custom volume lives in one) and BEFORE profiles: a profile `disk` device
+# that names a custom volume is validated against that volume when the profile is applied.
+- name: Configure Incus custom storage volumes
+  ansible.builtin.include_tasks: volumes.yml
+  when: incus_storage_volumes | length > 0
+
+- name: Configure Incus flavor profiles
+  ansible.builtin.include_tasks: profiles.yml
+  when: incus_profiles | length > 0
 
 # After projects: a restricted trust certificate may be scoped to a project.
 - name: Configure Incus trusted certificates

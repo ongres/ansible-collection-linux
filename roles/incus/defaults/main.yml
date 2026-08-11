@@ -106,6 +106,19 @@ incus_profiles: []
 # class (e.g. Kubernetes node VMs) from other instances on the same cluster.
 incus_projects: []
 
+# Custom storage volumes, applied idempotently. Each item:
+# {name, pool?, project?, type?, description?, config?}.
+#   pool     defaults to incus_storage_pool_name
+#   project  defaults to "default" (volumes are per-project wherever the project sets
+#            features.storage.volumes: true, so this is part of the volume's identity)
+#   type     CONTENT type, fixed at creation: "filesystem" (default) or "block"
+#   config   mirrors `incus storage volume show` (e.g. size: 64GiB for a quota)
+#
+# A `filesystem` volume can be attached to SEVERAL instances at once — shared over virtiofs to
+# VMs, bind-mounted into containers — which is how a host-shared directory is handed to every
+# instance on this member. A `block` volume cannot be shared that way.
+incus_storage_volumes: []
+
 # Client certificates to add to the daemon trust store, applied idempotently (matched
 # by name). Each item: {name, certificate, projects?, restricted?, type?}. `certificate`
 # is the PEM public cert (the private key stays in the secret store, never here); set
