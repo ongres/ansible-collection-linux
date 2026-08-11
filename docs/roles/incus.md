@@ -107,9 +107,8 @@ For simple directory-based storage (default), no extra configuration is needed.
 ### Shared volumes
 
 `incus_storage_volumes` creates **custom** volumes on a pool. A volume with content type
-`filesystem` (the default) can be attached to **several instances at once** — Incus records every
-consumer in `used_by` and asks for no opt-in flag — which makes it the way to give every instance
-on a member the same directory:
+`filesystem` (the default) can be attached to **several instances at once**, with no opt-in flag,
+which makes it the way to give every instance on a member the same directory:
 
 ```yaml
 incus_storage_volumes:
@@ -141,7 +140,9 @@ Two limits are worth knowing before relying on it:
   will both believe they hold the same lock. Data written to *separate* paths is safe; a
   lock-protected shared database (a container image store, an sqlite file) is not.
 - **The device must be present at instance creation.** Hot-attaching one to a running VM wedges
-  its `incus-agent`.
+  its `incus-agent`. Note also that `incus storage volume show … used_by` lists only instances with
+  the volume attached *directly* — a volume reached through a profile does not show up there, so the
+  profile is the only record of who consumes it.
 
 On **non-x86_64**, Incus 6.0 does not give the guest a shareable memory backend, so virtiofsd
 cannot map guest RAM and every virtiofs mount hangs. The instance needs `raw.qemu.conf` to supply
