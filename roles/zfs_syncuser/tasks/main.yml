@@ -1,0 +1,41 @@
+---
+- name: Create sync user
+  ansible.builtin.user:
+    name: "{{ zfs_syncuser_name }}"
+    shell: /bin/sh
+    create_home: true
+    password: "!"
+
+- name: Ensure .ssh directory exists
+  ansible.builtin.file:
+    path: "/home/{{ zfs_syncuser_name }}/.ssh"
+    state: directory
+    owner: "{{ zfs_syncuser_name }}"
+    group: "{{ zfs_syncuser_name }}"
+    mode: "0700"
+
+- name: Deploy authorized keys
+  ansible.builtin.copy:
+    content: "{{ (zfs_syncuser_ssh_keys | join('\n')) + '\n' }}"
+    dest: "/home/{{ zfs_syncuser_name }}/.ssh/authorized_keys"
+    owner: "{{ zfs_syncuser_name }}"
+    group: "{{ zfs_syncuser_name }}"
+    mode: "0600"
+
+- name: Check existing ZFS delegation on {{ zfs_syncuser_dataset }}
+  ansible.builtin.command:
+    cmd: zfs allow {{ zfs_syncuser_dataset }}
+  register: _zfs_syncuser_allow
+  changed_when: false
+
+# Delegation is stored in the pool itself, so this persists across boots.
+# The check is a substring heuristic: it re-applies when the user is
+# missing or any permission word is absent from the output
+- name: Delegate ZFS permissions to {{ zfs_syncuser_name }}
+  ansible.builtin.command:
+    cmd: zfs allow -u {{ zfs_syncuser_name }} {{ zfs_syncuser_permissions }} {{ zfs_syncuser_dataset }}
+  when: >-
+    ('user ' ~ zfs_syncuser_name) not in _zfs_syncuser_allow.stdout
+    or zfs_syncuser_permissions.split(',')
+       | reject('in', _zfs_syncuser_allow.stdout) | list | length > 0
+  changed_when: true

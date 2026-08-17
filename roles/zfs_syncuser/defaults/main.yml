@@ -1,0 +1,14 @@
+---
+# Account name for remote ZFS send/receive
+zfs_syncuser_name: syncuser
+
+# SSH public keys allowed to log in as the syncuser (one per source device)
+zfs_syncuser_ssh_keys: []
+
+# Dataset the user may receive into (delegation applies to descendants too)
+# zfs_syncuser_dataset: ""   # required, e.g. zp0/backups
+
+# ZFS permissions delegated on the dataset. Note: on Linux, delegated
+# receive cannot mount — received datasets stay unmounted (senders should
+# use recv_options "u"); mount is still needed in the set for create
+zfs_syncuser_permissions: create,mount,receive,rollback,hold,release
