@@ -1,2 +1,5 @@
 ---
 zfs_fs_plain_children: []
+
+# Mountpoint of the parent filesystem ("none" = not mounted)
+zfs_fs_plain_mountpoint: none

@@ -9,7 +9,8 @@ Creates an encrypted parent ZFS filesystem and its children. If `zfs_fs_encrypte
 |----------|---------|-------------|
 | `zfs_fs_encrypted_pool` | *(required)* | Name of the parent pool |
 | `zfs_fs_encrypted_name` | *(required)* | Name of the encrypted filesystem under the pool |
-| `zfs_fs_encrypted_children` | `[]` | List of `{name, mountpoint}` child filesystems |
+| `zfs_fs_encrypted_children` | `[]` | List of `{name, mountpoint, properties}` child filesystems; `properties` is an optional dict of extra ZFS properties (quota, recordsize, …) |
+| `zfs_fs_encrypted_mountpoint` | `"none"` | Mountpoint of the parent filesystem |
 | `zfs_fs_encrypted_password` | *(prompted)* | Encryption passphrase (prompted if not set) |
 | `zfs_fs_encrypted_keyfile` | `""` | Path to a root-only keyfile for unattended boot (empty = prompt at boot) |
 | `zfs_fs_encrypted_ask_password_tries` | `1` | Number of passphrase attempts at boot before giving up |

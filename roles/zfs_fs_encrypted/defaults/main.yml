@@ -1,6 +1,9 @@
 ---
 zfs_fs_encrypted_children: []
 
+# Mountpoint of the parent filesystem ("none" = not mounted)
+zfs_fs_encrypted_mountpoint: none
+
 # Path to a root-only keyfile holding the passphrase, for unattended boot.
 # Empty (default) = interactively prompt for the passphrase at boot
 zfs_fs_encrypted_keyfile: ""

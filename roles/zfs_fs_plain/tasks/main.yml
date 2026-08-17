@@ -23,7 +23,7 @@
 - name: Create ZFS plain filesystem '{{ zfs_fs_plain_name }}'
   ansible.builtin.shell: |
     zfs create \
-      -o mountpoint=none \
+      -o mountpoint={{ zfs_fs_plain_mountpoint }} \
       {{ zfs_fs_plain_pool }}/{{ zfs_fs_plain_name }}
   when:
     - pool_check.rc == 0
@@ -33,8 +33,7 @@
   community.general.zfs:
     name: "{{ zfs_fs_plain_pool }}/{{ zfs_fs_plain_name }}/{{ item.name }}"
     state: present
-    extra_zfs_properties:
-      mountpoint: "{{ item.mountpoint }}"
+    extra_zfs_properties: "{{ {'mountpoint': item.mountpoint} | combine(item.properties | default({})) }}"
   loop: "{{ zfs_fs_plain_children }}"
   when:
     - pool_check.rc == 0
