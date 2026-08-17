@@ -1,0 +1,22 @@
+---
+# rest-server is not packaged in Ubuntu; installed from GitHub Releases
+restic_rest_server_version: "0.14.0"
+restic_rest_server_install_dir: /usr/local/bin
+
+# Repository storage root (one repo per user/device beneath it)
+# restic_rest_server_data_dir: ""   # required, e.g. /zp0/backups-files
+
+# Listen address
+restic_rest_server_listen: ":8000"
+
+# Append-only: clients can add backups but never delete history
+restic_rest_server_append_only: true
+
+# Private repos: each user can only access the repo matching its username
+restic_rest_server_private_repos: true
+
+# Users (one per device): {name, password}. Passwords belong in the vault
+restic_rest_server_users: []
+
+# System account the server runs as
+restic_rest_server_user: restic

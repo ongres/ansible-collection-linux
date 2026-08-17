@@ -1,0 +1,9 @@
+---
+_restic_rest_server_arch_map:
+  x86_64: "amd64"
+  aarch64: "arm64"
+
+_restic_rest_server_arch: "{{ _restic_rest_server_arch_map[ansible_facts['architecture']] }}"
+_restic_rest_server_dirname: "rest-server_{{ restic_rest_server_version }}_linux_{{ _restic_rest_server_arch }}"
+_restic_rest_server_tarball: "{{ _restic_rest_server_dirname }}.tar.gz"
+_restic_rest_server_download_url: "https://github.com/restic/rest-server/releases/download/v{{ restic_rest_server_version }}/{{ _restic_rest_server_tarball }}"

@@ -1,0 +1,101 @@
+---
+- name: Check installed rest-server version
+  ansible.builtin.command:
+    cmd: "{{ restic_rest_server_install_dir }}/rest-server --version"
+  register: _restic_rest_server_installed
+  changed_when: false
+  failed_when: false
+
+- name: Install rest-server {{ restic_rest_server_version }}
+  when: _restic_rest_server_installed.stdout | default('') is not search(restic_rest_server_version)
+  block:
+    - name: Download rest-server {{ restic_rest_server_version }}
+      ansible.builtin.get_url:
+        url: "{{ _restic_rest_server_download_url }}"
+        dest: "/tmp/{{ _restic_rest_server_tarball }}"
+        mode: "0644"
+
+    - name: Extract rest-server binary
+      ansible.builtin.unarchive:
+        src: "/tmp/{{ _restic_rest_server_tarball }}"
+        dest: "{{ restic_rest_server_install_dir }}"
+        remote_src: true
+        extra_opts:
+          - "--strip-components=1"
+          - "{{ _restic_rest_server_dirname }}/rest-server"
+        mode: "0755"
+
+    - name: Clean up tarball
+      ansible.builtin.file:
+        path: "/tmp/{{ _restic_rest_server_tarball }}"
+        state: absent
+
+- name: Create rest-server system user
+  ansible.builtin.user:
+    name: "{{ restic_rest_server_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+
+- name: Ensure data directory exists
+  ansible.builtin.file:
+    path: "{{ restic_rest_server_data_dir }}"
+    state: directory
+    owner: "{{ restic_rest_server_user }}"
+    group: "{{ restic_rest_server_user }}"
+    mode: "0750"
+
+- name: Install python3-passlib (htpasswd module dependency)
+  ansible.builtin.apt:
+    name: python3-passlib
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure htpasswd file exists (server refuses to start without it)
+  ansible.builtin.copy:
+    content: ""
+    dest: "{{ restic_rest_server_data_dir }}/.htpasswd"
+    force: false
+    owner: "{{ restic_rest_server_user }}"
+    group: "{{ restic_rest_server_user }}"
+    mode: "0640"
+
+- name: Manage repository users
+  community.general.htpasswd:
+    path: "{{ restic_rest_server_data_dir }}/.htpasswd"
+    name: "{{ item.name }}"
+    password: "{{ item.password }}"
+    hash_scheme: bcrypt
+    owner: "{{ restic_rest_server_user }}"
+    group: "{{ restic_rest_server_user }}"
+    mode: "0640"
+  loop: "{{ restic_rest_server_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+  register: _restic_rest_server_htpasswd
+
+- name: Deploy rest-server service
+  ansible.builtin.template:
+    src: rest-server.service.j2
+    dest: /etc/systemd/system/rest-server.service
+    mode: "0644"
+  register: _restic_rest_server_unit
+
+- name: Reload systemd daemon
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: _restic_rest_server_unit.changed
+
+- name: Enable and start rest-server
+  ansible.builtin.systemd:
+    name: rest-server
+    state: started
+    enabled: true
+
+- name: Restart rest-server on changes
+  ansible.builtin.systemd:
+    name: rest-server
+    state: restarted
+  when: _restic_rest_server_unit.changed or _restic_rest_server_htpasswd.changed

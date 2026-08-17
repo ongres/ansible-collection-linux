@@ -97,6 +97,11 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | `zfs_pool` | Create a ZFS pool | [zfs_pool.yml](playbooks/zfs_pool.yml) | [docs](docs/roles/zfs_pool.md) |
 | `zfs_fs_plain` | Create plain (non-encrypted) ZFS filesystems | [zfs_fs_plain.yml](playbooks/zfs_fs_plain.yml) | [docs](docs/roles/zfs_fs_plain.md) |
 | `zfs_fs_encrypted` | Create encrypted ZFS filesystems with systemd key loading | [zfs_fs_encrypted.yml](playbooks/zfs_fs_encrypted.yml) | [docs](docs/roles/zfs_fs_encrypted.md) |
+| `sanoid_syncoid` | ZFS snapshot policies (sanoid) and push replication (syncoid) | [sanoid_syncoid.yml](playbooks/sanoid_syncoid.yml) | [docs](docs/roles/sanoid_syncoid.md) |
+| `zfs_syncuser` | Restricted user for receiving ZFS send streams | [zfs_syncuser.yml](playbooks/zfs_syncuser.yml) | [docs](docs/roles/zfs_syncuser.md) |
+| `nfs_server` | NFS exports via nfs-kernel-server | [nfs_server.yml](playbooks/nfs_server.yml) | [docs](docs/roles/nfs_server.md) |
+| `iscsi_target` | iSCSI export of ZFS zvols via LIO (targetcli) | [iscsi_target.yml](playbooks/iscsi_target.yml) | [docs](docs/roles/iscsi_target.md) |
+| `restic_rest_server` | Restic REST server, append-only, one repo per device | [restic_rest_server.yml](playbooks/restic_rest_server.yml) | [docs](docs/roles/restic_rest_server.md) |
 | `incus` | Install and configure Incus container/VM manager from Zabbly repos | [incus.yml](playbooks/incus.yml) | [docs](docs/roles/incus.md) |
 | `efi_backup` | Sync EFI System Partition to a backup mount via systemd timer | [efi_backup.yml](playbooks/efi_backup.yml) | [docs](docs/roles/efi_backup.md) |
 | `unifi_os_server` | Install UniFi OS Server (Podman + Ubiquiti binary installer) | [unifi_os_server.yml](playbooks/unifi_os_server.yml) | [docs](docs/roles/unifi_os_server.md) |

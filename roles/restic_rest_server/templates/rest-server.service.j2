@@ -1,0 +1,18 @@
+# Managed by Ansible - DO NOT EDIT MANUALLY
+[Unit]
+Description=Restic REST Server
+After=network-online.target zfs-mount.service
+Wants=network-online.target
+
+[Service]
+User={{ restic_rest_server_user }}
+Group={{ restic_rest_server_user }}
+ExecStart={{ restic_rest_server_install_dir }}/rest-server --path {{ restic_rest_server_data_dir }} --listen {{ restic_rest_server_listen }}{% if restic_rest_server_append_only | bool %} --append-only{% endif %}{% if restic_rest_server_private_repos | bool %} --private-repos{% endif %} --htpasswd-file {{ restic_rest_server_data_dir }}/.htpasswd
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths={{ restic_rest_server_data_dir }}
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
