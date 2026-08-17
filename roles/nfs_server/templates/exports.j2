@@ -1,0 +1,4 @@
+# Managed by Ansible - DO NOT EDIT MANUALLY
+{% for export in nfs_server_exports %}
+{{ export.path }} {{ export.clients }}({{ export.options | default(nfs_server_default_options) }})
+{% endfor %}

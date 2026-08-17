@@ -1,0 +1,10 @@
+---
+# Exports: list of {path, clients, options}. Example:
+#   nfs_server_exports:
+#     - path: /zp0/share/common
+#       clients: "10.10.0.0/16"
+#       options: "rw,root_squash,sync,no_subtree_check"
+nfs_server_exports: []
+
+# Default export options when an entry doesn't set its own
+nfs_server_default_options: "rw,root_squash,sync,no_subtree_check"

@@ -1,0 +1,32 @@
+---
+- name: Install NFS server
+  ansible.builtin.apt:
+    name: nfs-kernel-server
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure /etc/exports.d exists
+  ansible.builtin.file:
+    path: /etc/exports.d
+    state: directory
+    mode: "0755"
+
+- name: Deploy exports
+  ansible.builtin.template:
+    src: exports.j2
+    dest: /etc/exports.d/ansible.exports
+    mode: "0644"
+  register: _nfs_server_exports_file
+
+- name: Reload exports
+  ansible.builtin.command:
+    cmd: exportfs -ra
+  when: _nfs_server_exports_file.changed
+  changed_when: true
+
+- name: Enable and start NFS server
+  ansible.builtin.systemd:
+    name: nfs-server
+    state: started
+    enabled: true
