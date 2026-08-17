@@ -1,0 +1,16 @@
+---
+# IQN prefix; each target's IQN is <base>:<target name>
+# iscsi_target_iqn_base: ""   # required, e.g. iqn.2026-08.es.aht
+
+# Targets: one per consumer for clean ACL isolation (an ACL grants access
+# to every LUN of its target). Zvols are created when volsize is set.
+#   iscsi_target_targets:
+#     - name: postgres-data
+#       initiators:
+#         - iqn.2004-01.com.ubuntu:01:abcdef    # consumer's InitiatorName
+#       luns:
+#         - name: postgres-data
+#           zvol: zp0/volumes/postgres-data
+#           volsize: 50G
+#           properties: {}                      # extra zvol properties
+iscsi_target_targets: []

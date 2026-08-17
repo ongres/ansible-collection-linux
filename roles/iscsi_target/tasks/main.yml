@@ -1,0 +1,97 @@
+---
+- name: Install targetcli
+  ansible.builtin.apt:
+    name: targetcli-fb
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create zvols
+  community.general.zfs:
+    name: "{{ item.1.zvol }}"
+    state: present
+    extra_zfs_properties: "{{ {'volsize': item.1.volsize} | combine(item.1.properties | default({})) }}"
+  loop: "{{ iscsi_target_targets | subelements('luns') }}"
+  loop_control:
+    label: "{{ item.1.zvol }}"
+  when: item.1.volsize is defined
+
+- name: Create block backstores
+  ansible.builtin.shell: |
+    if ls -d /sys/kernel/config/target/core/iblock_*/{{ item.1.name }} >/dev/null 2>&1; then
+      echo exists
+    else
+      targetcli /backstores/block create name={{ item.1.name }} dev=/dev/zvol/{{ item.1.zvol }}
+      echo created
+    fi
+  register: _iscsi_backstores
+  changed_when: "'created' in _iscsi_backstores.stdout"
+  loop: "{{ iscsi_target_targets | subelements('luns') }}"
+  loop_control:
+    label: "{{ item.1.name }}"
+
+- name: Create iSCSI targets
+  ansible.builtin.shell: |
+    if [ -d /sys/kernel/config/target/iscsi/{{ iscsi_target_iqn_base }}:{{ item.name }} ]; then
+      echo exists
+    else
+      targetcli /iscsi create {{ iscsi_target_iqn_base }}:{{ item.name }}
+      echo created
+    fi
+  register: _iscsi_targets
+  changed_when: "'created' in _iscsi_targets.stdout"
+  loop: "{{ iscsi_target_targets }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Configure TPG attributes (explicit ACLs, no CHAP)
+  ansible.builtin.command:
+    cmd: >-
+      targetcli /iscsi/{{ iscsi_target_iqn_base }}:{{ item.name }}/tpg1
+      set attribute authentication=0 generate_node_acls=0 cache_dynamic_acls=0
+  changed_when: false
+  loop: "{{ iscsi_target_targets }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Map LUNs
+  ansible.builtin.shell: |
+    if targetcli /iscsi/{{ iscsi_target_iqn_base }}:{{ item.0.name }}/tpg1/luns ls 2>/dev/null | grep -q "block/{{ item.1.name }} "; then
+      echo exists
+    else
+      targetcli /iscsi/{{ iscsi_target_iqn_base }}:{{ item.0.name }}/tpg1/luns create /backstores/block/{{ item.1.name }}
+      echo created
+    fi
+  register: _iscsi_luns
+  changed_when: "'created' in _iscsi_luns.stdout"
+  loop: "{{ iscsi_target_targets | subelements('luns') }}"
+  loop_control:
+    label: "{{ item.0.name }}/{{ item.1.name }}"
+
+- name: Create initiator ACLs
+  ansible.builtin.shell: |
+    if [ -d /sys/kernel/config/target/iscsi/{{ iscsi_target_iqn_base }}:{{ item.0.name }}/tpgt_1/acls/{{ item.1 }} ]; then
+      echo exists
+    else
+      targetcli /iscsi/{{ iscsi_target_iqn_base }}:{{ item.0.name }}/tpg1/acls create {{ item.1 }}
+      echo created
+    fi
+  register: _iscsi_acls
+  changed_when: "'created' in _iscsi_acls.stdout"
+  loop: "{{ iscsi_target_targets | subelements('initiators') }}"
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1 }}"
+
+- name: Save LIO configuration
+  ansible.builtin.command:
+    cmd: targetcli saveconfig
+  when: >-
+    _iscsi_backstores.changed or _iscsi_targets.changed
+    or _iscsi_luns.changed or _iscsi_acls.changed
+  changed_when: true
+
+- name: Enable LIO config restore at boot
+  ansible.builtin.systemd:
+    name: rtslib-fb-targetctl
+    enabled: true
+    state: started
