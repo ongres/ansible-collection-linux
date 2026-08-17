@@ -1,0 +1,10 @@
+[Unit]
+Description=Timer for syncoid push {{ item.key }}
+
+[Timer]
+OnCalendar={{ item.value.interval | default(sanoid_syncoid_push_interval) }}
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

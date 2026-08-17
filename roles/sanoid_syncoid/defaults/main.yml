@@ -1,0 +1,47 @@
+---
+# Sanoid snapshot policies: dataset -> options dict, rendered verbatim into
+# /etc/sanoid/sanoid.conf. Booleans become yes/no. Example:
+#   sanoid_syncoid_datasets:
+#     "zp0/backups":
+#       recursive: true
+#       hourly: 24
+#       daily: 30
+#       weekly: 8
+#       monthly: 12
+#       autosnap: true
+#       autoprune: true
+sanoid_syncoid_datasets: {}
+
+# Syncoid push replication commands: name -> command dict. Each command
+# becomes a systemd service+timer pair (syncoid-<name>.{service,timer}).
+# Keys: source (required), target (required, user@host:dataset),
+# recursive (bool), send_options / recv_options (strings, e.g. "w" / "u"),
+# interval (OnCalendar override). Example:
+#   sanoid_syncoid_push_commands:
+#     home-backup:
+#       source: rpool/home
+#       target: syncuser@storage-home:zp0/backups/laptop/home
+#       recursive: false
+#       send_options: "w"
+#       recv_options: "u"
+#       interval: "*:0/15"
+sanoid_syncoid_push_commands: {}
+
+# Default timer OnCalendar for commands without their own interval
+sanoid_syncoid_push_interval: hourly
+
+# Extra syncoid arguments prepended to every command. --no-sync-snap uses
+# the sanoid-managed snapshots instead of creating one per run;
+# --no-privilege-elevation makes the remote side run plain zfs receive,
+# relying on ZFS delegation (zfs_syncuser role) instead of sudo
+sanoid_syncoid_push_args: "--no-sync-snap --no-privilege-elevation"
+
+# SSH private key used by syncoid (root). Generated (ed25519, no
+# passphrase) if missing; add the .pub to the target's syncuser
+sanoid_syncoid_ssh_key: /root/.ssh/id_ed25519
+
+# SSH options applied to both the reachability check and syncoid itself
+sanoid_syncoid_ssh_options:
+  - BatchMode=yes
+  - StrictHostKeyChecking=accept-new
+  - ConnectTimeout=10

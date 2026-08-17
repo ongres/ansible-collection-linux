@@ -1,0 +1,12 @@
+# Managed by Ansible - DO NOT EDIT MANUALLY
+{% for dataset, options in sanoid_syncoid_datasets.items() %}
+
+[{{ dataset }}]
+{% for key, value in options.items() %}
+{% if value is boolean %}
+	{{ key }} = {{ 'yes' if value else 'no' }}
+{% else %}
+	{{ key }} = {{ value }}
+{% endif %}
+{% endfor %}
+{% endfor %}

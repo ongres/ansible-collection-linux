@@ -1,0 +1,13 @@
+{% set ssh_opts = sanoid_syncoid_ssh_options | map('regex_replace', '^', '-o ') | join(' ') %}
+{% set target_host = item.value.target.split(':')[0] %}
+[Unit]
+Description=Syncoid push: {{ item.value.source }} -> {{ item.value.target }}
+After=network-online.target zfs-mount.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Skip silently (not a failure) when the target is unreachable, e.g. a
+# laptop away from any network path to the storage server
+ExecCondition=/bin/sh -c 'ssh {{ ssh_opts }} -i {{ sanoid_syncoid_ssh_key }} {{ target_host }} true'
+ExecStart=/usr/sbin/syncoid {{ sanoid_syncoid_push_args }} --sshkey {{ sanoid_syncoid_ssh_key }} {% for opt in sanoid_syncoid_ssh_options %}--sshoption={{ opt }} {% endfor %}{% if item.value.recursive | default(false) %}--recursive {% endif %}{% if item.value.send_options | default('') | length > 0 %}--sendoptions={{ item.value.send_options }} {% endif %}{% if item.value.recv_options | default('') | length > 0 %}--recvoptions={{ item.value.recv_options }} {% endif %}{{ item.value.source }} {{ item.value.target }}

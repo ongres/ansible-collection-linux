@@ -1,0 +1,67 @@
+---
+- name: Install sanoid (includes syncoid)
+  ansible.builtin.apt:
+    name: sanoid
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure /etc/sanoid exists
+  ansible.builtin.file:
+    path: /etc/sanoid
+    state: directory
+    mode: "0755"
+
+- name: Deploy sanoid.conf
+  ansible.builtin.template:
+    src: sanoid.conf.j2
+    dest: /etc/sanoid/sanoid.conf
+    mode: "0644"
+  when: sanoid_syncoid_datasets | length > 0
+
+- name: Enable and start sanoid timer
+  ansible.builtin.systemd:
+    name: sanoid.timer
+    state: started
+    enabled: true
+  when: sanoid_syncoid_datasets | length > 0
+
+- name: Generate SSH key for syncoid pushes
+  ansible.builtin.command:
+    cmd: ssh-keygen -t ed25519 -N "" -C "syncoid@{{ inventory_hostname }}" -f {{ sanoid_syncoid_ssh_key }}
+    creates: "{{ sanoid_syncoid_ssh_key }}"
+  when: sanoid_syncoid_push_commands | length > 0
+
+- name: Deploy syncoid push services
+  ansible.builtin.template:
+    src: syncoid.service.j2
+    dest: /etc/systemd/system/syncoid-{{ item.key }}.service
+    mode: "0644"
+  loop: "{{ sanoid_syncoid_push_commands | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: _sanoid_syncoid_services
+
+- name: Deploy syncoid push timers
+  ansible.builtin.template:
+    src: syncoid.timer.j2
+    dest: /etc/systemd/system/syncoid-{{ item.key }}.timer
+    mode: "0644"
+  loop: "{{ sanoid_syncoid_push_commands | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: _sanoid_syncoid_timers
+
+- name: Reload systemd daemon
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: _sanoid_syncoid_services.changed or _sanoid_syncoid_timers.changed
+
+- name: Enable and start syncoid push timers
+  ansible.builtin.systemd:
+    name: "syncoid-{{ item.key }}.timer"
+    state: started
+    enabled: true
+  loop: "{{ sanoid_syncoid_push_commands | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
