@@ -10,6 +10,7 @@
   ansible.builtin.command:
     cmd: incus storage list --format csv
   register: _incus_storage_check
+  check_mode: false
   changed_when: false
   failed_when: false
 
@@ -48,6 +49,7 @@
           incus storage get {{ incus_storage_pool_name }} source
           {{ '--target ' + incus_cluster_server_name if incus_cluster_enabled else '' }}
       register: _incus_pool_source
+      check_mode: false
       changed_when: false
       failed_when: false
 

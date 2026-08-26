@@ -8,6 +8,7 @@
   ansible.builtin.command:
     cmd: incus project list --format json
   register: _incus_projects_existing
+  check_mode: false
   changed_when: false
 
 - name: Compute existing project names
@@ -30,6 +31,7 @@
   loop_control:
     label: "{{ item.name }}"
   register: _incus_project_show
+  check_mode: false
   changed_when: false
 
 - name: Apply Incus project definitions

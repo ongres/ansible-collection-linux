@@ -12,6 +12,7 @@
   ansible.builtin.command:
     cmd: incus config get instances.placement.scriptlet
   register: _incus_placement_current
+  check_mode: false
   changed_when: false
 
 - name: Load placement scriptlet

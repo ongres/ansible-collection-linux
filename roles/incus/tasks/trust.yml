@@ -12,6 +12,7 @@
   ansible.builtin.command:
     cmd: incus config trust list --format json
   register: _incus_trust_existing
+  check_mode: false
   changed_when: false
 
 - name: Compute existing trust names

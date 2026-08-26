@@ -32,6 +32,7 @@
     label: >-
       {{ item.project | default('default') }}/{{ item.pool | default(incus_storage_pool_name) }}/{{ item.name }}
   register: _incus_volume_list
+  check_mode: false
   changed_when: false
 
 - name: Create missing Incus custom storage volumes
