@@ -1,0 +1,3 @@
+[{"name":"mgmt-control-plane-ct-55","type":"container","status":"Running"},
+ {"name":"mgmt-md-0-ct-66","type":"container","status":"Running"},
+ {"name":"mgmt-2b1-lb","type":"container","status":"Running"}]

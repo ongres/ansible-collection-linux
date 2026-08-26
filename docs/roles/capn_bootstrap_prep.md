@@ -13,7 +13,13 @@ Asserts (fails fast with a clear message if unmet):
 - the CAPN trust certificate (`capn_bootstrap_trust_name`) is in the Incus trust store — added via
   the [`incus`](incus.md) role's `incus_trusted_certificates`.
 
-Then stages `capn_bootstrap_manifests_src` → `{{ capn_bootstrap_workdir }}/clusters/`.
+Then stages `capn_bootstrap_manifests_src` → `{{ capn_bootstrap_workdir }}/clusters/`, and **prunes
+staged files that no longer exist in the source**. `copy` adds and updates but never removes, so
+without the prune a manifest deleted or renamed in the repo lingers in the staging area — and the
+stages that follow apply manifests *by path* from there, so a stale file is one wrong path away from
+being applied. The prune compares the two file lists rather than wiping the tree, so it stays
+idempotent. The staging directory is derived entirely from the source, so anything absent from the
+source does not belong; do not keep hand-written files there.
 
 
 ## Variables

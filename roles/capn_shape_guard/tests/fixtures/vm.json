@@ -1,0 +1,4 @@
+[{"name":"main-control-plane-7x2","type":"virtual-machine","status":"Running"},
+ {"name":"main-md-0-large-abc","type":"virtual-machine","status":"Running"},
+ {"name":"main-9f3-lb","type":"container","status":"Running"},
+ {"name":"mgmt-control-plane-1a","type":"virtual-machine","status":"Running"}]

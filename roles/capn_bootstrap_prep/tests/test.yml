@@ -1,0 +1,13 @@
+---
+# Staging + prune only: the prerequisite asserts are switched off so this needs no incus, no docker
+# and no binaries on PATH.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - role: ongres.linux.capn_bootstrap_prep
+      vars:
+        capn_bootstrap_required_binaries: []
+        capn_bootstrap_require_docker: false
+        capn_bootstrap_image_alias: ""
+        capn_bootstrap_trust_name: ""
