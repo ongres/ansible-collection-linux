@@ -40,4 +40,17 @@ capn_shape_vm_only_storage_classes:
 
 # --- What the failure message tells the operator to run ---
 capn_shape_teardown_playbook: playbooks/k8s-teardown.yml
+# The teardown arguments to print. mgmt is destroyed by a different play — a self-hosted cluster
+# cannot delete itself — and that play refuses `-e cluster=mgmt`, so telling an operator to pass it
+# would send them into a refusal.
+capn_shape_teardown_args: >-
+  {{ '-e destroy_mgmt=true -e destroy_confirm=mgmt'
+     if capn_shape_cluster == 'mgmt'
+     else '-e cluster=' ~ capn_shape_cluster ~ ' -e destroy_confirm=' ~ capn_shape_cluster }}
+# Extra guidance printed with the procedure. mgmt needs it: that play refuses `-e cluster=mgmt`,
+# and every workload cluster must be gone before mgmt is, because mgmt manages them.
+capn_shape_teardown_note: >-
+  {{ 'NB mgmt is destroyed by a SEPARATE play in that file, because a self-hosted cluster cannot
+      delete itself, and every workload cluster must be torn down FIRST — mgmt manages them.'
+     if capn_shape_cluster == 'mgmt' else '' }}
 capn_shape_zfs_dataset: zp0/k8s

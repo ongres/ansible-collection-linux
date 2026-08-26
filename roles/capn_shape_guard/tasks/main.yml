@@ -64,9 +64,9 @@
              sudo zfs snapshot -r {{ capn_shape_zfs_dataset }}@pre-reshape-$(date +%s)
         2. Destroy the cluster:
              ansible-playbook -i <inv> -i tailscale-inventory.py {{ capn_shape_teardown_playbook }} \
-               --limit {{ inventory_hostname }} -e cluster={{ capn_shape_cluster }} \
-               -e destroy_confirm={{ capn_shape_cluster }}
+               --limit {{ inventory_hostname }} {{ capn_shape_teardown_args }}
            (run it with --tags plan first: that only reports what would be destroyed)
+           {{ capn_shape_teardown_note }}
         3. Re-run this playbook from --tags prep.
 
       To keep the cluster as it is, revert k8s_node_instance_type in
