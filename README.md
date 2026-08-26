@@ -114,6 +114,7 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | `restic_backup` | Back up files to a restic repository on a systemd timer (the client side) | [restic_backup.yml](playbooks/restic_backup.yml) | [docs](docs/roles/restic_backup.md) |
 | `zfs_iscsi_target` | Export ZFS ZVOLs over iSCSI (LIO) so a Kubernetes CSI driver can provision PersistentVolumes from the pool | [zfs_iscsi_target.yml](playbooks/zfs_iscsi_target.yml) | [docs](docs/roles/zfs_iscsi_target.md) |
 | `incus` | Install and configure the Incus container/VM manager from Zabbly repos; optional cluster bootstrap, flavor profiles, and resource-aware placement scriptlet | [incus.yml](playbooks/incus.yml) | [docs](docs/roles/incus.md) |
+| `capn_shape_guard` | Refuse to change the node `instanceType` (deployment shape) of an existing cluster-api-provider-incus cluster, and print the delete-and-re-create procedure | [capn_shape_guard.yml](playbooks/capn_shape_guard.yml) | [docs](docs/roles/capn_shape_guard.md) |
 | `efi_backup` | Sync EFI System Partition to a backup mount via systemd timer | [efi_backup.yml](playbooks/efi_backup.yml) | [docs](docs/roles/efi_backup.md) |
 | `unifi_os_server` | Install UniFi OS Server (Podman + Ubiquiti binary installer) | [unifi_os_server.yml](playbooks/unifi_os_server.yml) | [docs](docs/roles/unifi_os_server.md) |
 | `gws` | Install [Google Workspace CLI](https://github.com/googleworkspace/cli) from GitHub Releases | [gws.yml](playbooks/gws.yml) | [docs](docs/roles/gws.md) |

@@ -1,0 +1,179 @@
+---
+- name: Assert the guard has been given a cluster and a shape
+  ansible.builtin.assert:
+    that:
+      - capn_shape_cluster | length > 0
+      - capn_shape_instance_type in ['virtual-machine', 'container']
+    quiet: true
+    fail_msg: >-
+      capn_shape_guard needs capn_shape_cluster and capn_shape_instance_type
+      (virtual-machine|container); got '{{ capn_shape_cluster }}' / '{{ capn_shape_instance_type }}'.
+
+# ---------------------------------------------------------------------------- observed (live)
+- name: Read the Incus instances in the {{ capn_shape_project }} project
+  ansible.builtin.command: "incus list --project {{ capn_shape_project }} --format json"
+  register: _shape_instances
+  changed_when: false
+
+# The control-plane load balancer (loadBalancer.lxc) is an LXC container in BOTH shapes, so it must
+# not be counted — CAPN names it `<cluster>-<hash>-lb`.
+- name: Derive the observed node instance types for this cluster
+  ansible.builtin.set_fact:
+    _shape_nodes: >-
+      {{ _shape_instances.stdout | from_json
+         | selectattr('name', 'match', '^' ~ capn_shape_cluster ~ '-')
+         | rejectattr('name', 'search', '-lb')
+         | list }}
+- name: Summarise the observed shape
+  ansible.builtin.set_fact:
+    _shape_observed: "{{ _shape_nodes | map(attribute='type') | unique | list }}"
+    _shape_node_names: "{{ _shape_nodes | map(attribute='name') | list }}"
+
+# ---------------------------------------------------------------------------- recorded (stamp)
+- name: Look for a recorded shape
+  ansible.builtin.stat:
+    path: "{{ capn_shape_state_dir }}/{{ capn_shape_cluster }}-shape.yaml"
+  register: _shape_stamp_file
+
+- name: Read the recorded shape
+  ansible.builtin.slurp:
+    src: "{{ capn_shape_state_dir }}/{{ capn_shape_cluster }}-shape.yaml"
+  register: _shape_stamp_raw
+  when: _shape_stamp_file.stat.exists
+
+- name: Parse the recorded shape
+  ansible.builtin.set_fact:
+    _shape_recorded: "{{ (_shape_stamp_raw.content | b64decode | from_yaml) | default({}, true) }}"
+  when: _shape_stamp_file.stat.exists
+
+# ---------------------------------------------------------------------------- the guard itself
+- name: Refuse to change the node instanceType of an existing cluster
+  ansible.builtin.fail:
+    msg: |
+      Cluster '{{ capn_shape_cluster }}' is deployed with node instanceType
+      '{{ _shape_observed | join(", ") }}', but its cluster-vars.yaml asks for
+      '{{ capn_shape_instance_type }}'.
+
+      Live instances: {{ _shape_node_names | join(", ") }}
+
+      instanceType is fixed when a cluster is created — the Incus profile, the image source, the
+      kubeadm KubeletConfiguration and the usable StorageClass all follow from it — so it cannot be
+      rolled in place. To change it:
+
+        1. Back up anything on a PVC. The volumes go with the cluster.
+             sudo zfs snapshot -r {{ capn_shape_zfs_dataset }}@pre-reshape-$(date +%s)
+        2. Destroy the cluster:
+             ansible-playbook -i <inv> -i tailscale-inventory.py {{ capn_shape_teardown_playbook }} \
+               --limit {{ inventory_hostname }} -e cluster={{ capn_shape_cluster }} \
+               -e destroy_confirm={{ capn_shape_cluster }}
+           (run it with --tags plan first: that only reports what would be destroyed)
+        3. Re-run this playbook from --tags prep.
+
+      To keep the cluster as it is, revert k8s_node_instance_type in
+      kubernetes/clusters/{{ capn_shape_cluster }}/cluster-vars.yaml.
+  when:
+    - _shape_observed | length > 0
+    - capn_shape_instance_type not in _shape_observed
+
+- name: Refuse a privileged/unprivileged change on an existing cluster
+  ansible.builtin.fail:
+    msg: |
+      Cluster '{{ capn_shape_cluster }}' was created with k8s_node_privileged
+      '{{ _shape_recorded.k8s_node_privileged }}', but its cluster-vars.yaml now asks for
+      '{{ capn_shape_privileged }}'.
+
+      This is a kubeadm-time decision — unprivileged nodes carry a KubeletConfiguration patch
+      (featureGates.KubeletInUserNamespace) written when the node joins — so it needs the same
+      delete-and-re-create as an instanceType change. See the procedure above, or revert the value.
+  when:
+    - _shape_observed | length > 0
+    - _shape_stamp_file.stat.exists
+    - _shape_recorded.k8s_node_privileged is defined
+    - capn_shape_instance_type == 'container'
+    - _shape_recorded.k8s_node_privileged | bool != capn_shape_privileged | bool
+
+# A stamp that disagrees with Incus means something changed outside these playbooks. Do not guess
+# which side is right: the operator has to look.
+- name: Refuse to act on inconsistent state
+  ansible.builtin.fail:
+    msg: |
+      Inconsistent state for cluster '{{ capn_shape_cluster }}'.
+
+      Incus reports node instanceType '{{ _shape_observed | join(", ") }}'
+      ({{ _shape_node_names | join(", ") }}), but
+      {{ capn_shape_state_dir }}/{{ capn_shape_cluster }}-shape.yaml records
+      '{{ _shape_recorded.k8s_node_instance_type }}'.
+
+      Something changed outside these playbooks. Reconcile by hand before re-running: either fix
+      the stamp to match Incus, or destroy what is there. Nothing here will pick a winner for you.
+  when:
+    - _shape_observed | length > 0
+    - _shape_stamp_file.stat.exists
+    - _shape_recorded.k8s_node_instance_type is defined
+    - _shape_recorded.k8s_node_instance_type not in _shape_observed
+
+- name: Note a stale stamp left by an unfinished teardown
+  ansible.builtin.debug:
+    msg: >-
+      No instances for '{{ capn_shape_cluster }}' but a shape stamp records
+      '{{ _shape_recorded.k8s_node_instance_type | default("?") }}'. Treating this as greenfield —
+      the cluster is gone, so the shape is free to change; the stamp will be overwritten.
+  when:
+    - _shape_observed | length == 0
+    - _shape_stamp_file.stat.exists
+
+# ---------------------------------------------------------------------------- prerequisites
+- name: Read the Incus server version
+  ansible.builtin.shell: "set -o pipefail; incus version | awk '/^Server/ {print $3}'"
+  args:
+    executable: /bin/bash
+  register: _shape_incus_version
+  changed_when: false
+  when: capn_shape_instance_type == 'container'
+
+- name: Assert Incus is new enough for unprivileged container nodes
+  ansible.builtin.assert:
+    that: _shape_incus_version.stdout | trim is version(capn_shape_min_incus_unprivileged, '>=')
+    quiet: true
+    fail_msg: >-
+      k8s_node_privileged: false needs Incus >= {{ capn_shape_min_incus_unprivileged }} (CAPN tests
+      unprivileged nodes from there); this host runs {{ _shape_incus_version.stdout | trim }}.
+      Either upgrade Incus off the distro 6.0 LTS series and add the unprivileged profiles, or set
+      k8s_node_privileged: true — reading docs/kubernetes-node-instance-type.md first, because a
+      privileged container node is root on this host's kernel.
+  when:
+    - capn_shape_instance_type == 'container'
+    - not (capn_shape_privileged | bool)
+
+- name: Assert the cluster does not ask a container node for block storage
+  ansible.builtin.assert:
+    that: capn_shape_storage_class not in capn_shape_vm_only_storage_classes
+    quiet: true
+    fail_msg: >-
+      k8s_node_storage_class '{{ capn_shape_storage_class }}' needs a node that can run an iSCSI
+      initiator and format a block device, which a container cannot. Give this cluster a host-local
+      class, or keep the workloads that need it on a virtual-machine node pool. See
+      docs/kubernetes-node-instance-type.md.
+  when: capn_shape_instance_type == 'container'
+
+# ---------------------------------------------------------------------------- record
+- name: Ensure the state directory exists
+  ansible.builtin.file:
+    path: "{{ capn_shape_state_dir }}"
+    state: directory
+    mode: "0700"
+  when: capn_shape_record | bool
+
+- name: Record the deployed shape
+  ansible.builtin.copy:
+    dest: "{{ capn_shape_state_dir }}/{{ capn_shape_cluster }}-shape.yaml"
+    mode: "0600"
+    content: |
+      # Written by ongres.linux.capn_shape_guard. The shape this cluster was CREATED with.
+      # Live Incus is the authority on instanceType; this file carries what Incus cannot show.
+      # Removed by the teardown playbook, after the instances are provably gone.
+      {{ {'cluster': capn_shape_cluster,
+          'k8s_node_instance_type': capn_shape_instance_type,
+          'k8s_node_privileged': capn_shape_privileged | bool,
+          'k8s_node_storage_class': capn_shape_storage_class} | to_nice_yaml }}
+  when: capn_shape_record | bool
