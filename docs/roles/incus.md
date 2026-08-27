@@ -1,6 +1,32 @@
 # incus
 
-Installs [Incus](https://linuxcontainers.org/incus/) and initializes it with a preseed configuration. Where the package comes from is governed by `incus_package_source`: `auto` (default) uses the distribution's own `incus` package when the release has one and adds the [Zabbly APT repository](https://github.com/zabbly/incus) only when it does not; `distro` never adds a repository; `zabbly` always does.
+Installs [Incus](https://linuxcontainers.org/incus/) and initializes it with a preseed configuration.
+
+Two variables decide where the package comes from. `incus_package_source` says **whether** the
+[Zabbly APT repository](https://github.com/zabbly/incus) is used: `auto` (default) installs the
+distribution's own `incus` package when the release has one — the 6.0 LTS series on Debian 13 and
+Ubuntu 24.04/26.04 — and adds Zabbly only when it does not; `distro` never adds a repository; `zabbly`
+always does. `incus_zabbly_channel` says **which** Zabbly series, and naming one is an explicit request
+for that series, so it selects Zabbly even where the distribution has its own package.
+
+Zabbly publishes **one repository per series**, and their release coverage differs, so the series is
+a per-host choice rather than something the role can infer:
+
+| `incus_zabbly_channel` | Series | Publishes for |
+|---|---|---|
+| `""` (default) | whatever `incus_package_source` decides; `lts-6.0` when that is Zabbly | every supported release |
+| `lts-6.0` | 6.0 LTS | Ubuntu `jammy`/`noble`, Debian `bookworm`/`trixie` — **not** Ubuntu 26.04 |
+| `lts-7.0` | 7.0 LTS | Ubuntu `noble`/`resolute`, amd64 + arm64 |
+| `stable` | rolling feature branch | current releases |
+
+Check the suite exists before setting one, or `apt update` fails on a 404:
+
+```bash
+curl -sI https://pkgs.zabbly.com/incus/lts-7.0/dists/resolute/Release
+```
+
+> **Incus schema upgrades are one way.** Moving a host from 6.0 to 7.0 migrates the database on first
+> start and reinstalling the older package does not undo it. Recovery is restore-or-rebuild.
 
 
 ## Variables
@@ -8,6 +34,7 @@ Installs [Incus](https://linuxcontainers.org/incus/) and initializes it with a p
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `incus_package_source` | `auto` | `auto`, `distro` or `zabbly` — see above |
+| `incus_zabbly_channel` | `""` | Zabbly series (`lts-6.0`, `lts-7.0`, `stable`); naming one selects Zabbly. Empty defers to `incus_package_source` |
 | `incus_packages` | `["incus"]` | Packages to install |
 | `incus_admin_users` | `[]` | Users to add to the `incus-admin` group (grants full daemon access) |
 | `incus_storage_pool_name` | `"default"` | Name of the storage pool to create |

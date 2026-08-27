@@ -15,3 +15,15 @@ apt_repos_enable: []
 #       dearmor: false
 #       repo: "deb [signed-by=/usr/share/keyrings/my-repo-keyring.gpg] https://example.com/apt stable main"
 apt_repos_custom: []
+
+# Which Zabbly channel the `incus-lts` catalog entry points at. Zabbly publishes one repo per
+# SERIES, not one repo with every version in it, so the series is part of the URL:
+#
+#   lts-6.0   the 6.0 LTS series. No build for Ubuntu 26.04 (resolute) — that suite 404s.
+#   lts-7.0   the 7.0 LTS series. Builds for noble and resolute, amd64 + arm64.
+#   stable    the rolling feature branch (7.3 at the time of writing). Not for a rack.
+#
+# Get this wrong for the host's release and `apt update` fails on a 404 — which is the loud,
+# correct failure, but check the suite exists before setting it:
+#   curl -sI https://pkgs.zabbly.com/incus/<channel>/dists/<codename>/Release
+apt_repo_incus_channel: lts-6.0

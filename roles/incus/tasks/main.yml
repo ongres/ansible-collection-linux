@@ -1,4 +1,18 @@
 ---
+# Two independent knobs decide where Incus comes from. incus_package_source
+# says WHETHER the Zabbly repository is used (auto / distro / zabbly);
+# incus_zabbly_channel says WHICH Zabbly series, and naming one is an
+# explicit request for that series, so it implies Zabbly.
+- name: Refuse a channel on a host that forbids third-party repositories
+  ansible.builtin.assert:
+    that:
+      - not (incus_package_source == "distro" and incus_zabbly_channel | length > 0)
+    quiet: true
+    fail_msg: >-
+      incus_package_source is "distro" but incus_zabbly_channel is
+      "{{ incus_zabbly_channel }}". Pick one: the channel names a Zabbly
+      series, which "distro" says never to add.
+
 # Incus reached the Debian and Ubuntu archives after the Zabbly
 # repository was the only way to get it, so where the packages should
 # come from now depends on the release.
@@ -6,14 +20,17 @@
 # Best effort, and deliberately not fatal: a broken third-party
 # repository is exactly the state this role may be running to repair,
 # and the check below reads the existing cache rather than needing a
-# fresh one
+# fresh one. Skipped when a channel is named, since the answer is then
+# already known.
 - name: Refresh the APT cache before looking for Incus
   ansible.builtin.command:
     cmd: apt-get update
   register: _incus_cache_refresh
   changed_when: _incus_cache_refresh.rc == 0
   failed_when: false
-  when: incus_package_source == "auto"
+  when:
+    - incus_package_source == "auto"
+    - incus_zabbly_channel | length == 0
 
 - name: Check whether the distribution packages Incus itself
   ansible.builtin.command:
@@ -21,12 +38,15 @@
   register: _incus_archive
   changed_when: false
   failed_when: false
-  when: incus_package_source == "auto"
+  when:
+    - incus_package_source == "auto"
+    - incus_zabbly_channel | length == 0
 
 - name: Decide whether the Zabbly repository is needed
   ansible.builtin.set_fact:
     _incus_needs_zabbly: >-
       {{ incus_package_source == "zabbly"
+         or incus_zabbly_channel | length > 0
          or (incus_package_source == "auto"
              and _incus_archive.stdout | default('')
                  is not search('Candidate: [0-9]')) }}
@@ -46,12 +66,15 @@
     update_cache: true
   when: _incus_repo_removed.changed | default(false)
 
-- name: Configure the Zabbly Incus repository
+- name: Configure the Zabbly Incus repository ({{ incus_zabbly_channel | default('lts-6.0', true) }})
   ansible.builtin.include_role:
     name: apt_repo
   vars:
     apt_repos_enable:
       - incus-lts
+    # An unnamed channel means the series apt_repo defaults to; the
+    # literal mirrors that role's default so nothing is inherited by accident
+    apt_repo_incus_channel: "{{ incus_zabbly_channel | default('lts-6.0', true) }}"
   when: _incus_needs_zabbly | bool
 
 - name: Install and configure Incus

@@ -13,6 +13,22 @@ incus_package_source: auto
 incus_packages:
   - incus
 
+# Which Zabbly SERIES to install when the Zabbly repository is used, or
+# empty for the series apt_repo defaults to (lts-6.0). Zabbly publishes
+# one repository per series (lts-6.0, lts-7.0, stable) and their release
+# coverage differs -- lts-6.0 has no Ubuntu 26.04 build while lts-7.0
+# does -- so this is a per-host choice made in host_vars, and naming a
+# channel is an explicit request for that series: it selects Zabbly even
+# where the distribution has its own (older) package. It is an error to
+# combine it with incus_package_source "distro". Check the suite exists
+# first:
+#   curl -sI https://pkgs.zabbly.com/incus/<channel>/dists/<codename>/Release
+#
+# NB Incus schema upgrades are ONE WAY. Moving a host from 6.0 to 7.0
+# cannot be undone by reinstalling the older package; the database has
+# already been migrated.
+incus_zabbly_channel: ""
+
 # Users to add to the incus-admin group (grants full access to the Incus daemon)
 incus_admin_users: []
 

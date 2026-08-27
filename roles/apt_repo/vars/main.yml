@@ -64,7 +64,7 @@ apt_repos_catalog:
     sources: |
       Enabled: yes
       Types: deb
-      URIs: https://pkgs.zabbly.com/incus/lts-6.0
+      URIs: https://pkgs.zabbly.com/incus/{{ apt_repo_incus_channel }}
       Suites: {{ ansible_facts['distribution_release'] }}
       Components: main
       Architectures: {{ ansible_facts['architecture'] | regex_replace('x86_64', 'amd64') }}
