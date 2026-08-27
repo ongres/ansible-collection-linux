@@ -56,6 +56,11 @@
   when: openbao_audit_enabled | bool
   tags: [openbao, audit]
 
+- name: Configure OIDC login
+  ansible.builtin.import_tasks: oidc.yml
+  when: openbao_oidc_enabled | bool
+  tags: [openbao, oidc]
+
 - name: Restore a snapshot from the secret store
   ansible.builtin.import_tasks: restore.yml
   when: openbao_restore_enabled | bool

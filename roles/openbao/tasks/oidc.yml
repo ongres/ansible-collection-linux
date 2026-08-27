@@ -1,0 +1,120 @@
+---
+# Google Workspace login, via OpenBao's built-in JWT/OIDC auth method.
+#
+# Needs a token with sudo on sys/auth — the root token, at bootstrap. Same shape
+# as audit.yml: a one-shot, deliberately-privileged step.
+#
+#   --tags oidc -e openbao_oidc_enabled=true -e openbao_oidc_token=<root>
+#
+# The client id and secret are resolved on the CONTROLLER through the `secret`
+# CLI (keybase is logged in as a person; the gateway has no keybase identity and
+# must not have one — it is the thing keybase bootstraps). They are then written
+# into OpenBao over the loopback listener.
+
+- name: Assert the OIDC inputs were supplied
+  ansible.builtin.assert:
+    that:
+      - openbao_oidc_token | length > 0
+      - openbao_oidc_client_id_secret | length > 0
+      - openbao_oidc_client_secret_secret | length > 0
+      - openbao_oidc_bound_domain | length > 0
+      - openbao_oidc_redirect_uris | length > 0
+    quiet: true
+    fail_msg: >-
+      openbao_oidc_token (sudo on sys/auth — the root token at bootstrap), the
+      two secret names, openbao_oidc_bound_domain and openbao_oidc_redirect_uris
+      are all required when openbao_oidc_enabled is true.
+
+# openbao_oidc_bound_domain is NOT belt-and-braces theatre. The Google OAuth
+# consent screen's "Internal" user type is what restricts login to the Workspace
+# domain, and it is a checkbox in a console this repo cannot see. Binding the
+# `hd` claim here means that if the app is ever flipped to External, the role
+# still refuses everyone outside the domain.
+- name: Resolve the client credentials on the controller
+  ansible.builtin.command:
+    cmd: "{{ openbao_secret_cli }} get {{ item }}"
+  delegate_to: localhost
+  become: false
+  register: _bao_oidc_creds
+  changed_when: false
+  no_log: true
+  loop:
+    - "{{ openbao_oidc_client_id_secret }}"
+    - "{{ openbao_oidc_client_secret_secret }}"
+
+- name: Assert both resolved
+  ansible.builtin.assert:
+    that:
+      - _bao_oidc_creds.results | map(attribute='stdout') | select('equalto', '') | list | length == 0
+    quiet: true
+    fail_msg: >-
+      One of the OIDC client credentials resolved empty. Create the OAuth client
+      in the console first (Google has no API for it) and store both halves with
+      `secret put`.
+
+- name: Enable the OIDC auth method
+  ansible.builtin.command:
+    cmd: "{{ openbao_install_dir }}/bao auth enable -path={{ openbao_oidc_path }} oidc"
+  environment: &oidc_env
+    BAO_ADDR: "{{ openbao_local_addr }}"
+    BAO_TOKEN: "{{ openbao_oidc_token }}"
+    BAO_SKIP_VERIFY: "true"
+  register: _bao_oidc_enable
+  changed_when: _bao_oidc_enable.rc == 0
+  # Already enabled is the normal case on re-run, not an error.
+  failed_when:
+    - _bao_oidc_enable.rc != 0
+    - "'path is already in use' not in (_bao_oidc_enable.stderr | default(''))"
+  no_log: true
+
+- name: Configure the provider
+  ansible.builtin.command:
+    argv:
+      - "{{ openbao_install_dir }}/bao"
+      - write
+      - "auth/{{ openbao_oidc_path }}/config"
+      - "oidc_discovery_url={{ openbao_oidc_discovery_url }}"
+      - "oidc_client_id={{ _bao_oidc_creds.results[0].stdout }}"
+      - "oidc_client_secret={{ _bao_oidc_creds.results[1].stdout }}"
+      - "default_role={{ openbao_oidc_default_role }}"
+  environment: *oidc_env
+  changed_when: true
+  no_log: true
+
+# One role per policy set. `user_claim: email` rather than `sub` so the audit log
+# names a person rather than an opaque Google subject id — the point of having an
+# audit device at all. It is also one of the two values (with `sub`) that Google
+# Workspace group queries require, so phase 2 does not have to change it.
+- name: Define the roles
+  ansible.builtin.command:
+    argv:
+      - "{{ openbao_install_dir }}/bao"
+      - write
+      - "auth/{{ openbao_oidc_path }}/role/{{ item.name }}"
+      - "user_claim=email"
+      # `hd` always; an explicit email allow-list too when the role names one.
+      # bound_claims with a LIST value means "any of these", which is how a role
+      # is narrowed to named people before Workspace groups exist (phase 2).
+      - >-
+        bound_claims={{ ({'hd': openbao_oidc_bound_domain}
+          | combine({'email': item.emails} if item.emails | default([]) | length > 0 else {}))
+          | to_json }}
+      - "allowed_redirect_uris={{ openbao_oidc_redirect_uris | join(',') }}"
+      - "token_policies={{ item.policies | join(',') }}"
+      - "token_ttl={{ item.ttl | default(openbao_oidc_token_ttl) }}"
+      - "token_max_ttl={{ item.max_ttl | default(openbao_oidc_token_max_ttl) }}"
+  environment: *oidc_env
+  loop: "{{ openbao_oidc_roles }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: true
+
+- name: Report how to log in
+  ansible.builtin.debug:
+    msg: >-
+      OIDC is configured against {{ openbao_oidc_discovery_url }}, bound to the
+      '{{ openbao_oidc_bound_domain }}' hosted domain, with roles:
+      {{ openbao_oidc_roles | map(attribute='name') | join(', ') }}.
+      Verify BOTH paths before revoking the root token — the browser UI and
+      `bao login -method=oidc` use DIFFERENT redirect URIs, and a missing one
+      fails only on the path nobody tested.

@@ -112,6 +112,40 @@ openbao_audit_rotate_count: 14
 # root token at run time for the one bootstrap run that enables the device.
 openbao_audit_token: ""
 
+# --- OIDC (Google Workspace login) ----------------------------------------------
+# OpenBao's built-in JWT/OIDC auth method pointed at Google. Replaces per-user
+# credentials with the identity provider that already enforces 2FA and already
+# has an offboarding switch.
+#
+# NOTE this does NOT help with unsealing: OIDC authenticates against an UNSEALED
+# store, so a reboot still needs a threshold of shards. It also is not a way back
+# in if Google is unreachable -- that is `bao operator generate-root`, which needs
+# shards too. Rehearse it before revoking the root token.
+openbao_oidc_enabled: false
+openbao_oidc_path: oidc
+openbao_oidc_discovery_url: "https://accounts.google.com"
+# Needs sudo on sys/auth. The root token, at bootstrap; passed at run time.
+openbao_oidc_token: ""
+# Logical secret names, resolved on the controller via the `secret` CLI.
+openbao_oidc_client_id_secret: ""
+openbao_oidc_client_secret_secret: ""
+# The Workspace domain to bind the `hd` claim to. This is the safety net under
+# the Google console's "Internal" user type: if the OAuth app is ever switched to
+# External -- which would let ANY Google account attempt login -- the role still
+# refuses everyone outside this domain.
+openbao_oidc_bound_domain: ""
+# Both are needed and they are different. The browser flow returns to the UI on
+# the public listener; `bao login -method=oidc` returns to a local callback on
+# the operator's own machine. Registering only one fails on the path nobody
+# tested, and they must match the Google client EXACTLY -- protocol, host
+# spelling, port, path.
+openbao_oidc_redirect_uris: []
+openbao_oidc_default_role: admin
+openbao_oidc_token_ttl: 8h
+openbao_oidc_token_max_ttl: 24h
+# [{name, policies: [], emails: [] (optional allow-list), ttl, max_ttl}]
+openbao_oidc_roles: []
+
 # --- snapshot backup / restore ------------------------------------------------
 openbao_backup_enabled: false
 openbao_backup_secret_name: ""
