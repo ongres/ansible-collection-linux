@@ -2,13 +2,24 @@
 # Built-in catalog of well-known APT repositories.
 # Users select from this catalog via apt_repos_enable.
 # Each entry needs: gpg_key_url, gpg_keyring_path, dearmor, repo, and optionally filename.
+# Debian's architecture name for this host. `ansible_facts['architecture']` is the KERNEL name
+# (x86_64, aarch64), and apt wants the Debian name (amd64, arm64) — a repo written with
+# `arch=aarch64` or `Architectures: aarch64` resolves to a binary-aarch64/ path that no Debian
+# archive publishes, so apt fetches nothing, reports no candidate, and the package silently stays at
+# whatever version is already installed. Measured on an arm64 host whose Zabbly repo was configured
+# perfectly and still offered no packages.
+apt_repo_deb_arch: >-
+  {{ {'x86_64': 'amd64', 'aarch64': 'arm64', 'armv7l': 'armhf',
+      'ppc64le': 'ppc64el', 'riscv64': 'riscv64', 's390x': 's390x'}
+     .get(ansible_facts['architecture'], ansible_facts['architecture']) }}
+
 apt_repos_catalog:
   gh-cli:
     gpg_key_url: "https://cli.github.com/packages/githubcli-archive-keyring.gpg"
     gpg_keyring_path: "/etc/apt/keyrings/githubcli-archive-keyring.gpg"
     dearmor: false
     repo: >-
-      deb [arch={{ ansible_facts['architecture'] | regex_replace('x86_64', 'amd64') }}
+      deb [arch={{ apt_repo_deb_arch }}
       signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg]
       https://cli.github.com/packages stable main
 
@@ -51,7 +62,7 @@ apt_repos_catalog:
     gpg_keyring_path: "/etc/apt/keyrings/docker.asc"
     dearmor: false
     repo: >-
-      deb [arch={{ ansible_facts['architecture'] | regex_replace('x86_64', 'amd64') }}
+      deb [arch={{ apt_repo_deb_arch }}
       signed-by=/etc/apt/keyrings/docker.asc]
       https://download.docker.com/linux/ubuntu
       {{ ansible_facts['distribution_release'] }} stable
@@ -67,7 +78,7 @@ apt_repos_catalog:
       URIs: https://pkgs.zabbly.com/incus/{{ apt_repo_incus_channel }}
       Suites: {{ ansible_facts['distribution_release'] }}
       Components: main
-      Architectures: {{ ansible_facts['architecture'] | regex_replace('x86_64', 'amd64') }}
+      Architectures: {{ apt_repo_deb_arch }}
       Signed-By: /etc/apt/keyrings/zabbly.asc
 
   # All keys below are ASCII-armored and stored at .asc paths, which apt
