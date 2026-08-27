@@ -1,0 +1,60 @@
+---
+# A Raft snapshot is a single sealed file. Small store -> small snapshot, which
+# is what makes parking it in a secret store viable at all.
+
+- name: Assert the backup inputs were supplied
+  ansible.builtin.assert:
+    that:
+      - openbao_backup_secret_name | length > 0
+      - openbao_token | length > 0
+    quiet: true
+    fail_msg: >-
+      openbao_backup_secret_name and openbao_token are both required when
+      openbao_backup_enabled is true (the token needs read on
+      sys/storage/raft/snapshot and nothing else).
+
+- name: Take a Raft snapshot
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -euo pipefail
+      umask 077
+      tmp="$(mktemp -d)"
+      trap 'rm -rf "$tmp"' EXIT
+      {{ openbao_install_dir }}/bao operator raft snapshot save "$tmp/snap.bao"
+      gzip -9 -c "$tmp/snap.bao" | base64 -w0
+  environment:
+    BAO_ADDR: "{{ openbao_api_addr }}"
+    BAO_TOKEN: "{{ openbao_token }}"
+    BAO_SKIP_VERIFY: "true"
+  register: _bao_snap
+  changed_when: false
+  no_log: true
+
+- name: Assert the snapshot is present and within the size ceiling
+  ansible.builtin.assert:
+    that:
+      - _bao_snap.stdout | length > 0
+      - (_bao_snap.stdout | length) <= (openbao_backup_max_bytes | int)
+    quiet: true
+    fail_msg: >-
+      Snapshot is {{ _bao_snap.stdout | length }} base64 bytes, outside
+      1..{{ openbao_backup_max_bytes }}. Past this ceiling the store has outgrown
+      a secret-store-hosted backup — move it to object storage rather than
+      raising the limit.
+
+- name: Store the snapshot through the secret interface (on the controller)
+  ansible.builtin.command:
+    cmd: "{{ openbao_secret_cli }} put {{ openbao_backup_secret_name }}"
+    stdin: "{{ _bao_snap.stdout }}"
+  delegate_to: localhost
+  become: false
+  changed_when: true
+  no_log: true
+
+- name: Report the stored size
+  ansible.builtin.debug:
+    msg: >-
+      Stored a SEALED OpenBao snapshot as '{{ openbao_backup_secret_name }}'
+      ({{ _bao_snap.stdout | length }} base64 bytes). It is worthless without the
+      unseal shards — keep them somewhere this store is not.

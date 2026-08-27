@@ -1,0 +1,57 @@
+---
+# One-shot. `bao operator init` emits the unseal shards and the initial root
+# token exactly once and they are unrecoverable afterwards.
+#
+# This role prints them and stops. It does NOT store them, and that is a design
+# decision, not an omission: the shards' only security value comes from being
+# split across people, in per-admin PRIVATE keybase folders. Writing all of them
+# to one team-folder object would make the seal decorative — anyone with team
+# access could then take the sealed snapshot this same role produces and unseal
+# it. The one irreducible manual step in the bootstrap is distributing them.
+
+- name: Check whether OpenBao is already initialised
+  ansible.builtin.command:
+    cmd: "{{ openbao_install_dir }}/bao status -format=json"
+  environment:
+    BAO_ADDR: "{{ openbao_api_addr }}"
+    BAO_SKIP_VERIFY: "true"
+  register: _bao_status
+  changed_when: false
+  failed_when: false
+
+- name: Parse the status
+  ansible.builtin.set_fact:
+    _bao_initialised: >-
+      {{ (_bao_status.stdout | from_json).initialized | default(false)
+         if _bao_status.stdout | length > 0 else false }}
+
+- name: Initialise OpenBao
+  when: not (_bao_initialised | bool)
+  block:
+    - name: Run bao operator init
+      ansible.builtin.command:
+        cmd: >-
+          {{ openbao_install_dir }}/bao operator init
+          -key-shares={{ openbao_init_key_shares }}
+          -key-threshold={{ openbao_init_key_threshold }}
+      environment:
+        BAO_ADDR: "{{ openbao_api_addr }}"
+        BAO_SKIP_VERIFY: "true"
+      register: _bao_init
+      no_log: true
+      changed_when: true
+
+    # Printed once, to the operator's terminal, and never written down by us.
+    - name: Show the unseal shards and root token — RECORD THEM NOW
+      ansible.builtin.debug:
+        msg: "{{ _bao_init.stdout_lines }}"
+
+    - name: Explain what must happen next
+      ansible.builtin.debug:
+        msg: >-
+          Distribute ONE shard per admin into their own
+          /keybase/private/<user>/... folder — never the team folder, and never
+          all of them in one place. Store the root token separately, sealed, and
+          revoke it once an admin auth method exists. Until this is done there is
+          no disaster recovery: the snapshot backup is encrypted with a key only
+          these shards can reconstruct.

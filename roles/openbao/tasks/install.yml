@@ -1,0 +1,86 @@
+---
+- name: Resolve the release architecture
+  ansible.builtin.set_fact:
+    _bao_arch: "{{ openbao_arch_map[ansible_architecture] | default('') }}"
+
+- name: Assert the architecture is known
+  ansible.builtin.assert:
+    that: _bao_arch | length > 0
+    quiet: true
+    fail_msg: "No OpenBao release architecture mapped for '{{ ansible_architecture }}'."
+
+- name: Create the service group
+  ansible.builtin.group:
+    name: "{{ openbao_group }}"
+    system: true
+
+- name: Create the service user
+  ansible.builtin.user:
+    name: "{{ openbao_user }}"
+    group: "{{ openbao_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ openbao_data_dir }}"
+    create_home: false
+
+- name: Check the installed version
+  ansible.builtin.command:
+    cmd: "{{ openbao_install_dir }}/bao version"
+  register: _bao_installed
+  changed_when: false
+  failed_when: false
+
+- name: Install OpenBao
+  when: >-
+    _bao_installed.rc != 0
+    or openbao_version not in (_bao_installed.stdout | default(''))
+  block:
+    - name: Create a staging directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: openbao
+      register: _bao_stage
+
+    - name: Download the release tarball
+      ansible.builtin.get_url:
+        url: >-
+          {{ openbao_download_base }}/v{{ openbao_version }}/bao_{{ openbao_version }}_Linux_{{ _bao_arch }}.tar.gz
+        dest: "{{ _bao_stage.path }}/bao.tar.gz"
+        checksum: "{{ ('sha256:' ~ openbao_tarball_sha256) if openbao_tarball_sha256 | length > 0 else omit }}"
+        mode: "0600"
+
+    - name: Unpack the tarball
+      ansible.builtin.unarchive:
+        src: "{{ _bao_stage.path }}/bao.tar.gz"
+        dest: "{{ _bao_stage.path }}"
+        remote_src: true
+
+    - name: Install the binary
+      ansible.builtin.copy:
+        src: "{{ _bao_stage.path }}/bao"
+        dest: "{{ openbao_install_dir }}/bao"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Restart openbao
+
+  always:
+    - name: Remove the staging directory
+      ansible.builtin.file:
+        path: "{{ _bao_stage.path }}"
+        state: absent
+      when: _bao_stage.path is defined
+
+- name: Ensure the data and config directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ openbao_user }}"
+    group: "{{ openbao_group }}"
+    mode: "0700"
+  loop:
+    - "{{ openbao_data_dir }}"
+    - "{{ openbao_data_dir }}/raft"
+    - "{{ openbao_config_dir }}"
+    - "{{ openbao_config_dir }}/tls"

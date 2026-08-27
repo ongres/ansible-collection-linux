@@ -1,0 +1,38 @@
+---
+- name: Assert the required settings were supplied
+  ansible.builtin.assert:
+    that:
+      - openbao_version | length > 0
+    quiet: true
+    fail_msg: openbao_version is required (pin it; do not track latest).
+
+- name: Install
+  ansible.builtin.import_tasks: install.yml
+  tags: [openbao, install]
+
+- name: Configure
+  ansible.builtin.import_tasks: config.yml
+  tags: [openbao, config]
+
+- name: Ensure the service is enabled and running
+  ansible.builtin.systemd:
+    name: openbao
+    enabled: true
+    state: started
+    daemon_reload: true
+  tags: [openbao, service]
+
+- name: Initialise (manual, one-shot)
+  ansible.builtin.import_tasks: init.yml
+  when: openbao_init | bool
+  tags: [openbao, init]
+
+- name: Restore a snapshot from the secret store
+  ansible.builtin.import_tasks: restore.yml
+  when: openbao_restore_enabled | bool
+  tags: [openbao, restore]
+
+- name: Snapshot to the secret store
+  ansible.builtin.import_tasks: backup.yml
+  when: openbao_backup_enabled | bool
+  tags: [openbao, backup]

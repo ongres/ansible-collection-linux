@@ -1,0 +1,50 @@
+---
+- name: Generate a self-signed certificate for the loopback listener
+  when: openbao_tls_generate_self_signed | bool
+  block:
+    - name: Check for an existing certificate
+      ansible.builtin.stat:
+        path: "{{ openbao_tls_cert_file }}"
+      register: _bao_cert
+
+    - name: Create the key and certificate
+      ansible.builtin.command:
+        cmd: >-
+          openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes
+          -keyout {{ openbao_tls_key_file }}
+          -out {{ openbao_tls_cert_file }}
+          -subj "/CN={{ openbao_raft_node_id }}"
+          -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+      when: not _bao_cert.stat.exists
+      notify: Restart openbao
+
+- name: Secure the TLS material
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    owner: "{{ openbao_user }}"
+    group: "{{ openbao_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ openbao_tls_cert_file }}", mode: "0644" }
+    - { path: "{{ openbao_tls_key_file }}", mode: "0600" }
+  failed_when: false
+
+- name: Write the OpenBao configuration
+  ansible.builtin.template:
+    src: openbao.hcl.j2
+    dest: "{{ openbao_config_dir }}/openbao.hcl"
+    owner: "{{ openbao_user }}"
+    group: "{{ openbao_group }}"
+    mode: "0640"
+  notify: Restart openbao
+
+- name: Install the systemd unit
+  ansible.builtin.template:
+    src: openbao.service.j2
+    dest: /etc/systemd/system/openbao.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd (openbao)
+    - Restart openbao

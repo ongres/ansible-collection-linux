@@ -1,0 +1,67 @@
+---
+# OpenBao — the secret store, with Raft integrated storage and a snapshot-based
+# backup small enough to live in a secret store of its own.
+#
+# Storage is Raft because OpenBao 2.0 removed every other production backend
+# except PostgreSQL (S3, DynamoDB, Consul and the rest are gone and are not
+# coming back). A Raft snapshot is a single file, SEALED — encrypted with the
+# barrier key — which is what makes it safe to park in a secret store.
+#
+# READ THIS BEFORE ENABLING BACKUPS: a sealed snapshot is only as private as the
+# separation between it and the unseal material. Storing the snapshot and the
+# unseal/recovery shards in the SAME place reduces the seal to decoration. This
+# role therefore refuses to store init material automatically — see init.yml.
+
+# --- version / install --------------------------------------------------------
+openbao_version: ""
+openbao_arch_map:
+  aarch64: arm64
+  x86_64: amd64
+openbao_download_base: https://github.com/openbao/openbao/releases/download
+openbao_install_dir: /usr/local/bin
+openbao_tarball_sha256: ""
+
+# --- identity / paths ---------------------------------------------------------
+openbao_user: openbao
+openbao_group: openbao
+openbao_config_dir: /etc/openbao
+openbao_data_dir: /var/lib/openbao          # put this on the durable volume
+openbao_raft_node_id: "{{ inventory_hostname }}"
+openbao_cluster_name: ongres
+
+openbao_api_addr: "https://127.0.0.1:8200"
+openbao_cluster_addr: "https://127.0.0.1:8201"
+openbao_listen_addr: "127.0.0.1:8200"
+
+# TLS. Loopback-only by default, so a self-signed pair is honest rather than
+# theatre; point these at real material when the listener is exposed.
+openbao_tls_cert_file: "{{ openbao_config_dir }}/tls/bao.crt"
+openbao_tls_key_file: "{{ openbao_config_dir }}/tls/bao.key"
+openbao_tls_generate_self_signed: true
+
+# mlock keeps the keyring out of swap. The host has no swap today, but the unit
+# grants the capability so that stays true if swap is ever added.
+openbao_disable_mlock: false
+
+# --- initialisation -----------------------------------------------------------
+# Deliberately manual. `bao operator init` emits the unseal shards and the root
+# token exactly once, and this role will NOT write them anywhere: shards belong
+# in per-admin PRIVATE keybase folders, which no automation can write to on an
+# operator's behalf. Enabling this prints them for a human to distribute.
+openbao_init: false
+openbao_init_key_shares: 5
+openbao_init_key_threshold: 3
+
+# --- snapshot backup / restore ------------------------------------------------
+openbao_backup_enabled: false
+openbao_backup_secret_name: ""
+openbao_secret_cli: secret                 # resolved on the CONTROLLER's PATH
+# A token with read on sys/storage/raft/snapshot. Pass it at run time via the
+# secret interface; never commit it.
+openbao_token: ""
+
+openbao_restore_enabled: false
+# Ceiling on the base64 snapshot. A store that has grown past this does not
+# belong in a keybase file any more — that is a signal to move to object storage,
+# not to raise the number.
+openbao_backup_max_bytes: 1048576
