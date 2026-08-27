@@ -1,0 +1,62 @@
+#!/bin/bash
+# {{ ansible_managed }}
+#
+# Publishes the {{ certbot_cert_name }} lineage to the services that serve it.
+#
+# Run by certbot after every successful issuance or renewal (certbot executes
+# everything in renewal-hooks/deploy/), and also by Ansible on each play so a
+# host that was configured after the certificate was issued still converges.
+# That dual use is why it copies only what differs and reloads only if something
+# did — running it on an already-correct host must be a no-op, or Ansible would
+# bounce the service on every run.
+
+set -euo pipefail
+
+LINEAGE_DIR="/etc/letsencrypt/live/{{ certbot_cert_name }}"
+
+# certbot sets RENEWED_LINEAGE and runs this hook once per renewed lineage. On a
+# host with more than one certificate that means we are called for lineages that
+# are none of our business, so ignore those.
+if [[ -n "${RENEWED_LINEAGE:-}" ]]; then
+  if [[ "$(basename "$RENEWED_LINEAGE")" != "{{ certbot_cert_name }}" ]]; then
+    exit 0
+  fi
+  LINEAGE_DIR="$RENEWED_LINEAGE"
+fi
+
+[[ -d "$LINEAGE_DIR" ]] || { echo "no lineage at $LINEAGE_DIR" >&2; exit 0; }
+
+changed=0
+
+install_if_different() {
+  local src="$1" dest="$2" owner="$3" group="$4" mode="$5"
+
+  [[ -f "$src" ]] || { echo "missing $src" >&2; exit 1; }
+
+  if ! cmp -s "$src" "$dest"; then
+    # Write to a sibling and rename: a service reloading mid-copy must never see
+    # a truncated key.
+    install -o "$owner" -g "$group" -m "$mode" -T "$src" "$dest.tmp"
+    mv -f "$dest.tmp" "$dest"
+    changed=1
+  else
+    # Content already matches, but ownership may not (first run after the
+    # service user is created, for one).
+    chown "$owner:$group" "$dest"
+    chmod "$mode" "$dest"
+  fi
+}
+
+{% for t in certbot_deploy_targets %}
+install_if_different "$LINEAGE_DIR/{{ t.src }}" "{{ t.dest }}" "{{ t.owner }}" "{{ t.group }}" "{{ t.mode }}"
+{% endfor %}
+
+if [[ "$changed" == "1" ]]; then
+{% if certbot_reload_command | length > 0 %}
+  {{ certbot_reload_command }}
+{% else %}
+  :
+{% endif %}
+  # Ansible keys its change detection off this line.
+  echo "CERTBOT_DEPLOY_CHANGED"
+fi
