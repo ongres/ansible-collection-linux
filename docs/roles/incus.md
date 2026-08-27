@@ -25,6 +25,10 @@ Check the suite exists before setting one, or `apt update` fails on a 404:
 curl -sI https://pkgs.zabbly.com/incus/lts-7.0/dists/resolute/Release
 ```
 
+The package state follows from the channel: naming one means tracking that series, so the packages
+are installed `latest`; with no channel they are `present` and apt owns the version. Override with
+`incus_package_state` if you need to pin.
+
 > **Incus schema upgrades are one way.** Moving a host from 6.0 to 7.0 migrates the database on first
 > start and reinstalling the older package does not undo it. Recovery is restore-or-rebuild.
 

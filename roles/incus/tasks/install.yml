@@ -2,7 +2,7 @@
 - name: Install Incus
   ansible.builtin.apt:
     name: "{{ incus_packages }}"
-    state: present
+    state: "{{ incus_package_state }}"
     update_cache: true
     cache_valid_time: 3600
 

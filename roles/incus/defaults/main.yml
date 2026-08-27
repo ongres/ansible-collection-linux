@@ -29,6 +29,18 @@ incus_packages:
 # already been migrated.
 incus_zabbly_channel: ""
 
+# apt state for the Incus packages.
+#
+# Derived, and the derivation is the point: with `state: present` apt installs the package only if
+# it is ABSENT, so adding the Zabbly repo to a host that already has the distro's incus changes
+# nothing at all and the role still reports ok — the repo is configured, the daemon stays on the old
+# series, and nothing says so. Naming a channel means "track this series", so the package state has
+# to be `latest` for that to be true.
+#
+# With no channel the distro package is used and `present` is right: apt and unattended-upgrades
+# own its version, not this role.
+incus_package_state: "{{ 'latest' if incus_zabbly_channel | length > 0 else 'present' }}"
+
 # Users to add to the incus-admin group (grants full access to the Incus daemon)
 incus_admin_users: []
 
