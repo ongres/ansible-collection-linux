@@ -3,11 +3,12 @@
 # Users select from this catalog via apt_repos_enable.
 # Each entry needs: gpg_key_url, gpg_keyring_path, dearmor, repo, and optionally filename.
 # Debian's architecture name for this host. `ansible_facts['architecture']` is the KERNEL name
-# (x86_64, aarch64), and apt wants the Debian name (amd64, arm64) — a repo written with
-# `arch=aarch64` or `Architectures: aarch64` resolves to a binary-aarch64/ path that no Debian
-# archive publishes, so apt fetches nothing, reports no candidate, and the package silently stays at
-# whatever version is already installed. Measured on an arm64 host whose Zabbly repo was configured
-# perfectly and still offered no packages.
+# (x86_64, aarch64) and apt wants the Debian name (amd64, arm64).
+#
+# Always map it. A repo written with `arch=aarch64` or `Architectures: aarch64` resolves to a
+# binary-aarch64/ path no Debian archive publishes: apt fetches nothing, reports no candidate, and
+# leaves the installed version in place without failing — so the source file looks correct and the
+# package never moves.
 apt_repo_deb_arch: >-
   {{ {'x86_64': 'amd64', 'aarch64': 'arm64', 'armv7l': 'armhf',
       'ppc64le': 'ppc64el', 'riscv64': 'riscv64', 's390x': 's390x'}

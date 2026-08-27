@@ -2,10 +2,11 @@
 # Offline test for the manifest staging + prune. No rack, no Incus.
 #
 # The prune is the part worth testing: `copy` never removes, so a file deleted or renamed in the
-# repo lingers in the staging area, and the stages that follow apply manifests BY PATH from there.
-# The first implementation compared an unnormalised source path (playbook-relative, so full of
-# ../..) against find's resolved paths, decided every staged file was stale, and deleted the whole
-# staging area on a live host. Hence case 3.
+# source lingers in the staging area, and the stages that follow apply manifests BY PATH from there.
+#
+# Case 3 is the one that matters most. The source is normally playbook-relative and so contains
+# `../..`, while `find` returns resolved paths; comparing them without normalising makes every
+# staged file look stale, and the prune then deletes the entire staging area.
 set -u
 S="$(cd "$(dirname "$0")" && pwd)"
 COLL="$(mktemp -d)"; mkdir -p "$COLL/ansible_collections/ongres"
@@ -33,7 +34,7 @@ rm "$SRC/alpha/nodes/virtual-machine/workers.yaml"
 stage "$SRC/"
 ck "prunes a file deleted from the source" "$(staged)" "alpha/cluster.yaml "
 
-# 3. THE REGRESSION: a source path containing ../.. must not make everything look stale
+# 3. A source path containing ../.. must not make everything look stale
 mkdir -p "$SRC/alpha/nodes/container"
 echo c > "$SRC/alpha/nodes/container/workers.yaml"
 stage "$SRC/../$(basename "$SRC")/"

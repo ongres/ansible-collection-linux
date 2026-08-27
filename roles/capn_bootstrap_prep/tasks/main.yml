@@ -56,15 +56,15 @@
     mode: "0644"
   when: capn_bootstrap_manifests_src | length > 0
 
-# `copy` adds and updates but never REMOVES, so a file deleted or renamed in the repo lingers in the
-# staging area indefinitely. That is not cosmetic: the later stages apply manifests BY PATH from
-# here, so a stale file is one wrong path away from being applied, and a renamed manifest leaves its
-# predecessor behind looking equally current. Found on eros with a machinedeployment.yaml that the
-# repo had split into nodes/<shape>/ and four manifests from a design reverted weeks earlier.
+# `copy` adds and updates but never REMOVES, so without this a file deleted or renamed in the source
+# lingers in the staging area indefinitely. That is not cosmetic: the later stages apply manifests BY
+# PATH from here, so a stale file is one wrong path away from being applied, and a renamed manifest
+# leaves its predecessor behind looking equally current.
 #
-# Compared rather than wiped-and-recopied: this stays idempotent (changed only when something really
-# is stale), where `state: absent` before every copy would report changed on every run. The staging
-# directory is derived entirely from the repo, so anything not in the source does not belong.
+# Compared rather than wiped-and-recopied, so it stays idempotent — changed only when something
+# really is stale, where `state: absent` before every copy would report changed on every run. The
+# staging directory is derived entirely from the source, so anything not in the source does not
+# belong; do not keep hand-written files there.
 - name: List the manifests that should be staged
   ansible.builtin.find:
     paths: "{{ capn_bootstrap_manifests_src }}"
@@ -85,9 +85,10 @@
   register: _capn_prep_dest
   when: capn_bootstrap_manifests_src | length > 0
 
-# The source is normally given relative to playbook_dir and so contains `../..`; `find` returns
-# RESOLVED absolute paths. Comparing the two without normalising the prefix makes every staged file
-# look stale and deletes the whole staging area — measured, the first time this was written.
+# `| realpath` is required, not cosmetic: the source is normally given relative to playbook_dir and
+# so contains `../..`, while `find` returns RESOLVED absolute paths. Comparing the two without
+# normalising the prefix makes every staged file look stale, which would delete the whole staging
+# area.
 - name: Compute which staged manifests are stale
   ansible.builtin.set_fact:
     _capn_prep_stale: >-
