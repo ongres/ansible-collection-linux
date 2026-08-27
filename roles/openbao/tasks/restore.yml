@@ -17,7 +17,7 @@
   ansible.builtin.command:
     cmd: "{{ openbao_install_dir }}/bao status -format=json"
   environment:
-    BAO_ADDR: "{{ openbao_api_addr }}"
+    BAO_ADDR: "{{ openbao_local_addr }}"
     BAO_SKIP_VERIFY: "true"
   register: _bao_rstatus
   changed_when: false
@@ -63,7 +63,7 @@
       {{ openbao_install_dir }}/bao operator raft snapshot restore -force "$tmp/snap.bao"
     stdin: "{{ _bao_restore_blob.stdout }}"
   environment:
-    BAO_ADDR: "{{ openbao_api_addr }}"
+    BAO_ADDR: "{{ openbao_local_addr }}"
     BAO_TOKEN: "{{ openbao_token }}"
     BAO_SKIP_VERIFY: "true"
   no_log: true

@@ -13,9 +13,14 @@ ProtectHome=read-only
 PrivateTmp=yes
 PrivateDevices=yes
 NoNewPrivileges=yes
-# mlock keeps the keyring out of swap; the process needs the capability for it.
-AmbientCapabilities=CAP_IPC_LOCK
-CapabilityBoundingSet=CAP_SYSLOG CAP_IPC_LOCK
+# CAP_NET_BIND_SERVICE lets the unprivileged `openbao` user bind a public
+# listener on :443 — the alternative is running as root or bolting on a reverse
+# proxy, and neither is a better trade on a tier-0 host.
+#
+# No CAP_IPC_LOCK and no LimitMEMLOCK: OpenBao 2.x dropped mlock, so both would
+# be granting a capability the process can no longer use.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_SYSLOG CAP_NET_BIND_SERVICE
 ExecStart={{ openbao_install_dir }}/bao server -config={{ openbao_config_dir }}/openbao.hcl
 ExecReload=/bin/kill --signal HUP $MAINPID
 KillMode=process
@@ -24,7 +29,6 @@ Restart=on-failure
 RestartSec=5
 TimeoutStopSec=30
 LimitNOFILE=65536
-LimitMEMLOCK=infinity
 
 [Install]
 WantedBy=multi-user.target

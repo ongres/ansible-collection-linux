@@ -24,7 +24,7 @@
       {{ openbao_install_dir }}/bao operator raft snapshot save "$tmp/snap.bao"
       gzip -9 -c "$tmp/snap.bao" | base64 -w0
   environment:
-    BAO_ADDR: "{{ openbao_api_addr }}"
+    BAO_ADDR: "{{ openbao_local_addr }}"
     BAO_TOKEN: "{{ openbao_token }}"
     BAO_SKIP_VERIFY: "true"
   register: _bao_snap

@@ -13,7 +13,7 @@
   ansible.builtin.command:
     cmd: "{{ openbao_install_dir }}/bao status -format=json"
   environment:
-    BAO_ADDR: "{{ openbao_api_addr }}"
+    BAO_ADDR: "{{ openbao_local_addr }}"
     BAO_SKIP_VERIFY: "true"
   register: _bao_status
   changed_when: false
@@ -35,7 +35,7 @@
           -key-shares={{ openbao_init_key_shares }}
           -key-threshold={{ openbao_init_key_threshold }}
       environment:
-        BAO_ADDR: "{{ openbao_api_addr }}"
+        BAO_ADDR: "{{ openbao_local_addr }}"
         BAO_SKIP_VERIFY: "true"
       register: _bao_init
       no_log: true

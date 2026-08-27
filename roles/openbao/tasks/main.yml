@@ -6,6 +6,20 @@
     quiet: true
     fail_msg: openbao_version is required (pin it; do not track latest).
 
+# OpenBao 2.x can no longer mlock its keyring, so an unencrypted swap file means
+# the barrier key can be paged to disk — where it outlives the process and any
+# `bao seal`. Nothing in OpenBao will warn about this.
+- name: Assert the keyring cannot be paged to disk
+  ansible.builtin.assert:
+    that:
+      - (ansible_swaptotal_mb | default(0) | int) == 0
+    quiet: true
+    fail_msg: >-
+      This host has {{ ansible_swaptotal_mb | default(0) }} MiB of swap. OpenBao
+      2.x dropped mlock, so the barrier key can be written to it in the clear.
+      Disable swap, or encrypt it and set openbao_require_no_swap=false.
+  when: openbao_require_no_swap | bool
+
 - name: Install
   ansible.builtin.import_tasks: install.yml
   tags: [openbao, install]
@@ -22,10 +36,25 @@
     daemon_reload: true
   tags: [openbao, service]
 
+# Handlers normally fire at the END of the play, which would run the restart
+# AFTER the report below and make it lie about the state the operator will find.
+- name: Apply any pending restart before reporting
+  ansible.builtin.meta: flush_handlers
+  tags: [openbao, service]
+
+- name: Report whether the store is actually usable
+  ansible.builtin.import_tasks: seal_state.yml
+  tags: [openbao, service, seal]
+
 - name: Initialise (manual, one-shot)
   ansible.builtin.import_tasks: init.yml
   when: openbao_init | bool
   tags: [openbao, init]
+
+- name: Enable an audit device
+  ansible.builtin.import_tasks: audit.yml
+  when: openbao_audit_enabled | bool
+  tags: [openbao, audit]
 
 - name: Restore a snapshot from the secret store
   ansible.builtin.import_tasks: restore.yml

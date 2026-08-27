@@ -1,4 +1,62 @@
 ---
+# --- the guard on publishing --------------------------------------------------
+# An UNINITIALISED OpenBao hands root to whoever reaches it first: `/ui/vault/init`
+# and `sys/init` are unauthenticated by necessity. Exposing a public listener
+# before `bao operator init` has run is therefore not a mistake you get to notice
+# later -- so it is refused here rather than warned about in a comment.
+#
+# Probing needs the server up, so bring the CURRENT configuration up first (this
+# runs before the new config is written). On a genuinely fresh host there is no
+# unit yet, the probe fails, and the assert below refuses -- which is exactly
+# right, because a fresh host cannot have an initialised store.
+- name: Check whether a service is already installed
+  ansible.builtin.stat:
+    path: /etc/systemd/system/openbao.service
+  register: _bao_unit
+
+- name: Ensure the existing service is up before probing it
+  ansible.builtin.systemd:
+    name: openbao
+    state: started
+  when: _bao_unit.stat.exists
+  failed_when: false
+  changed_when: false
+
+# Answers even while sealed: the status endpoint is pre-seal and unauthenticated.
+- name: Ask whether the store is initialised
+  ansible.builtin.command:
+    cmd: "{{ openbao_install_dir }}/bao status -format=json"
+  environment:
+    BAO_ADDR: "{{ openbao_local_addr }}"
+    BAO_SKIP_VERIFY: "true"
+  register: _bao_probe
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Interpret the probe
+  ansible.builtin.set_fact:
+    _bao_pre_initialised: >-
+      {{ (_bao_probe.stdout | from_json).initialized | default(false)
+         if (_bao_probe.stdout | default('') | trim | length) > 0 else false }}
+
+- name: Refuse to publish a store that is not initialised yet
+  ansible.builtin.assert:
+    that:
+      - openbao_public_listen_addr | length == 0 or (_bao_pre_initialised | bool)
+    quiet: true
+    fail_msg: >-
+      openbao_public_listen_addr is set to '{{ openbao_public_listen_addr }}' but
+      this store reports initialized=false (or could not be reached). Publishing
+      it now would let the first visitor run `bao operator init` and own it.
+      Bring it up loopback-only first (-e openbao_public_listen_addr=''), run
+      `--tags init -e openbao_init=true`, distribute the shards and unseal, then
+      re-run this play to publish.
+
+# --- TLS material -------------------------------------------------------------
+# Skipped once real material is in place -- the `certbot` role writes its lineage
+# to exactly these paths, so a host that has a Let's Encrypt certificate never
+# gets a self-signed one and this needs no switching off by hand.
 - name: Generate a self-signed certificate for the loopback listener
   when: openbao_tls_generate_self_signed | bool
   block:
@@ -37,6 +95,41 @@
     group: "{{ openbao_group }}"
     mode: "0640"
   notify: Restart openbao
+
+# Nothing depends on this; it exists so that the first `bao` anyone types on the
+# host works instead of failing on a certificate name mismatch:
+#
+#   x509: cannot validate certificate for 127.0.0.1 because it doesn't contain
+#   any IP SANs
+#
+# BAO_ADDR defaults to the loopback listener, which presents the host's PUBLIC
+# certificate. The certificate is valid; it is being checked against the wrong
+# name. BAO_TLS_SERVER_NAME names the right one and keeps verification ON —
+# BAO_SKIP_VERIFY would also silence it, and would teach everyone to disable TLS
+# checking on the host that holds every credential.
+#
+# /etc/environment, NOT /etc/profile.d: pam_env applies it to every PAM session,
+# so `ssh host 'bao ...'` gets it too. A profile.d snippet only reaches LOGIN
+# shells, which silently excludes exactly the non-interactive invocation a
+# runbook uses to pipe output back to the controller.
+- name: Install the operator CLI environment
+  ansible.builtin.blockinfile:
+    path: /etc/environment
+    marker: "# {mark} ANSIBLE MANAGED BLOCK (openbao cli)"
+    create: false
+    block: |
+      BAO_ADDR={{ openbao_local_addr }}
+      {% if openbao_cli_tls_server_name | length > 0 %}
+      BAO_TLS_SERVER_NAME={{ openbao_cli_tls_server_name }}
+      {% else %}
+      BAO_SKIP_VERIFY=true
+      {% endif %}
+  when: openbao_cli_profile | bool
+
+- name: Remove the superseded profile.d snippet
+  ansible.builtin.file:
+    path: /etc/profile.d/openbao.sh
+    state: absent
 
 - name: Install the systemd unit
   ansible.builtin.template:

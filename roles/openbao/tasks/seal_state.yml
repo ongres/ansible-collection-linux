@@ -1,0 +1,58 @@
+---
+# Reports whether the store is actually usable when the role finishes.
+#
+# This exists because "the play succeeded" and "OpenBao is serving" are different
+# claims, and the gap between them is easy to miss: ANY change to the config or
+# the unit fires the restart handler, and a restart re-seals a Shamir-sealed
+# store. An operator who unsealed before such a run finds it sealed again
+# afterwards, with nothing in the Ansible output saying so.
+
+- name: Ask for the seal state
+  ansible.builtin.command:
+    cmd: "{{ openbao_install_dir }}/bao status -format=json"
+  environment:
+    BAO_ADDR: "{{ openbao_local_addr }}"
+    BAO_SKIP_VERIFY: "true"
+  register: _bao_seal_probe
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Parse it
+  ansible.builtin.set_fact:
+    _bao_seal: >-
+      {{ (_bao_seal_probe.stdout | from_json)
+         if (_bao_seal_probe.stdout | default('') | trim | length) > 0 else {} }}
+
+- name: Say so when the store is sealed
+  ansible.builtin.debug:
+    msg: >-
+      OpenBao is RUNNING BUT SEALED — it will refuse every request until
+      {{ _bao_seal.t | default('a threshold of') }} of
+      {{ _bao_seal.n | default('the') }} unseal shards are supplied. If you
+      unsealed before this run, a config or unit change restarted the service and
+      re-sealed it; that is expected, not a fault. Unseal again with
+      `sudo BAO_ADDR={{ openbao_local_addr }} BAO_SKIP_VERIFY=true
+      {{ openbao_install_dir }}/bao operator unseal`, once per shard holder.
+  when:
+    - _bao_seal.initialized | default(false)
+    - _bao_seal.sealed | default(true)
+
+- name: Say so when the store is not initialised
+  ansible.builtin.debug:
+    msg: >-
+      OpenBao is running and NOT INITIALISED. Nothing is stored and no public
+      listener will be rendered until `bao operator init` has run — see
+      --tags init.
+  when: not (_bao_seal.initialized | default(false))
+
+- name: Confirm when the store is serving
+  ansible.builtin.debug:
+    msg: >-
+      OpenBao is unsealed and serving
+      ({{ (_bao_seal.storage_type | default('?')) }} storage,
+      listeners: {{ openbao_listen_addr }}{{
+        ', ' ~ openbao_public_listen_addr if openbao_public_listen_addr | length > 0 else '' }}).
+  when:
+    - _bao_seal.initialized | default(false)
+    - not (_bao_seal.sealed | default(true))

@@ -9,6 +9,10 @@
     quiet: true
     fail_msg: "No OpenBao release architecture mapped for '{{ ansible_architecture }}'."
 
+- name: Resolve the pinned checksum for that architecture
+  ansible.builtin.set_fact:
+    _bao_sha: "{{ openbao_tarball_sha256[_bao_arch] | default('') }}"
+
 - name: Create the service group
   ansible.builtin.group:
     name: "{{ openbao_group }}"
@@ -23,17 +27,38 @@
     home: "{{ openbao_data_dir }}"
     create_home: false
 
+# check_mode: false — reading a version number changes nothing, and skipping it
+# would leave the decision below undefined on a --check run.
 - name: Check the installed version
   ansible.builtin.command:
     cmd: "{{ openbao_install_dir }}/bao version"
   register: _bao_installed
   changed_when: false
   failed_when: false
+  check_mode: false
+
+- name: Decide whether an install is needed
+  ansible.builtin.set_fact:
+    _bao_needs_install: >-
+      {{ _bao_installed.rc != 0
+         or openbao_version not in (_bao_installed.stdout | default('')) }}
+
+# The block below stages into a tempfile, which --check does not create; running
+# it anyway would fail on an undefined path and report a bug that is not there.
+- name: Report the install a real run would do
+  ansible.builtin.debug:
+    msg: >-
+      check mode: would install OpenBao {{ openbao_version }} ({{ _bao_arch }})
+      to {{ openbao_install_dir }}/bao, replacing
+      {{ (_bao_installed.stdout | default('') | trim) or 'nothing' }}.
+  when:
+    - ansible_check_mode
+    - _bao_needs_install | bool
 
 - name: Install OpenBao
-  when: >-
-    _bao_installed.rc != 0
-    or openbao_version not in (_bao_installed.stdout | default(''))
+  when:
+    - _bao_needs_install | bool
+    - not ansible_check_mode
   block:
     - name: Create a staging directory
       ansible.builtin.tempfile:
@@ -41,12 +66,15 @@
         suffix: openbao
       register: _bao_stage
 
+    # The asset is `openbao_<v>_linux_<arch>.tar.gz` — NOT `bao_<v>_Linux_<arch>`.
+    # The binary inside is `bao`, which is where the wrong guess came from.
     - name: Download the release tarball
       ansible.builtin.get_url:
         url: >-
-          {{ openbao_download_base }}/v{{ openbao_version }}/bao_{{ openbao_version }}_Linux_{{ _bao_arch }}.tar.gz
+          {{ openbao_download_base }}/v{{ openbao_version
+             }}/openbao_{{ openbao_version }}_linux_{{ _bao_arch }}.tar.gz
         dest: "{{ _bao_stage.path }}/bao.tar.gz"
-        checksum: "{{ ('sha256:' ~ openbao_tarball_sha256) if openbao_tarball_sha256 | length > 0 else omit }}"
+        checksum: "{{ ('sha256:' ~ _bao_sha) if _bao_sha | length > 0 else omit }}"
         mode: "0600"
 
     - name: Unpack the tarball

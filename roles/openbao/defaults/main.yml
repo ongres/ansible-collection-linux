@@ -19,7 +19,13 @@ openbao_arch_map:
   x86_64: amd64
 openbao_download_base: https://github.com/openbao/openbao/releases/download
 openbao_install_dir: /usr/local/bin
-openbao_tarball_sha256: ""
+# Per-architecture, because ONE checksum for a role that runs on both would be
+# wrong on one of them — and `get_url` would then fail with a checksum mismatch
+# that reads like a tampered download rather than a config error. From the
+# release's own checksums.txt; leave an arch out to skip verification for it.
+openbao_tarball_sha256:
+  arm64: ""
+  amd64: ""
 
 # --- identity / paths ---------------------------------------------------------
 openbao_user: openbao
@@ -32,16 +38,42 @@ openbao_cluster_name: ongres
 openbao_api_addr: "https://127.0.0.1:8200"
 openbao_cluster_addr: "https://127.0.0.1:8201"
 openbao_listen_addr: "127.0.0.1:8200"
+# What the ROLE's own tasks talk to. Always the loopback listener, never
+# openbao_api_addr: once api_addr is a public name, an EC2 instance cannot reach
+# it (traffic to your own Elastic IP does not hairpin back into the VPC).
+openbao_local_addr: "https://{{ openbao_listen_addr }}"
+
+# --- the public listener ------------------------------------------------------
+# A SECOND listener, in addition to the loopback one above — which stays, because
+# every task in this role talks to it and an instance cannot reach its own
+# Elastic IP from inside a VPC. Empty means loopback-only.
+#
+# Understand what setting this does: OpenBao serves the UI and the API from the
+# SAME listener. There is no "expose only the web UI". Publishing this publishes
+# the store's API, and the only thing between it and the internet is the seal and
+# whatever auth methods are configured.
+openbao_public_listen_addr: ""
+# Both listeners present the same certificate, so there is one lineage to renew.
+openbao_public_tls_cert_file: "{{ openbao_tls_cert_file }}"
+openbao_public_tls_key_file: "{{ openbao_tls_key_file }}"
+
+# The web UI. Off by default: it is only reachable over the public listener in
+# practice, and a store nobody browses should not serve it.
+openbao_ui: false
 
 # TLS. Loopback-only by default, so a self-signed pair is honest rather than
-# theatre; point these at real material when the listener is exposed.
+# theatre. When a real certificate is present at these paths — the `certbot` role
+# writes one here — generation is skipped and the existing material is left
+# alone; it does NOT need switching off by hand.
 openbao_tls_cert_file: "{{ openbao_config_dir }}/tls/bao.crt"
 openbao_tls_key_file: "{{ openbao_config_dir }}/tls/bao.key"
 openbao_tls_generate_self_signed: true
 
-# mlock keeps the keyring out of swap. The host has no swap today, but the unit
-# grants the capability so that stays true if swap is ever added.
-openbao_disable_mlock: false
+# Swap. OpenBao 2.x REMOVED mlock — its own advice is now "disable or encrypt
+# swap instead", which makes keeping the barrier keyring off disk a property of
+# the HOST rather than something the process can enforce. So the role checks it,
+# because nothing else will. Set false only where swap is encrypted.
+openbao_require_no_swap: true
 
 # --- initialisation -----------------------------------------------------------
 # Deliberately manual. `bao operator init` emits the unseal shards and the root
@@ -51,6 +83,34 @@ openbao_disable_mlock: false
 openbao_init: false
 openbao_init_key_shares: 5
 openbao_init_key_threshold: 3
+
+# --- operator CLI ---------------------------------------------------------------
+# Settings in /etc/environment so a human running `bao` on the host does not have
+# to remember two variables to get past a certificate error. /etc/environment
+# rather than /etc/profile.d because pam_env applies it to non-interactive
+# `ssh host '...'` too. See config.yml for why this is BAO_TLS_SERVER_NAME and
+# not BAO_SKIP_VERIFY.
+openbao_cli_profile: true
+# The name the loopback listener's certificate is issued for -- i.e. the host's
+# public name. Empty means "still on the self-signed bootstrap certificate", and
+# the snippet falls back to skipping verification, which is honest for a cert
+# nothing trusts anyway.
+openbao_cli_tls_server_name: ""
+
+# --- audit --------------------------------------------------------------------
+# OpenBao ships with no audit device, so by default nothing records who read
+# which secret. Enable this before the store is reachable by anyone but you.
+#
+# Note the failure mode this buys: if EVERY enabled audit device fails to write,
+# OpenBao refuses the request rather than serving it unlogged. That is the right
+# behaviour for a secret store and the reason logrotate below uses copytruncate
+# (a rename would leave the device writing to an unlinked inode).
+openbao_audit_enabled: false
+openbao_audit_path: "{{ openbao_data_dir }}/audit.log"
+openbao_audit_rotate_count: 14
+# Needs sudo on sys/audit, which the backup token below does not have. Pass the
+# root token at run time for the one bootstrap run that enables the device.
+openbao_audit_token: ""
 
 # --- snapshot backup / restore ------------------------------------------------
 openbao_backup_enabled: false

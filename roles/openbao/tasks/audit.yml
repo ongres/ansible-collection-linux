@@ -1,0 +1,68 @@
+---
+# A file audit device. OpenBao enables none by default, so until this runs there
+# is no record of who read which secret — an untenable position for a store that
+# anything but its own operator can reach.
+#
+# Needs a token with `sudo` on sys/audit, which the backup token deliberately
+# does not have. This is a bootstrap step run once with the root token:
+#   --tags audit -e openbao_audit_enabled=true -e openbao_audit_token=<root>
+
+- name: Assert a privileged token was supplied
+  ansible.builtin.assert:
+    that:
+      - openbao_audit_token | length > 0
+    quiet: true
+    fail_msg: >-
+      openbao_audit_token is required to enable an audit device (it needs sudo on
+      sys/audit — the backup token does not qualify). Pass the root token at run
+      time; do not store it.
+
+- name: List the enabled audit devices
+  ansible.builtin.command:
+    cmd: "{{ openbao_install_dir }}/bao audit list -format=json"
+  environment:
+    BAO_ADDR: "{{ openbao_local_addr }}"
+    BAO_TOKEN: "{{ openbao_audit_token }}"
+    BAO_SKIP_VERIFY: "true"
+  register: _bao_audit_list
+  changed_when: false
+  failed_when: false
+  no_log: true
+  check_mode: false
+
+- name: Enable the file audit device
+  ansible.builtin.command:
+    cmd: >-
+      {{ openbao_install_dir }}/bao audit enable file
+      file_path={{ openbao_audit_path }}
+  environment:
+    BAO_ADDR: "{{ openbao_local_addr }}"
+    BAO_TOKEN: "{{ openbao_audit_token }}"
+    BAO_SKIP_VERIFY: "true"
+  when: "'file/' not in (_bao_audit_list.stdout | default(''))"
+  changed_when: true
+  no_log: true
+
+# copytruncate, NOT a rename: OpenBao holds the file open, and moving it aside
+# would leave the device writing to an unlinked inode. Every audit device failing
+# to write makes OpenBao REFUSE requests rather than serve them unlogged, so a
+# broken rotation is an outage, not a lost log.
+- name: Rotate the audit log
+  ansible.builtin.copy:
+    dest: /etc/logrotate.d/openbao
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # {{ ansible_managed }}
+      {{ openbao_audit_path }} {
+          daily
+          rotate {{ openbao_audit_rotate_count }}
+          compress
+          delaycompress
+          missingok
+          notifempty
+          copytruncate
+          su {{ openbao_user }} {{ openbao_group }}
+          create 0600 {{ openbao_user }} {{ openbao_group }}
+      }
