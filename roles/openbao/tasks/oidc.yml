@@ -64,14 +64,24 @@
       Google has no API for creating a consent-screen OAuth client -- not
       Terraform, not gcloud, not this role -- so it is created once, by hand:
 
-        1. {{ openbao_oidc_console_url | default('https://console.cloud.google.com/auth/clients') }}
-        2. Branding -> User type: INTERNAL.
-           External lets ANY Google account on earth attempt a login.
-        3. Clients -> Create client -> Web application, with BOTH redirect URIs
-           (different flows; registering one breaks the other silently):
+        1. {{ openbao_oidc_console_url | default('https://console.cloud.google.com/auth/branding') }}
+           A fresh project shows a "Get started" button, not a form.
+        2. App name: {{ openbao_oidc_app_name | default('the project name') }}
+           Support email + contact email: mandatory, cannot be skipped.
+           AUDIENCE: INTERNAL  <- the choice that matters. External lets ANY
+           Google account on earth attempt a login against this store, and it
+           also drops the exemption from Google's app verification and paid
+           third-party security assessment.
+           Then agree to the terms and Create.
+        3. Clients -> Create client -> Application type: Web application.
+           Name it {{ openbao_oidc_app_name | default('the same') }} too, then ADD BOTH REDIRECT URIS
+           BEFORE clicking Create -- the wizard does not prompt for them, and a
+           client without them looks healthy until the first login fails:
       {% for u in openbao_oidc_redirect_uris %}
              {{ u }}
       {% endfor %}
+           They are two different flows. Registering one and not the other
+           breaks only the path nobody tested.
         4. secret put {{ openbao_oidc_client_id_secret }}
            secret put {{ openbao_oidc_client_secret_secret }}
 

@@ -154,6 +154,9 @@ openbao_oidc_redirect_uris: []
 # Shown in the failure message when the client credentials are missing, so the
 # person blocked by it gets a link rather than a search.
 openbao_oidc_console_url: ""
+# Name to type into the consent screen and the client, quoted back in the
+# failure message so the two are named consistently.
+openbao_oidc_app_name: ""
 openbao_oidc_default_role: admin
 openbao_oidc_token_ttl: 8h
 openbao_oidc_token_max_ttl: 24h
