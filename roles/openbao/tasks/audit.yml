@@ -10,7 +10,6 @@
 - name: Assert a privileged token was supplied
   ansible.builtin.assert:
     that:
-      - openbao_audit_token | length > 0
     quiet: true
     fail_msg: >-
       openbao_audit_token is required to enable an audit device (it needs sudo on
@@ -22,7 +21,7 @@
     cmd: "{{ openbao_install_dir }}/bao audit list -format=json"
   environment:
     BAO_ADDR: "{{ openbao_local_addr }}"
-    BAO_TOKEN: "{{ openbao_audit_token }}"
+    BAO_TOKEN: "{{ _bao_admin_token }}"
     BAO_SKIP_VERIFY: "true"
   register: _bao_audit_list
   changed_when: false
@@ -37,7 +36,7 @@
       file_path={{ openbao_audit_path }}
   environment:
     BAO_ADDR: "{{ openbao_local_addr }}"
-    BAO_TOKEN: "{{ openbao_audit_token }}"
+    BAO_TOKEN: "{{ _bao_admin_token }}"
     BAO_SKIP_VERIFY: "true"
   when: "'file/' not in (_bao_audit_list.stdout | default(''))"
   changed_when: true

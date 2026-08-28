@@ -83,6 +83,22 @@ openbao_require_no_swap: true
 openbao_init: false
 openbao_init_key_shares: 5
 openbao_init_key_threshold: 3
+# Where init.yml writes the material it generates. Setting BOTH makes a bootstrap
+# reproducible instead of depending on someone transcribing five strings from a
+# terminal -- at the cost, while it lasts, of the shards sitting in the same
+# shared folder as the sealed snapshot. That is a TEMPORARY bootstrap state:
+# backup.yml refuses to run while the shards are still there, so the window
+# closes before the thing it endangers exists. Leave both empty to print the
+# material once and store nothing.
+openbao_init_shards_secret: ""
+openbao_init_root_token_secret: ""
+
+# A privileged token for the one-shot bootstrap steps (audit, OIDC, minting the
+# backup token). Empty means "read the root token back from
+# openbao_init_root_token_secret", which works only while that is still stored --
+# deliberately, since it should not be. After the root token is revoked, pass a
+# token from a real auth method here.
+openbao_admin_token: ""
 
 # --- operator CLI ---------------------------------------------------------------
 # Settings in /etc/environment so a human running `bao` on the host does not have
@@ -108,9 +124,6 @@ openbao_cli_tls_server_name: ""
 openbao_audit_enabled: false
 openbao_audit_path: "{{ openbao_data_dir }}/audit.log"
 openbao_audit_rotate_count: 14
-# Needs sudo on sys/audit, which the backup token below does not have. Pass the
-# root token at run time for the one bootstrap run that enables the device.
-openbao_audit_token: ""
 
 # --- OIDC (Google Workspace login) ----------------------------------------------
 # OpenBao's built-in JWT/OIDC auth method pointed at Google. Replaces per-user
@@ -124,8 +137,6 @@ openbao_audit_token: ""
 openbao_oidc_enabled: false
 openbao_oidc_path: oidc
 openbao_oidc_discovery_url: "https://accounts.google.com"
-# Needs sudo on sys/auth. The root token, at bootstrap; passed at run time.
-openbao_oidc_token: ""
 # Logical secret names, resolved on the controller via the `secret` CLI.
 openbao_oidc_client_id_secret: ""
 openbao_oidc_client_secret_secret: ""
@@ -149,6 +160,19 @@ openbao_oidc_roles: []
 # --- snapshot backup / restore ------------------------------------------------
 openbao_backup_enabled: false
 openbao_backup_secret_name: ""
+# Refuses to write a sealed snapshot into the same store that still holds the
+# shards which open it. Flip only with a reason.
+openbao_backup_allow_colocated_shards: false
+
+# Minting the token backup.yml uses. Periodic, because OpenBao's default
+# max_lease_ttl caps an ordinary token -- and orphaned, so revoking the root
+# token that created it does not take the backups down with it.
+openbao_backup_token_create: false
+openbao_backup_token_policy: snapshot-read
+openbao_backup_token_period: 768h
+openbao_backup_secret_token_name: ""
+# Renews the periodic token so it does not silently expire.
+openbao_backup_token_renew: false
 openbao_secret_cli: secret                 # resolved on the CONTROLLER's PATH
 # A token with read on sys/storage/raft/snapshot. Pass it at run time via the
 # secret interface; never commit it.

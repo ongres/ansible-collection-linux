@@ -13,6 +13,45 @@
       openbao_backup_enabled is true (the token needs read on
       sys/storage/raft/snapshot and nothing else).
 
+# THE GUARD THAT MAKES init.yml's CONVENIENCE ACCEPTABLE.
+#
+# A sealed snapshot is safe in a shared team folder only because the unseal
+# shards are NOT there. init.yml may have put them there to make bootstrap
+# tractable, so before creating the thing that the shards would open, check they
+# have since been removed and distributed.
+#
+# Failing here is not an obstacle to work around: it means the store currently
+# holds both halves, and taking this snapshot would hand anyone with team access
+# the whole secret store.
+- name: Check whether the unseal shards are still in the shared store
+  ansible.builtin.command:
+    cmd: "{{ openbao_secret_cli }} get {{ openbao_init_shards_secret }}"
+  delegate_to: localhost
+  become: false
+  register: _bao_shards_present
+  changed_when: false
+  failed_when: false
+  no_log: true
+  check_mode: false
+  when: openbao_init_shards_secret | length > 0
+
+- name: Refuse to store a snapshot beside the shards that open it
+  ansible.builtin.assert:
+    that:
+      - openbao_backup_allow_colocated_shards | bool
+        or openbao_init_shards_secret | length == 0
+        or (_bao_shards_present.rc | default(1)) != 0
+    quiet: true
+    fail_msg: >-
+      '{{ openbao_init_shards_secret }}' is still in the shared secret store, and
+      the snapshot about to be written there is encrypted with a key those shards
+      reconstruct. Storing both in one place makes the seal decorative: anyone
+      with team access could take the snapshot and open it.
+      Distribute one shard per admin to their own /keybase/private/<user>/ folder,
+      delete the shared copy, then run this again. Override only if you
+      understand exactly why you are doing it:
+      -e openbao_backup_allow_colocated_shards=true
+
 - name: Take a Raft snapshot
   ansible.builtin.shell:
     executable: /bin/bash

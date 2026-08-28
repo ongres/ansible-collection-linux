@@ -51,10 +51,22 @@
   when: openbao_init | bool
   tags: [openbao, init]
 
+# Resolves a privileged token once for every step below that needs one.
+- name: Resolve a privileged token
+  ansible.builtin.import_tasks: admin_token.yml
+  when: openbao_audit_enabled | bool or openbao_oidc_enabled | bool
+        or openbao_backup_token_create | bool
+  tags: [openbao, audit, oidc, backup-token]
+
 - name: Enable an audit device
   ansible.builtin.import_tasks: audit.yml
   when: openbao_audit_enabled | bool
   tags: [openbao, audit]
+
+- name: Mint the backup token
+  ansible.builtin.import_tasks: backup_token.yml
+  when: openbao_backup_token_create | bool
+  tags: [openbao, backup-token]
 
 - name: Configure OIDC login
   ansible.builtin.import_tasks: oidc.yml
@@ -70,3 +82,8 @@
   ansible.builtin.import_tasks: backup.yml
   when: openbao_backup_enabled | bool
   tags: [openbao, backup]
+
+- name: Renew the periodic backup token
+  ansible.builtin.import_tasks: backup_token_renew.yml
+  when: openbao_backup_token_renew | bool
+  tags: [openbao, backup-token-renew]
