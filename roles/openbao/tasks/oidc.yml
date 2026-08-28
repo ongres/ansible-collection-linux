@@ -37,19 +37,66 @@
   register: _bao_oidc_creds
   changed_when: false
   no_log: true
+  # Read-only, and skipping it in --check would leave the asserts below with
+  # nothing to judge -- which is exactly the run where you want them to speak.
+  check_mode: false
+  # A missing secret is the EXPECTED first-run state, not an error to abort on.
+  # Letting it fail here would surface as a censored, unreadable failure (no_log
+  # hides the reason) instead of the assert below, which explains what to do.
+  failed_when: false
   loop:
     - "{{ openbao_oidc_client_id_secret }}"
     - "{{ openbao_oidc_client_secret_secret }}"
 
+# The failure people actually hit, so it carries the whole remedy rather than a
+# pointer to a document. Google has no API for creating this client -- not
+# Terraform, not gcloud, not Ansible -- so a human has to have been to the
+# console, and this is the moment they find out.
 - name: Assert both resolved
   ansible.builtin.assert:
     that:
+      - _bao_oidc_creds.results | map(attribute='rc') | select('!=', 0) | list | length == 0
       - _bao_oidc_creds.results | map(attribute='stdout') | select('equalto', '') | list | length == 0
     quiet: true
+    fail_msg: |-
+      OIDC client credentials are missing from the secret store.
+
+      Google has no API for creating a consent-screen OAuth client -- not
+      Terraform, not gcloud, not this role -- so it is created once, by hand:
+
+        1. {{ openbao_oidc_console_url | default('https://console.cloud.google.com/auth/clients') }}
+        2. Branding -> User type: INTERNAL.
+           External lets ANY Google account on earth attempt a login.
+        3. Clients -> Create client -> Web application, with BOTH redirect URIs
+           (different flows; registering one breaks the other silently):
+      {% for u in openbao_oidc_redirect_uris %}
+             {{ u }}
+      {% endfor %}
+        4. secret put {{ openbao_oidc_client_id_secret }}
+           secret put {{ openbao_oidc_client_secret_secret }}
+
+      It is once per LIFETIME, not once per rebuild: both halves live in the
+      secret store, so recreating the host never needs a new client.
+
+# Catches the two credentials most likely to be pasted here by mistake, both of
+# which come from following a plausible-looking Google doc: a Workforce Identity
+# Federation client (projects/*/locations/*/oauthClients/*) and a service account
+# key. Neither is a relying party registered with accounts.google.com, and both
+# would fail later at the login screen rather than here.
+- name: Assert the client id is a consent-screen OAuth client
+  ansible.builtin.assert:
+    that:
+      - _bao_oidc_creds.results[0].stdout is search('\.apps\.googleusercontent\.com$')
+    quiet: true
     fail_msg: >-
-      One of the OIDC client credentials resolved empty. Create the OAuth client
-      in the console first (Google has no API for it) and store both halves with
-      `secret put`.
+      '{{ openbao_oidc_client_id_secret }}' does not look like a Google OAuth
+      client id -- those end in `.apps.googleusercontent.com`. A Workforce
+      Identity Federation client
+      (`projects/*/locations/global/oauthClients/*`, from
+      `gcloud iam oauth-clients create`) is a DIFFERENT object: it obtains Google
+      Cloud tokens for a workforce-pool identity and is not a relying party
+      registered with accounts.google.com. Create a Web application client on the
+      consent screen instead.
 
 - name: Enable the OIDC auth method
   ansible.builtin.command:
