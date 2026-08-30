@@ -33,8 +33,10 @@ sanoid_syncoid_push_interval: hourly
 # Extra syncoid arguments prepended to every command. --no-sync-snap uses
 # the sanoid-managed snapshots instead of creating one per run;
 # --no-privilege-elevation makes the remote side run plain zfs receive,
-# relying on ZFS delegation (zfs_syncuser role) instead of sudo
-sanoid_syncoid_push_args: "--no-sync-snap --no-privilege-elevation"
+# relying on ZFS delegation (zfs_syncuser role) instead of sudo;
+# --create-bookmark keeps a zero-size incremental base on the source even
+# if all its snapshots get pruned (e.g. a laptop reclaiming disk space)
+sanoid_syncoid_push_args: "--no-sync-snap --no-privilege-elevation --create-bookmark"
 
 # SSH private key used by syncoid (root). Generated (ed25519, no
 # passphrase) if missing; add the .pub to the target's syncuser
