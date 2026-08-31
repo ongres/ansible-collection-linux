@@ -150,7 +150,6 @@
       {{ zfs_fs_encrypted_extra_service }}
 
       [Install]
-      DefaultInstance={{ zfs_fs_encrypted_pool }}-{{ zfs_fs_encrypted_name }}
       WantedBy=zfs-mount.service
       {{ zfs_fs_encrypted_extra_install }}
 
@@ -178,6 +177,44 @@
 - name: Configure gating of units on the encrypted datasets
   when: zfs_fs_encrypted_gated_units | length > 0
   block:
+    # Gating graphical.target does not hold the display manager back: it
+    # is enabled through an [Install] Alias of display-manager.service
+    # and is wanted by nothing, so it starts independently of the
+    # target. A drop-in on the alias would not work either, since
+    # systemd applies drop-ins by real unit name. Resolve the alias to
+    # the unit actually installed and gate that as well
+    - name: Resolve the display manager unit
+      ansible.builtin.command:
+        cmd: >-
+          systemctl show --no-pager --property=Id --property=LoadState
+          display-manager.service
+      register: _zfs_fs_encrypted_dm
+      changed_when: false
+      failed_when: false
+      when:
+        - zfs_fs_encrypted_gate_display_manager | bool
+        - "'graphical.target' in zfs_fs_encrypted_gated_units"
+
+    # Skipped, absent or unresolvable leaves the list untouched, so a
+    # host with no display manager gates exactly what it was told to
+    - name: Build the effective list of gated units
+      ansible.builtin.set_fact:
+        _zfs_fs_encrypted_gated: >-
+          {{ zfs_fs_encrypted_gated_units + ([_dm_id]
+             if (_dm_loaded and _dm_id not in ['', 'display-manager.service']
+                 and _dm_id not in zfs_fs_encrypted_gated_units)
+             else []) }}
+      vars:
+        _dm_out: "{{ _zfs_fs_encrypted_dm.stdout | default('') }}"
+        # A single backslash: this is a folded scalar, so YAML passes the
+        # pattern through untouched and Jinja does not unescape it either.
+        # regex_search raises on no match when given a group reference, so
+        # match whole and strip the prefix instead
+        _dm_id: >-
+          {{ (_dm_out | regex_search('(?m)^Id=\S+') | default('', true))
+             | regex_replace('^Id=', '') }}
+        _dm_loaded: "{{ 'LoadState=loaded' in _dm_out }}"
+
     - name: Create the encrypted datasets mount check
       ansible.builtin.template:
         src: zfs-crypt-mounted-check.sh.j2
@@ -210,7 +247,7 @@
         owner: root
         group: root
         mode: '0755'
-      loop: "{{ zfs_fs_encrypted_gated_units }}"
+      loop: "{{ _zfs_fs_encrypted_gated }}"
 
     - name: Gate the units on the encrypted datasets being mounted
       ansible.builtin.copy:
@@ -229,7 +266,7 @@
           [Unit]
           Requires=zfs-crypt-mounted.service
           After=zfs-crypt-mounted.service
-      loop: "{{ zfs_fs_encrypted_gated_units }}"
+      loop: "{{ _zfs_fs_encrypted_gated }}"
 
     - name: Reload systemd for the gate units
       ansible.builtin.systemd:

@@ -1,4 +1,5 @@
 | `zfs_fs_encrypted_gated_units` | `[]` | Units held back until the encrypted datasets are mounted (e.g. `[graphical.target]`) |
+| `zfs_fs_encrypted_gate_display_manager` | `true` | Also gate the display manager whenever `graphical.target` is gated |
 | `zfs_fs_encrypted_unlock_helper` | `/usr/local/sbin/zfs-unlock` | Path at which to install the unlock helper (empty = do not install) |
 # zfs_fs_encrypted
 
@@ -73,6 +74,17 @@ Boot then takes one of two paths:
 For path 2 to be usable, the automation account's home directory must live **outside** the encrypted `/home` (e.g. `/opt/home/ansible`, set at install time), the machine must reach a network it can join unattended, and `openssh-server` must be installed.
 
 Gating is implemented as a drop-in per unit (`/etc/systemd/system/<unit>.d/10-zfs-<pool>-<name>.conf`) that adds `Requires=`/`After=zfs-crypt-mounted.service`. The gate verifies both that the key is loaded and that every child with a real mountpoint is actually mounted.
+
+
+## Gating `graphical.target` does not hold the display manager back
+
+Naming the target alone leaves the exact hole the gate exists to close: the greeter comes up with `/home` unmounted.
+
+A display manager is enabled through an `[Install]` `Alias=display-manager.service` and is `WantedBy` nothing, so it is not pulled in by `graphical.target` and does not stop when that target is held. Nor can the alias be gated instead — systemd applies drop-ins by a unit's real name, so a drop-in on `display-manager.service.d/` is never read.
+
+The role therefore resolves the alias itself (`systemctl show --property=Id display-manager.service`) and adds the resulting unit — `gdm.service`, `sddm.service`, `lightdm.service`, whatever is installed — to the gated list. Listing `graphical.target` is enough; there is no need to name the display manager, and naming it anyway is harmless.
+
+Set `zfs_fs_encrypted_gate_display_manager: false` only to manage that unit by hand. On a host where no display manager is installed the resolution finds nothing and the list is left exactly as configured, so servers are unaffected.
 
 
 ## Known limitation: one invocation per host

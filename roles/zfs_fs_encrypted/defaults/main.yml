@@ -20,8 +20,19 @@ zfs_fs_encrypted_extra_install: ""
 # directories on the underlying root filesystem, which the real dataset
 # can then no longer mount over cleanly. Boot still reaches
 # multi-user.target, so the key can be loaded afterwards over SSH
-# (see zfs_fs_encrypted_unlock_helper)
+# (see zfs_fs_encrypted_unlock_helper). The display manager itself is
+# added automatically, see below
 zfs_fs_encrypted_gated_units: []
+
+# Gate the display manager as well whenever graphical.target is gated.
+# Naming the target alone does not hold it back: a display manager is
+# enabled through an [Install] Alias of display-manager.service and is
+# wanted by nothing, so it starts independently of graphical.target --
+# and systemd applies drop-ins by real unit name, so a drop-in on the
+# alias is ignored too. The role therefore resolves the alias to
+# whatever is installed (gdm, sddm, lightdm, greetd) and gates that unit
+# by name. Turn this off only to manage the display manager by hand
+zfs_fs_encrypted_gate_display_manager: true
 
 # Path at which to install the unlock helper, which loads the key,
 # mounts the datasets and releases the gated units. Empty = do not

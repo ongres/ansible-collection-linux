@@ -3,7 +3,7 @@
 DATASET='{{ zfs_fs_encrypted_pool }}/{{ zfs_fs_encrypted_name }}'
 TRIES='{{ zfs_fs_encrypted_ask_password_tries }}'
 KEYFILE='{{ zfs_fs_encrypted_keyfile }}'
-EXIT_CODE=0
+EXIT_CODE=1
 
 # Unattended mode: try to load the key from the keyfile first,
 # falling back to the interactive prompt below
@@ -20,20 +20,28 @@ do
   # Check if key is already loaded
   if zfs get -H -o value keystatus "$DATASET" | grep -qxF available
   then
-    EXIT_CODE=0
     break
   fi
   systemd-ask-password --id "$TRY" {{ zfs_fs_encrypted_ask_password_options }} \
     "Enter passphrase for ZFS encrypted pool $DATASET ($TRY/$TRIES):" \
     | /usr/sbin/zfs load-key -r "$DATASET"
-  EXIT_CODE=1
 done
 
-if [ "$EXIT_CODE" = 0 ]
+# The outcome is the dataset's real key state, asked for once, after the
+# loop. Neither of the alternatives works: the loop only observes a
+# success at the top of the *next* iteration, so a key loaded on the
+# final try is reported as a failure, and `zfs load-key` exits non-zero
+# on an already-loaded dataset, so its status cannot be trusted either
+if zfs get -H -o value keystatus "$DATASET" | grep -qxF available
 then
+  EXIT_CODE=0
   echo "Key loaded successfully"
 else
   echo "Key not loaded, continuing boot"
+  # Also to the console. The journal is no help to someone looking at a
+  # screen with no login prompt, wondering what went wrong
+  echo "ZFS key for {{ zfs_fs_encrypted_pool }}/{{ zfs_fs_encrypted_name }} not loaded." > /dev/console 2>/dev/null || true
+  echo "Log in on a text console and run: sudo zfs-unlock" > /dev/console 2>/dev/null || true
   if [ '{{ zfs_fs_encrypted_fail_if_not_loaded | bool | lower }}' != true ]
   then
     EXIT_CODE=0
