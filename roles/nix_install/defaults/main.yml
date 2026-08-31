@@ -1,16 +1,16 @@
 ---
 # Nix version to install
 # Releases: https://releases.nixos.org/?prefix=nix/
-nix_install_version: "2.33.3"
+nix_install_version: "2.35.2"
 
 # SHA256 checksums of the installer tarball, per architecture
 # Keys match ansible_facts['architecture'] values
 nix_install_checksums:
-  x86_64: "sha256:96c5035a63699a12301566fca7838bb1264c3b0894dc0f610101726753e52ac2"
-  aarch64: "sha256:15e3a7fca83b28170be0e6a1dff2c6645529f899c76e789575c8ce9b3251bb2d"
+  x86_64: "sha256:0c3960a9792331a22081c3c7a5d8465db9b17c50b3acdf18587fa4c6f2cb1158"
+  aarch64: "sha256:4d0302a2910f5eec1c33b8deef634f04899a75737e7001ec49908d003ae5efda"
 
 # Nixpkgs channel version (defaults to home_manager_nixpkgs_version for consistency)
-nix_install_nixpkgs_version: "{{ home_manager_nixpkgs_version | default('25.11') }}"
+nix_install_nixpkgs_version: "{{ home_manager_nixpkgs_version | default('26.05') }}"
 
 # Contents of /etc/nix/nix.conf
 nix_install_config: |
