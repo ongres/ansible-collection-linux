@@ -11,6 +11,16 @@
     purge: yes
   when: (apt_packages_desktop_remove_default + apt_packages_desktop_remove_extra) | length > 0
 
+- name: Reconcile packages whose pinned candidate apt sees as a downgrade
+  ansible.builtin.command:
+    cmd: >-
+      apt-get install --yes --allow-downgrades
+      {{ apt_packages_desktop_reconcile | map('quote') | join(' ') }}
+  register: _apt_packages_desktop_reconciled
+  changed_when: >-
+    _apt_packages_desktop_reconciled.stdout is not search('0 upgraded, 0 newly installed, 0 downgraded')
+  when: apt_packages_desktop_reconcile | length > 0
+
 - name: Upgrade all packages
   ansible.builtin.apt:
     upgrade: dist

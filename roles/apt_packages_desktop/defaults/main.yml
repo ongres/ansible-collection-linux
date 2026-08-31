@@ -15,3 +15,19 @@ apt_packages_desktop_remove_default:
 
 # Additional packages to remove on desktops (user-defined)
 apt_packages_desktop_remove_extra: []
+
+# Packages to move onto their pinned candidate before the bulk upgrade,
+# even when apt considers that a downgrade.
+#
+# This exists because of epochs. Ubuntu ships firefox and thunderbird as
+# transitional packages that install the snap, and gives them a high
+# epoch (1: and 2:) so they outrank anything else. A real vendor deb
+# carries a lower epoch or none, so switching to it is a *downgrade* in
+# apt's arithmetic despite being an upgrade in fact — and `apt-get
+# dist-upgrade -y` aborts the entire transaction rather than downgrade.
+#
+# Reconciling these names first, with --allow-downgrades scoped to them
+# alone, lets the upgrade proceed. Once installed from the pinned
+# origin the task is a no-op, and the flag never applies to anything
+# else on the system
+apt_packages_desktop_reconcile: []
