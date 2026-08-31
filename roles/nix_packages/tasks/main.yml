@@ -1,0 +1,68 @@
+---
+- name: Check required variables
+  ansible.builtin.assert:
+    that:
+      - nix_packages_user | length > 0
+    fail_msg: >-
+      nix_packages_user must name the user whose Nix profile the packages
+      are installed into; Nix profiles are per-user and there is no
+      system-wide equivalent
+
+- name: Manage the Nix profile
+  when: nix_packages | length > 0
+  block:
+    - name: Ensure remote_tmp exists for {{ nix_packages_user }}
+      ansible.builtin.file:
+        path: "/tmp/.ansible-{{ nix_packages_user }}/tmp"
+        state: directory
+        owner: "{{ nix_packages_user }}"
+        mode: "0700"
+
+    # nix-env rather than `nix profile`, deliberately. The nix_install
+    # role configures a channel, and `nix profile install nixpkgs#pkg`
+    # resolves nixpkgs through the flake registry — which points at
+    # nixos-unstable, not the pinned channel. nix-env -iA resolves
+    # against the channel, so a package here matches the rest of the
+    # system
+    - name: List packages already in the profile
+      ansible.builtin.shell:
+        cmd: . /etc/profile.d/nix.sh && exec nix-env --query --installed --json
+      become: true
+      become_user: "{{ nix_packages_user }}"
+      register: _nix_packages_installed
+      changed_when: false
+      failed_when: false
+
+    - name: Determine which packages are missing
+      ansible.builtin.set_fact:
+        _nix_packages_missing: >-
+          {{ nix_packages | reject('in', _nix_packages_present) | list }}
+      vars:
+        _nix_packages_present: >-
+          {{ (_nix_packages_installed.stdout | from_json).values()
+             | map(attribute='pname') | list
+             if _nix_packages_installed.stdout | default('') is search('{')
+             else [] }}
+
+    - name: Install missing packages
+      ansible.builtin.shell:
+        cmd: . /etc/profile.d/nix.sh && exec nix-env --install --attr nixpkgs.{{ item }}
+      become: true
+      become_user: "{{ nix_packages_user }}"
+      loop: "{{ _nix_packages_missing }}"
+      changed_when: true
+
+    # Off by default: the profile is the user's own space, and removing
+    # what they installed by hand would be a surprise
+    - name: Remove packages that are no longer declared
+      ansible.builtin.shell:
+        cmd: . /etc/profile.d/nix.sh && exec nix-env --uninstall {{ item | quote }}
+      become: true
+      become_user: "{{ nix_packages_user }}"
+      loop: >-
+        {{ (_nix_packages_installed.stdout | from_json).values()
+           | map(attribute='pname') | reject('in', nix_packages) | list
+           if (nix_packages_prune | bool
+               and _nix_packages_installed.stdout | default('') is search('{'))
+           else [] }}
+      changed_when: true

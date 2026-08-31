@@ -1,0 +1,14 @@
+---
+# User whose Nix profile the packages are installed into. Nix profiles
+# are per-user by design, so there is no system-wide option here
+nix_packages_user: ""
+
+# Packages to install, as nixpkgs attribute names without the channel
+# prefix — "k9s", not "nixpkgs.k9s". Names are resolved against the
+# channel nix_install configured
+nix_packages: []
+
+# Remove packages from the profile that are not in the list above.
+# Off by default: a Nix profile is the user's own space, and silently
+# uninstalling things they added by hand would be rude
+nix_packages_prune: false
