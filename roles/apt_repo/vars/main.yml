@@ -59,3 +59,100 @@ apt_repos_catalog:
       Components: main
       Architectures: {{ ansible_facts['architecture'] | regex_replace('x86_64', 'amd64') }}
       Signed-By: /etc/apt/keyrings/zabbly.asc
+
+  # All keys below are ASCII-armored and stored at .asc paths, which apt
+  # accepts directly; none need dearmoring.
+
+  mozilla:
+    gpg_key_url: "https://packages.mozilla.org/apt/repo-signing-key.gpg"
+    gpg_keyring_path: "/etc/apt/keyrings/packages.mozilla.org.asc"
+    dearmor: false
+    repo: >-
+      deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc]
+      https://packages.mozilla.org/apt mozilla main
+    # Ubuntu ships firefox as a transitional package that installs the
+    # snap. Without this pin apt prefers it on version order and the
+    # snap comes back on the next upgrade. This repository publishes
+    # Firefox variants and mozillavpn only — Thunderbird is not here,
+    # see the mozillateam entry below
+    pin: |
+      Package: firefox*
+      Pin: origin packages.mozilla.org
+      Pin-Priority: 1000
+
+  vscode:
+    gpg_key_url: "https://packages.microsoft.com/keys/microsoft.asc"
+    gpg_keyring_path: "/etc/apt/keyrings/microsoft.asc"
+    dearmor: false
+    repo: >-
+      deb [arch={{ ansible_facts['architecture'] | regex_replace('x86_64', 'amd64') }}
+      signed-by=/etc/apt/keyrings/microsoft.asc]
+      https://packages.microsoft.com/repos/code stable main
+
+  azure-cli:
+    gpg_key_url: "https://packages.microsoft.com/keys/microsoft.asc"
+    gpg_keyring_path: "/etc/apt/keyrings/microsoft.asc"
+    dearmor: false
+    repo: >-
+      deb [arch={{ ansible_facts['architecture'] | regex_replace('x86_64', 'amd64') }}
+      signed-by=/etc/apt/keyrings/microsoft.asc]
+      https://packages.microsoft.com/repos/azure-cli/
+      {{ ansible_facts['distribution_release'] }} main
+
+  google-chrome:
+    gpg_key_url: "https://dl.google.com/linux/linux_signing_key.pub"
+    gpg_keyring_path: "/etc/apt/keyrings/google-chrome.asc"
+    dearmor: false
+    repo: >-
+      deb [arch={{ ansible_facts['architecture'] | regex_replace('x86_64', 'amd64') }}
+      signed-by=/etc/apt/keyrings/google-chrome.asc]
+      https://dl.google.com/linux/chrome/deb/ stable main
+
+  google-cloud-cli:
+    gpg_key_url: "https://packages.cloud.google.com/apt/doc/apt-key.gpg"
+    gpg_keyring_path: "/etc/apt/keyrings/google-cloud.asc"
+    dearmor: false
+    repo: >-
+      deb [signed-by=/etc/apt/keyrings/google-cloud.asc]
+      https://packages.cloud.google.com/apt cloud-sdk main
+
+  docker:
+    gpg_key_url: "https://download.docker.com/linux/ubuntu/gpg"
+    gpg_keyring_path: "/etc/apt/keyrings/docker.asc"
+    dearmor: false
+    repo: >-
+      deb [arch={{ ansible_facts['architecture'] | regex_replace('x86_64', 'amd64') }}
+      signed-by=/etc/apt/keyrings/docker.asc]
+      https://download.docker.com/linux/ubuntu
+      {{ ansible_facts['distribution_release'] }} stable
+
+  kubernetes:
+    gpg_key_url: >-
+      https://pkgs.k8s.io/core:/stable:/{{ kubernetes_apt_version | default('v1.34') }}/deb/Release.key
+    gpg_keyring_path: "/etc/apt/keyrings/kubernetes.asc"
+    dearmor: false
+    repo: >-
+      deb [signed-by=/etc/apt/keyrings/kubernetes.asc]
+      https://pkgs.k8s.io/core:/stable:/{{ kubernetes_apt_version | default('v1.34') }}/deb/ /
+
+  # Thunderbird as a real .deb. Mozilla's own APT repository publishes
+  # Firefox variants only, so the Ubuntu Mozilla Team PPA is the route
+  # to a Thunderbird that is not a snap. It also carries Firefox; the
+  # pin here is limited to Thunderbird so that Firefox still comes from
+  # Mozilla directly
+  mozillateam:
+    # The team's current rsa4096 key. Its predecessor is rsa1024, which
+    # apt on recent Ubuntu rejects outright as too weak, so fetching the
+    # older fingerprint yields a repository apt refuses to use
+    gpg_key_url: >-
+      https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xAEBDF4819BE21867
+    gpg_keyring_path: "/etc/apt/keyrings/mozillateam.asc"
+    dearmor: false
+    repo: >-
+      deb [signed-by=/etc/apt/keyrings/mozillateam.asc]
+      https://ppa.launchpadcontent.net/mozillateam/ppa/ubuntu
+      {{ ansible_facts['distribution_release'] }} main
+    pin: |
+      Package: thunderbird*
+      Pin: release o=LP-PPA-mozillateam
+      Pin-Priority: 1000

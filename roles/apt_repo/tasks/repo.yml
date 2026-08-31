@@ -17,6 +17,19 @@
     creates: "{{ _repo.gpg_keyring_path }}"
   when: _repo.dearmor | bool
 
+# A repository whose packages share a name with the distribution's own
+# needs a pin, or apt picks by version order and the distribution wins.
+# Written before the source is added, so the very first cache update
+# already resolves to the right origin
+- name: "{{ _repo.name }} | Pin package origin"
+  ansible.builtin.copy:
+    content: "{{ _repo.pin }}"
+    dest: "/etc/apt/preferences.d/{{ _repo.name }}.pref"
+    owner: root
+    group: root
+    mode: "0644"
+  when: _repo.pin is defined
+
 - name: "{{ _repo.name }} | Add DEB822 source"
   ansible.builtin.copy:
     content: "{{ _repo.sources }}"
