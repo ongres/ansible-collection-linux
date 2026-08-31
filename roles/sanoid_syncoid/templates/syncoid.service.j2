@@ -8,6 +8,13 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 # Skip silently (not a failure) when the target is unreachable, e.g. a
-# laptop away from any network path to the storage server
-ExecCondition=/bin/sh -c 'ssh {{ ssh_opts }} -i {{ sanoid_syncoid_ssh_key }} {{ target_host }} true'
+# laptop away from any network path to the storage server.
+#
+# The `|| exit 1` is load-bearing. systemd reads an ExecCondition exit
+# of 1-254 as "condition not met, skip the unit quietly", but treats
+# 255 as an outright failure -- and ssh returns 255 for every error of
+# its own, including an unreachable host. Without the rewrite the unit
+# fails rather than skipping, which on a roaming laptop means a failed
+# service every time the timer fires away from home
+ExecCondition=/bin/sh -c 'ssh {{ ssh_opts }} -i {{ sanoid_syncoid_ssh_key }} {{ target_host }} true || exit 1'
 ExecStart=/usr/sbin/syncoid {{ sanoid_syncoid_push_args }} --sshkey {{ sanoid_syncoid_ssh_key }} {% for opt in sanoid_syncoid_ssh_options %}--sshoption={{ opt }} {% endfor %}{% if item.value.recursive | default(false) %}--recursive {% endif %}{% if item.value.send_options | default('') | length > 0 %}--sendoptions={{ item.value.send_options }} {% endif %}{% if item.value.recv_options | default('') | length > 0 %}--recvoptions={{ item.value.recv_options }} {% endif %}{{ item.value.source }} {{ item.value.target }}
