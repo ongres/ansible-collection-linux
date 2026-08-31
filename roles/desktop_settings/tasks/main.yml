@@ -1,0 +1,137 @@
+---
+- name: Check required variables
+  ansible.builtin.assert:
+    that:
+      - desktop_settings_user | length > 0
+    fail_msg: >-
+      desktop_settings_user must name the user whose session these
+      settings apply to; dconf is per-user
+
+- name: Look up {{ desktop_settings_user }}
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ desktop_settings_user }}"
+
+# gsettings talks to dconf over the session bus. Under Ansible there is
+# no session, so it needs the user's own bus address; without this the
+# writes go nowhere and the task still reports success.
+#
+# Read-then-write rather than write-always, so the role is idempotent.
+# `gsettings set` gives no indication of whether it changed anything, so
+# a bare set would report "changed" on every run forever
+- name: Read current GNOME settings
+  ansible.builtin.command:
+    cmd: "gsettings get {{ item.schema }} {{ item.key }}"
+  become: true
+  become_user: "{{ desktop_settings_user }}"
+  environment: &desktop_settings_bus
+    DBUS_SESSION_BUS_ADDRESS: >-
+      unix:path=/run/user/{{ ansible_facts.getent_passwd[desktop_settings_user][1] }}/bus
+  loop: "{{ desktop_settings_gsettings }}"
+  loop_control:
+    label: "{{ item.schema }} {{ item.key }}"
+  register: _desktop_settings_current
+  changed_when: false
+  failed_when: false
+
+- name: Apply GNOME settings that differ
+  ansible.builtin.command:
+    cmd: >-
+      gsettings set {{ item.item.schema }} {{ item.item.key }} {{ item.item.value }}
+  become: true
+  become_user: "{{ desktop_settings_user }}"
+  environment: *desktop_settings_bus
+  loop: "{{ _desktop_settings_current.results }}"
+  loop_control:
+    label: "{{ item.item.schema }} {{ item.item.key }}"
+  when: (item.stdout | default('') | trim) != (item.item.value | trim)
+  changed_when: true
+
+- name: Read current GNOME keybindings
+  ansible.builtin.command:
+    cmd: "gsettings get {{ item.schema }} {{ item.key }}"
+  become: true
+  become_user: "{{ desktop_settings_user }}"
+  environment: *desktop_settings_bus
+  loop: "{{ desktop_settings_clear_keybindings }}"
+  loop_control:
+    label: "{{ item.schema }} {{ item.key }}"
+  register: _desktop_settings_bindings
+  changed_when: false
+  failed_when: false
+
+# An empty list reads back as "@as []" — the GVariant type annotation —
+# but is written as "[]", so both spellings count as already cleared
+- name: Clear GNOME keybindings that are still set
+  ansible.builtin.command:
+    cmd: "gsettings set {{ item.item.schema }} {{ item.item.key }} []"
+  become: true
+  become_user: "{{ desktop_settings_user }}"
+  environment: *desktop_settings_bus
+  loop: "{{ _desktop_settings_bindings.results }}"
+  loop_control:
+    label: "{{ item.item.schema }} {{ item.item.key }}"
+  when: (item.stdout | default('') | trim) not in ['[]', '@as []']
+  changed_when: true
+
+- name: Remove unwanted snaps
+  when: desktop_settings_remove_snaps | length > 0
+  block:
+    - name: List installed snaps
+      ansible.builtin.command:
+        cmd: snap list
+      register: _desktop_settings_snaps
+      changed_when: false
+      failed_when: false
+
+    - name: Remove them
+      ansible.builtin.command:
+        cmd: "snap remove --purge {{ item }}"
+      loop: "{{ desktop_settings_remove_snaps }}"
+      when: _desktop_settings_snaps.stdout is search('(?m)^' ~ item ~ '\\s')
+      changed_when: true
+
+- name: Set the default editor
+  community.general.alternatives:
+    name: editor
+    path: "{{ desktop_settings_default_editor }}"
+  when: desktop_settings_default_editor | length > 0
+
+- name: Allow ImageMagick to handle PDFs
+  ansible.builtin.replace:
+    path: "{{ item }}"
+    regexp: '(<policy domain="coder" rights=")none("[^>]*pattern="PDF")'
+    replace: '\1read|write\2'
+  loop:
+    - /etc/ImageMagick-6/policy.xml
+    - /etc/ImageMagick-7/policy.xml
+  failed_when: false
+  when: desktop_settings_imagemagick_pdf | bool
+
+- name: Remove unwanted XDG directories
+  when: desktop_settings_remove_xdg_dirs | length > 0
+  block:
+    # Removing the directories alone is not enough: GNOME recreates any
+    # still named in user-dirs.dirs at the next login
+    - name: Stop XDG from recreating them
+      ansible.builtin.lineinfile:
+        path: "{{ _home }}/.config/user-dirs.dirs"
+        regexp: '^XDG_{{ item | upper }}_DIR='
+        line: 'XDG_{{ item | upper }}_DIR="$HOME/"'
+        create: true
+        owner: "{{ desktop_settings_user }}"
+        group: "{{ desktop_settings_user }}"
+        mode: "0644"
+      loop: "{{ desktop_settings_remove_xdg_dirs }}"
+      vars:
+        _home: "{{ ansible_facts.getent_passwd[desktop_settings_user][4] }}"
+
+    - name: Remove the directories if empty
+      ansible.builtin.command:
+        cmd: >-
+          rmdir --ignore-fail-on-non-empty
+          {{ ansible_facts.getent_passwd[desktop_settings_user][4] }}/{{ item }}
+      loop: "{{ desktop_settings_remove_xdg_dirs }}"
+      register: _desktop_settings_rmdir
+      changed_when: _desktop_settings_rmdir.rc == 0
+      failed_when: false

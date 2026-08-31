@@ -1,0 +1,36 @@
+---
+# User whose GNOME session the settings apply to. dconf is per-user, so
+# these cannot be set system-wide without overrides
+desktop_settings_user: ""
+
+# GNOME settings, as a list of {schema, key, value}. Values are passed
+# to gsettings verbatim, so strings need their own quoting and booleans
+# are the bare words true/false
+desktop_settings_gsettings: []
+
+# Keybindings to clear, as a list of {schema, key}. Separate from the
+# above because an empty binding is written as the literal "[]" and is
+# easy to get wrong inline
+desktop_settings_clear_keybindings: []
+
+# Make vim the default editor through update-alternatives
+desktop_settings_default_editor: ""
+
+# Allow ImageMagick to read and write PDFs. Only relevant to
+# ImageMagick *6*, whose Ubuntu policy.xml forbids the PDF coder
+# outright so that `convert foo.pdf` fails with a vague "not authorized"
+# error. ImageMagick 7 ships no such rule — its restrictive examples are
+# commented out — so leave this off on 7 and the role will do nothing
+desktop_settings_imagemagick_pdf: false
+
+# Empty XDG directories to remove from the home directory. GNOME
+# recreates any that are still referenced by user-dirs.dirs, so the
+# role rewrites that file too
+desktop_settings_remove_xdg_dirs: []
+
+# Snaps to remove. --purge is used deliberately: a plain `snap remove`
+# first saves a snapshot of the snap's user data under
+# /var/lib/snapd/snapshots, which is exactly the clutter being removed.
+# Best done before the application is ever launched, so there is no
+# profile under ~/snap to strand
+desktop_settings_remove_snaps: []
