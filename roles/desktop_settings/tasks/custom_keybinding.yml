@@ -1,0 +1,40 @@
+---
+# One shortcut: three fields written through the relocatable schema at
+# this shortcut's own dconf path. Read first, as elsewhere in this role,
+# because `gsettings set` never reports whether it changed anything
+- name: Read current values for shortcut {{ binding_index }}
+  ansible.builtin.command:
+    cmd: >-
+      gsettings get
+      org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:{{ _desktop_settings_ck_base }}custom{{ binding_index }}/
+      {{ item }}
+  become: true
+  become_user: "{{ desktop_settings_user }}"
+  environment: &desktop_settings_ck_bus
+    DBUS_SESSION_BUS_ADDRESS: >-
+      unix:path=/run/user/{{ ansible_facts.getent_passwd[desktop_settings_user][1] }}/bus
+  loop: [name, command, binding]
+  register: _desktop_settings_ck_current
+  changed_when: false
+  failed_when: false
+
+- name: Set values that differ for shortcut {{ binding_index }}
+  ansible.builtin.command:
+    cmd: >-
+      gsettings set
+      org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:{{ _desktop_settings_ck_base }}custom{{ binding_index }}/
+      {{ item.item }} {{ _wanted[item.item] | quote }}
+  become: true
+  become_user: "{{ desktop_settings_user }}"
+  environment: *desktop_settings_ck_bus
+  vars:
+    _wanted:
+      name: "{{ binding.name }}"
+      command: "{{ binding.command }}"
+      binding: "{{ binding.binding }}"
+  loop: "{{ _desktop_settings_ck_current.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  # gsettings returns strings quoted; compare on the bare value
+  when: (item.stdout | default('') | trim | trim("'")) != _wanted[item.item]
+  changed_when: true

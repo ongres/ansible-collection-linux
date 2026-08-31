@@ -44,7 +44,13 @@
   loop: "{{ _desktop_settings_current.results }}"
   loop_control:
     label: "{{ item.item.schema }} {{ item.item.key }}"
-  when: (item.stdout | default('') | trim) != (item.item.value | trim)
+  # gsettings prints a GVariant type annotation for numeric and empty
+  # types ("uint32 300", "@as []") that `set` neither needs nor accepts
+  # back, so it is stripped before comparing
+  when: >-
+    (item.stdout | default('') | trim
+      | regex_replace('^(uint32|int32|uint64|int64|byte|double) ', ''))
+    != (item.item.value | trim)
   changed_when: true
 
 - name: Read current GNOME keybindings
@@ -73,6 +79,87 @@
     label: "{{ item.item.schema }} {{ item.item.key }}"
   when: (item.stdout | default('') | trim) not in ['[]', '@as []']
   changed_when: true
+
+# GNOME stores custom shortcuts in two halves: an array of dconf paths
+# in one key, and each shortcut's name, command and binding under its
+# own path through a relocatable schema. Both halves must agree, so the
+# array is written from the same list that defines the shortcuts
+- name: Read the registered custom shortcut paths
+  ansible.builtin.command:
+    cmd: >-
+      gsettings get org.gnome.settings-daemon.plugins.media-keys
+      custom-keybindings
+  become: true
+  become_user: "{{ desktop_settings_user }}"
+  environment: *desktop_settings_bus
+  register: _desktop_settings_ck_registered
+  when: desktop_settings_custom_keybindings | length > 0
+  changed_when: false
+  failed_when: false
+
+- name: Register the custom shortcut paths
+  ansible.builtin.command:
+    cmd: >-
+      gsettings set org.gnome.settings-daemon.plugins.media-keys
+      custom-keybindings "{{ _desktop_settings_ck_paths }}"
+  become: true
+  become_user: "{{ desktop_settings_user }}"
+  environment: *desktop_settings_bus
+  when:
+    - desktop_settings_custom_keybindings | length > 0
+    - (_desktop_settings_ck_registered.stdout | default('') | trim)
+      != (_desktop_settings_ck_paths | trim)
+  changed_when: true
+
+- name: Define each custom shortcut
+  ansible.builtin.include_tasks: custom_keybinding.yml
+  loop: "{{ desktop_settings_custom_keybindings }}"
+  loop_control:
+    loop_var: binding
+    index_var: binding_index
+    label: "{{ binding.name }}"
+
+# /etc/default/keyboard directly, not localectl. localectl reaches
+# systemd-localed over D-Bus, and the operation is polkit-protected in a
+# way that denies a session-less root — an Ansible run over SSH gets
+# "Access denied". This file is what localed reads and writes on Debian
+# and Ubuntu anyway, and /etc/vconsole.conf is a symlink to it, so
+# writing it directly is both sufficient and automatable
+- name: Configure the system keyboard layout
+  ansible.builtin.lineinfile:
+    path: /etc/default/keyboard
+    regexp: "^{{ item.key }}="
+    line: '{{ item.key }}="{{ item.value }}"'
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - { key: XKBLAYOUT, value: "{{ desktop_settings_keyboard_layout }}" }
+    - { key: XKBVARIANT, value: "{{ desktop_settings_keyboard_variant }}" }
+    - { key: XKBMODEL, value: "{{ desktop_settings_keyboard_model }}" }
+    - { key: XKBOPTIONS, value: "{{ desktop_settings_keyboard_options }}" }
+  loop_control:
+    label: "{{ item.key }}={{ item.value }}"
+  when: desktop_settings_keyboard_layout | length > 0
+  register: _desktop_settings_keyboard
+
+# Applies to the console immediately; a graphical session picks it up at
+# the next login rather than mid-session
+- name: Apply the console keymap
+  ansible.builtin.command:
+    cmd: setupcon --save --force
+  when: _desktop_settings_keyboard.changed | default(false)
+  changed_when: true
+  failed_when: false
+
+- name: Disable unwanted units
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: false
+    state: stopped
+  loop: "{{ desktop_settings_disable_units }}"
+  failed_when: false
 
 - name: Remove unwanted snaps
   when: desktop_settings_remove_snaps | length > 0

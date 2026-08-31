@@ -8,6 +8,12 @@ desktop_settings_user: ""
 # are the bare words true/false
 desktop_settings_gsettings: []
 
+# Custom shortcuts, as a list of {name, command, binding}. GNOME stores
+# these awkwardly: an array of dconf paths in one key, with the name,
+# command and binding living under each path via a relocatable schema.
+# The role handles that, so an entry is just the three obvious fields
+desktop_settings_custom_keybindings: []
+
 # Keybindings to clear, as a list of {schema, key}. Separate from the
 # above because an empty binding is written as the literal "[]" and is
 # easy to get wrong inline
@@ -27,6 +33,28 @@ desktop_settings_imagemagick_pdf: false
 # recreates any that are still referenced by user-dirs.dirs, so the
 # role rewrites that file too
 desktop_settings_remove_xdg_dirs: []
+
+# System keyboard layout, written through localectl. System-wide rather
+# than per-user on purpose: it also applies to the greeter and the
+# console, and a GNOME session with no explicit input source inherits
+# it, so one setting covers every place text is typed. Empty = leave
+# alone.
+#
+# For a keyboard used for both code and accented languages, the variant
+# matters more than the layout: "intl" makes ' and " dead keys, which
+# fights constantly with writing code, whereas "altgr-intl" puts the
+# dead keys behind AltGr and leaves the quote characters literal
+desktop_settings_keyboard_layout: ""
+desktop_settings_keyboard_variant: ""
+desktop_settings_keyboard_model: pc105
+desktop_settings_keyboard_options: ""
+
+# Systemd units to disable. Useful for boot-time work a desktop does
+# not need: NetworkManager-wait-online, for instance, blocks boot until
+# the network is up, which on a laptop means waiting out a timeout every
+# time it starts somewhere with no known network. Check what wants
+# network-online.target before disabling that one
+desktop_settings_disable_units: []
 
 # Snaps to remove. --purge is used deliberately: a plain `snap remove`
 # first saves a snapshot of the snap's user data under

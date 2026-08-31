@@ -1,0 +1,12 @@
+---
+_desktop_settings_ck_base: /org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/
+
+# The paths array GNOME expects, built from the same list that defines
+# the shortcuts so the two halves cannot drift apart. Written as an
+# explicit loop rather than a regex_replace over range(): backreference
+# escaping inside a folded YAML scalar is ambiguous enough to get wrong
+# silently, and a wrong path here leaves the shortcut registered at one
+# location and defined at another, so it simply does not fire
+_desktop_settings_ck_paths: >-
+  [{% for i in range(desktop_settings_custom_keybindings | length) %}'{{
+  _desktop_settings_ck_base }}custom{{ i }}/'{{ ", " if not loop.last else "" }}{% endfor %}]
