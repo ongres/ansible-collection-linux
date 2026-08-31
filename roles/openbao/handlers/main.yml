@@ -7,3 +7,10 @@
   ansible.builtin.systemd:
     name: openbao
     state: restarted
+
+# SIGHUP. Applies certificate, log-level and audit-device changes WITHOUT
+# re-sealing; a listener or storage change needs the restart above.
+- name: Reload openbao
+  ansible.builtin.systemd:
+    name: openbao
+    state: reloaded

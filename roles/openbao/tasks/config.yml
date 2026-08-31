@@ -94,7 +94,13 @@
     owner: "{{ openbao_user }}"
     group: "{{ openbao_group }}"
     mode: "0640"
-  notify: Restart openbao
+  # A restart RE-SEALS a Shamir store, so a config change normally costs three
+  # shard-holders. SIGHUP applies the subset OpenBao can swap in place --
+  # certificates, log level and audit devices -- and nothing else, so
+  # openbao_config_apply=reload is correct only when the diff is inside that set.
+  # It defaults to restart because guessing wrong the other way leaves the
+  # process running config it never read.
+  notify: "{{ 'Reload openbao' if openbao_config_apply == 'reload' else 'Restart openbao' }}"
 
 # Nothing depends on this; it exists so that the first `bao` anyone types on the
 # host works instead of failing on a certificate name mismatch:

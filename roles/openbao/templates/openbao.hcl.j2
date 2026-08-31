@@ -35,5 +35,26 @@ listener "tcp" {
 }
 {% endif %}
 
+{% if openbao_audit_enabled %}
+
+# Audit. DECLARATIVE ONLY -- OpenBao 2.x refuses `bao audit enable` outright
+# ("cannot enable audit device via API; use declarative, config-based audit
+# device management instead"), because a file or socket device writes to a path
+# of its choosing and that is a system-operator decision, not an API-admin one.
+#
+# Applied on restart AND on SIGHUP, so adding this to a live Shamir-sealed store
+# does not have to cost an unseal ceremony -- see openbao_config_apply.
+#
+# Note what a broken audit device means: if EVERY enabled device fails to write,
+# OpenBao refuses requests rather than serving them unlogged. The logrotate
+# config uses copytruncate for exactly that reason.
+audit "file" "{{ openbao_audit_device_path }}" {
+  description = "Managed by ongres.linux.openbao"
+  options {
+    file_path = "{{ openbao_audit_path }}"
+  }
+}
+{% endif %}
+
 api_addr     = "{{ openbao_api_addr }}"
 cluster_addr = "{{ openbao_cluster_addr }}"

@@ -24,9 +24,12 @@
   ansible.builtin.import_tasks: install.yml
   tags: [openbao, install]
 
+# `audit` is in this list because the audit device is DECLARED in openbao.hcl --
+# OpenBao 2.x has no API to enable one -- so --tags audit has to be able to
+# rewrite the config, not just the rotation policy.
 - name: Configure
   ansible.builtin.import_tasks: config.yml
-  tags: [openbao, config]
+  tags: [openbao, config, audit]
 
 - name: Ensure the service is enabled and running
   ansible.builtin.systemd:
@@ -38,9 +41,12 @@
 
 # Handlers normally fire at the END of the play, which would run the restart
 # AFTER the report below and make it lie about the state the operator will find.
+# Also before audit.yml asserts the device is live: the reload that applies the
+# audit stanza is a handler, and a handler that has not fired yet would make that
+# assertion fail on a run that is in fact correct.
 - name: Apply any pending restart before reporting
   ansible.builtin.meta: flush_handlers
-  tags: [openbao, service]
+  tags: [openbao, service, audit]
 
 - name: Report whether the store is actually usable
   ansible.builtin.import_tasks: seal_state.yml

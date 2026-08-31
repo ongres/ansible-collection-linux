@@ -123,6 +123,8 @@ openbao_cli_tls_server_name: ""
 # (a rename would leave the device writing to an unlinked inode).
 openbao_audit_enabled: false
 openbao_audit_path: "{{ openbao_data_dir }}/audit.log"
+# The device's path within OpenBao -- what `bao audit list` shows as `file/`.
+openbao_audit_device_path: file
 openbao_audit_rotate_count: 14
 
 # --- ACL policies ---------------------------------------------------------------
@@ -205,6 +207,14 @@ openbao_backup_token_period: 768h
 openbao_backup_secret_token_name: ""
 # Renews the periodic token so it does not silently expire.
 openbao_backup_token_renew: false
+# How a configuration change reaches the running process. `restart` is correct
+# for anything OpenBao reads only at startup -- listeners, storage, api_addr --
+# and RE-SEALS a Shamir store, so it costs a threshold of shard-holders.
+# `reload` sends SIGHUP, which applies certificates, log level and audit devices
+# in place. Use it when the diff is confined to those; the wrong choice here is
+# silent, leaving a process running config it never read.
+openbao_config_apply: restart
+
 openbao_secret_cli: secret                 # resolved on the CONTROLLER's PATH
 # A token with read on sys/storage/raft/snapshot. Pass it at run time via the
 # secret interface; never commit it.
