@@ -29,3 +29,25 @@ nix_install_commands:
   - nix-channel --remove nixpkgs
   - nix-channel --add https://nixos.org/channels/nixos-{{ nix_install_nixpkgs_version }} nixpkgs
   - nix-channel --update
+
+# Materialize the nix-daemon systemd units as real files under
+# /etc/systemd/system instead of the symlinks into /nix that the
+# upstream installer creates.
+#
+# This matters whenever /nix is a filesystem of its own that mounts
+# late — a separate ZFS dataset, an LVM volume, anything not on the root
+# filesystem. systemd reads unit files very early, before those mounts
+# happen, so the symlinks are dangling at that moment and the units are
+# recorded as "not found"; the enabled socket then never starts and Nix
+# is unusable until someone runs `systemctl daemon-reload` by hand,
+# after every boot. Real files load regardless of what is mounted, and
+# the ordering below keeps the daemon from starting before its store
+nix_install_materialize_units: true
+
+# Units the daemon must not start before. RequiresMountsFor covers a
+# /nix with a real mount unit; the ZFS ordering covers a /nix on a
+# dataset, where no .mount unit exists at boot. Both are harmless when
+# they do not apply
+nix_install_unit_after: |-
+  RequiresMountsFor=/nix
+  After=zfs-mount.service

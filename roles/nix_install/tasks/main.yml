@@ -15,3 +15,70 @@
     installer_checksum: "{{ nix_install_checksums[ansible_facts['architecture']] }}"
     config: "{{ nix_install_config }}"
     nix_commands: "{{ nix_install_commands }}"
+
+- name: Materialize the nix-daemon units outside /nix
+  when: nix_install_materialize_units | bool
+  block:
+    - name: Locate the installed nix-daemon units
+      ansible.builtin.stat:
+        path: "/nix/var/nix/profiles/default/lib/systemd/system/{{ item }}"
+        follow: true
+      register: _nix_install_units
+      loop:
+        - nix-daemon.service
+        - nix-daemon.socket
+
+    # copy with remote_src, replacing the installer's symlink with a
+    # real file that systemd can read before /nix is mounted
+    - name: Copy the units into /etc/systemd/system
+      ansible.builtin.copy:
+        src: "{{ item.stat.path }}"
+        dest: "/etc/systemd/system/{{ item.item }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0644"
+        force: true
+      loop: "{{ _nix_install_units.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.stat.exists
+      register: _nix_install_units_copied
+
+    - name: Create drop-in directories
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ item }}.d"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - nix-daemon.service
+        - nix-daemon.socket
+
+    - name: Order the daemon after its store is available
+      ansible.builtin.copy:
+        content: |
+          # Managed by Ansible: keep nix-daemon from starting before the
+          # filesystem holding /nix is mounted
+          [Unit]
+          {{ nix_install_unit_after }}
+        dest: "/etc/systemd/system/{{ item }}.d/10-nix-store.conf"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - nix-daemon.service
+        - nix-daemon.socket
+      register: _nix_install_dropins
+
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: _nix_install_units_copied.changed or _nix_install_dropins.changed
+
+    - name: Enable and start the nix-daemon socket
+      ansible.builtin.systemd:
+        name: nix-daemon.socket
+        enabled: true
+        state: started
