@@ -1,0 +1,10 @@
+---
+# User whose pipx installation the applications go into. pipx is
+# per-user by design, and a system-wide install would defeat the point
+pipx_packages_user: ""
+
+# Python applications to install, one isolated virtualenv each. This is
+# the right mechanism for vendor CLIs published only to PyPI — several
+# cloud vendors ship an installer script that builds a virtualenv by
+# hand, which is precisely what pipx does properly
+pipx_packages: []

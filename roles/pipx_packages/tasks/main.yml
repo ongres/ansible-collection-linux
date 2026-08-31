@@ -1,0 +1,38 @@
+---
+- name: Check required variables
+  ansible.builtin.assert:
+    that:
+      - pipx_packages_user | length > 0
+    fail_msg: pipx_packages_user must name the user pipx installs for
+
+- name: Install Python applications with pipx
+  when: pipx_packages | length > 0
+  block:
+    - name: Install pipx
+      ansible.builtin.apt:
+        name: pipx
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Ensure remote_tmp exists for {{ pipx_packages_user }}
+      ansible.builtin.file:
+        path: "/tmp/.ansible-{{ pipx_packages_user }}/tmp"
+        state: directory
+        owner: "{{ pipx_packages_user }}"
+        mode: "0700"
+
+    - name: Install the applications
+      community.general.pipx:
+        name: "{{ item }}"
+        state: present
+      become: true
+      become_user: "{{ pipx_packages_user }}"
+      loop: "{{ pipx_packages }}"
+
+# Deliberately no `pipx ensurepath` here. Ubuntu's default ~/.profile
+# already adds ~/.local/bin when it exists, and beyond that a user's
+# PATH belongs to their dotfiles rather than to a package-installation
+# role — `pipx ensurepath` edits shell rc files, which would fight
+# whatever manages them (chezmoi, in our case). Users of a shell that
+# does not read ~/.profile, such as zsh, should add it there.
