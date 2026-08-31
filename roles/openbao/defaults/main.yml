@@ -164,6 +164,26 @@ openbao_oidc_console_url: ""
 # failure message so the two are named consistently.
 openbao_oidc_app_name: ""
 openbao_oidc_default_role: admin
+# Extra scopes to request alongside `openid`, which OpenBao always sends.
+#
+# NOT optional given `user_claim: email`. Google puts the `email` claim in the ID
+# token only when the `email` scope was requested, so without this the login
+# completes at Google, comes back, and OpenBao rejects it with
+#   claim "email" not found in token
+# -- a message that reads like a role misconfiguration rather than a missing
+# scope. `profile` is here so the identity alias carries a name as well.
+openbao_oidc_scopes:
+  - email
+  - profile
+# Whether the UI's login page offers this method at all. Mounts default to
+# `hidden`, and a hidden OIDC mount is invisible: the login page reads
+# `sys/internal/ui/mounts` UNAUTHENTICATED, gets an empty list, and shows the
+# token field with no way to reach Google. Everything server-side can be correct
+# and the browser still has no button. `unauth` puts it in that listing.
+#
+# It publishes only the mount's path and type to anyone who can reach :443 --
+# which is already implied by the redirect URI on a public login page.
+openbao_oidc_listing_visibility: unauth
 openbao_oidc_token_ttl: 8h
 openbao_oidc_token_max_ttl: 24h
 # [{name, policies: [], emails: [] (optional allow-list), ttl, max_ttl}]

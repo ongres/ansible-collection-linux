@@ -123,6 +123,34 @@
     - "'path is already in use' not in (_bao_oidc_enable.stderr | default(''))"
   no_log: true
 
+# Without this the method is mounted, correct, and INVISIBLE. The UI login page
+# builds its list of methods from `sys/internal/ui/mounts`, which it reads
+# unauthenticated; mounts are `hidden` by default, so that list comes back empty
+# and the page offers only a token field. Nothing in `bao auth list`, the role,
+# or `auth_url` hints at it -- the symptom is a browser landing on
+# /ui/vault/auth?with=token with no Google button, which reads like the OIDC
+# config never applied.
+- name: Read the mount's current listing visibility
+  ansible.builtin.command:
+    cmd: "{{ openbao_install_dir }}/bao read -field=listing_visibility sys/auth/{{ openbao_oidc_path }}/tune"
+  environment: *oidc_env
+  register: _bao_oidc_tune
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  no_log: true
+
+- name: Advertise the method on the UI login page
+  ansible.builtin.command:
+    cmd: >-
+      {{ openbao_install_dir }}/bao auth tune
+      -listing-visibility={{ openbao_oidc_listing_visibility }}
+      {{ openbao_oidc_path }}/
+  environment: *oidc_env
+  when: _bao_oidc_tune.stdout | default('') | trim != openbao_oidc_listing_visibility
+  changed_when: true
+  no_log: true
+
 - name: Configure the provider
   ansible.builtin.command:
     argv:
@@ -157,6 +185,7 @@
       {{ {
            'role_type': 'oidc',
            'user_claim': 'email',
+           'oidc_scopes': openbao_oidc_scopes,
            'bound_claims': ({'hd': openbao_oidc_bound_domain}
              | combine({'email': item.emails} if item.emails | default([]) | length > 0 else {})),
            'allowed_redirect_uris': openbao_oidc_redirect_uris,
