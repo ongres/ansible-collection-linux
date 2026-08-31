@@ -1,0 +1,110 @@
+---
+- name: Install restic
+  ansible.builtin.apt:
+    name: restic
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: restic_backup_jobs | length > 0
+
+- name: Configure restic backup jobs
+  when: restic_backup_jobs | length > 0
+  block:
+    - name: Create the restic configuration directory
+      ansible.builtin.file:
+        path: "{{ restic_backup_config_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Deploy repository encryption passwords
+      ansible.builtin.copy:
+        content: "{{ item.value.password }}\n"
+        dest: "{{ restic_backup_config_dir }}/{{ item.key }}.password"
+        owner: root
+        group: root
+        mode: "0400"
+      loop: "{{ restic_backup_jobs | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      no_log: true
+
+    - name: Deploy job environments
+      ansible.builtin.template:
+        src: restic.env.j2
+        dest: "{{ restic_backup_config_dir }}/{{ item.key }}.env"
+        owner: root
+        group: root
+        mode: "0400"
+      loop: "{{ restic_backup_jobs | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      no_log: true
+
+    # `restic cat config` is the cheapest call that proves the
+    # repository exists *and* that both passwords are right
+    - name: Check whether the repositories are initialized
+      ansible.builtin.shell:
+        cmd: |
+          set -a
+          . {{ restic_backup_config_dir }}/{{ item.key }}.env
+          set +a
+          exec restic cat config
+      register: _restic_backup_check
+      failed_when: false
+      changed_when: false
+      loop: "{{ restic_backup_jobs | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      when: restic_backup_init
+
+    - name: Initialize repositories that do not exist yet
+      ansible.builtin.shell:
+        cmd: |
+          set -a
+          . {{ restic_backup_config_dir }}/{{ item.item.key }}.env
+          set +a
+          exec restic init
+      loop: "{{ _restic_backup_check.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item.key }}"
+      when:
+        - restic_backup_init
+        - item.rc is defined
+        - item.rc != 0
+      changed_when: true
+
+    - name: Deploy restic backup services
+      ansible.builtin.template:
+        src: restic-backup.service.j2
+        dest: "/etc/systemd/system/restic-backup-{{ item.key }}.service"
+        mode: "0644"
+      loop: "{{ restic_backup_jobs | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      register: _restic_backup_services
+
+    - name: Deploy restic backup timers
+      ansible.builtin.template:
+        src: restic-backup.timer.j2
+        dest: "/etc/systemd/system/restic-backup-{{ item.key }}.timer"
+        mode: "0644"
+      loop: "{{ restic_backup_jobs | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      register: _restic_backup_timers
+
+    - name: Reload systemd daemon
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: _restic_backup_services.changed or _restic_backup_timers.changed
+
+    - name: Enable and start restic backup timers
+      ansible.builtin.systemd:
+        name: "restic-backup-{{ item.key }}.timer"
+        state: started
+        enabled: true
+      loop: "{{ restic_backup_jobs | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"

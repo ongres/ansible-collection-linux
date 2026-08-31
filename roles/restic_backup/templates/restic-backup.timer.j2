@@ -1,0 +1,10 @@
+[Unit]
+Description=Timer for restic backup {{ item.key }}
+
+[Timer]
+OnCalendar={{ item.value.interval | default(restic_backup_interval) }}
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

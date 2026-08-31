@@ -1,0 +1,57 @@
+---
+# Backup jobs: name -> job dict. Each becomes a systemd service+timer
+# pair (restic-backup-<name>.{service,timer}). Keys:
+#   repository     (required) restic repository URL, e.g.
+#                             "rest:http://10.0.0.1:8000/noor/"
+#   password       (required) repository *encryption* password. This is
+#                             not the REST server login: it is what
+#                             makes the backup unreadable to whoever
+#                             holds the storage, and losing it loses the
+#                             backup. Keep it in the vault
+#   paths          (required) list of paths to back up
+#   rest_username             REST server login, for rest: repositories
+#   rest_password             REST server password. Passed through the
+#                             environment rather than embedded in the
+#                             URL, so it needs no URL-encoding
+#   excludes                  exclude patterns (default:
+#                             restic_backup_excludes_default)
+#   exclude_caches            skip directories tagged CACHEDIR.TAG
+#                             (default true)
+#   one_file_system           do not cross mount points (default true)
+#   interval                  OnCalendar override
+#   probe                     "host:port" reachability-checked before a
+#                             run; derived from rest: repositories, set
+#                             to "" to disable
+#   extra_args                extra arguments for `restic backup`
+restic_backup_jobs: {}
+
+# Default OnCalendar for jobs without their own interval
+restic_backup_interval: hourly
+
+# Directory holding the per-job credential files (root-only)
+restic_backup_config_dir: /etc/restic
+
+# Hard limit on a single backup run. Sized for a first full backup of a
+# large dataset over a slow link, while still guaranteeing that a run
+# wedged on an unresponsive server is eventually killed and retried
+restic_backup_timeout: 6h
+
+# Exclude patterns for jobs that do not define their own. Caches and
+# build trees are large, churn constantly, and are regenerable
+restic_backup_excludes_default:
+  - "**/.cache"
+  - "**/.local/share/Trash"
+  - "**/node_modules"
+  - "**/.venv"
+
+# Initialize a repository that does not exist yet
+restic_backup_init: true
+
+# Apply a retention policy after each backup. A rest-server running in
+# append-only mode — which is the default of the restic_rest_server
+# role, and the property that makes the backup ransomware-resistant —
+# refuses deletes, so `restic forget` must run on the server instead.
+# Turn this on only when the target genuinely permits deletion
+restic_backup_forget: false
+restic_backup_forget_args: >-
+  --keep-hourly 24 --keep-daily 14 --keep-weekly 8 --keep-monthly 12

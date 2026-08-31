@@ -102,12 +102,14 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | `nfs_server` | NFS exports via nfs-kernel-server | [nfs_server.yml](playbooks/nfs_server.yml) | [docs](docs/roles/nfs_server.md) |
 | `iscsi_target` | iSCSI export of ZFS zvols via LIO (targetcli) | [iscsi_target.yml](playbooks/iscsi_target.yml) | [docs](docs/roles/iscsi_target.md) |
 | `restic_rest_server` | Restic REST server, append-only, one repo per device | [restic_rest_server.yml](playbooks/restic_rest_server.yml) | [docs](docs/roles/restic_rest_server.md) |
+| `restic_backup` | Back up files to a restic repository on a systemd timer (the client side) | [restic_backup.yml](playbooks/restic_backup.yml) | [docs](docs/roles/restic_backup.md) |
 | `incus` | Install and configure Incus container/VM manager from Zabbly repos | [incus.yml](playbooks/incus.yml) | [docs](docs/roles/incus.md) |
 | `efi_backup` | Sync EFI System Partition to a backup mount via systemd timer | [efi_backup.yml](playbooks/efi_backup.yml) | [docs](docs/roles/efi_backup.md) |
 | `unifi_os_server` | Install UniFi OS Server (Podman + Ubiquiti binary installer) | [unifi_os_server.yml](playbooks/unifi_os_server.yml) | [docs](docs/roles/unifi_os_server.md) |
 | `gws` | Install [Google Workspace CLI](https://github.com/googleworkspace/cli) from GitHub Releases | [gws.yml](playbooks/gws.yml) | [docs](docs/roles/gws.md) |
 | `nix_install` | Install Nix package manager with sensible defaults | [nix_install.yml](playbooks/nix_install.yml) | [docs](docs/roles/nix_install.md) |
 | `home_manager` | Install Nix Home Manager for a user | [home_manager.yml](playbooks/home_manager.yml) | [docs](docs/roles/home_manager.md) |
+| `chezmoi` | Install [chezmoi](https://www.chezmoi.io/) and optionally initialize a user's dotfiles from git | [chezmoi.yml](playbooks/chezmoi.yml) | [docs](docs/roles/chezmoi.md) |
 
 
 ## Usage

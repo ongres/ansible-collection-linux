@@ -1,0 +1,41 @@
+{% set _probe = item.value.probe | default(
+     item.value.repository | regex_search('^rest:https?://(?:[^/@]*@)?([^/]+)', '\\1') | first
+     if item.value.repository.startswith('rest:') else '', true) %}
+{% if _probe %}
+{%   set _parts = _probe.split(':') %}
+{%   set _probe_host = _parts[0] %}
+{%   set _probe_port = _parts[1] if _parts | length > 1 else '8000' %}
+{% endif %}
+[Unit]
+Description=restic backup: {{ item.key }}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile={{ restic_backup_config_dir }}/{{ item.key }}.env
+# A systemd service has no $HOME, so restic would find nowhere to cache
+# repository metadata and would re-fetch all of it on every single run —
+# slow and wasteful for an hourly job over a laptop's network
+CacheDirectory=restic-{{ item.key }}
+Environment=RESTIC_CACHE_DIR=/var/cache/restic-{{ item.key }}
+{% if _probe %}
+# Skip silently (not a failure) when the repository is unreachable: a
+# laptop spends much of its life away from any network path to storage,
+# and a failed unit per hour would train everyone to ignore the failures
+ExecCondition=/usr/bin/timeout 5 /bin/bash -c 'exec 3<>/dev/tcp/{{ _probe_host }}/{{ _probe_port }}'
+{% endif %}
+ExecStart=/usr/bin/restic backup {% if item.value.one_file_system | default(true) %}--one-file-system {% endif %}{% if item.value.exclude_caches | default(true) %}--exclude-caches {% endif %}{% for pattern in item.value.excludes | default(restic_backup_excludes_default) %}--exclude={{ pattern | quote }} {% endfor %}{{ item.value.extra_args | default('') }} {% for path in item.value.paths %}{{ path | quote }} {% endfor %}
+
+{% if restic_backup_forget %}
+ExecStartPost=/usr/bin/restic forget --prune {{ restic_backup_forget_args }}
+{% endif %}
+# Type=oneshot units have no start timeout at all by default, so a run
+# wedged on a half-open connection would stay "activating" forever and
+# every later timer tick would be skipped as already-running. Generous
+# enough for a first full backup, finite enough to always recover
+TimeoutStartSec={{ restic_backup_timeout }}
+
+# A backup must never make the machine feel slow; it has all hour
+Nice=10
+IOSchedulingClass=idle
