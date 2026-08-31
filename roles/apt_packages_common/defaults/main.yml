@@ -1,9 +1,29 @@
 ---
-# Packages to install on all devices, servers and desktops alike
-# (opinionated defaults)
+# A troubleshooting baseline present on every machine, server and
+# desktop alike. The bar for inclusion is "you want it already there":
+# several of these are what you reach for when something is broken, at
+# which point installing them may not be possible. All are GUI-free.
+# Ubuntu already ships curl, wget, ethtool, iproute2 and
+# netcat-openbsd, so those are deliberately absent
 apt_packages_common_install_default:
-  - mtr-tiny
+  - mtr-tiny          # terminal build; the mtr package pulls GTK3
   - nmap
+  - bind9-dnsutils    # dig, host
+  - tcpdump           # when the network is what is broken
+  - lsof
+  - strace
+  - htop
+  - jq
+  - rsync             # needed at both ends, and not installed by default
+  - ncdu
+  - vim               # not vim-tiny: see below
+
+# vim rather than the vim-tiny a default install carries. vim-tiny is a
+# stripped build kept for size on installations where a few megabytes
+# mattered; it provides /usr/bin/vi but no /usr/bin/vim, which quietly
+# breaks anything referencing that path — an editor alternative, a
+# hardcoded EDITOR, a script. Full vim costs a few megabytes and is
+# what anyone editing a config over SSH expects to find.
 
 # Additional packages to install on all devices (user-defined)
 apt_packages_common_install_extra: []
