@@ -1,0 +1,75 @@
+---
+# The marker records the version this role last installed. It is what
+# makes the role idempotent for archives: a .deb inside a ZIP cannot be
+# inspected without fetching the whole archive, and these downloads are
+# large. Comparing a declared version against the marker avoids
+# refetching on every run, and makes an upgrade a change to the version
+# variable rather than a manual step
+- name: "{{ pkg.name }} | Read the installed version marker"
+  ansible.builtin.slurp:
+    src: "{{ deb_url_state_dir }}/{{ pkg.name }}"
+  register: _deb_url_marker
+  failed_when: false
+
+- name: "{{ pkg.name }} | Install {{ pkg.version }}"
+  when: >-
+    (_deb_url_marker.content | default('') | b64decode | trim) != pkg.version
+  block:
+    - name: "{{ pkg.name }} | Create a working directory"
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: "-{{ pkg.name }}"
+      register: _deb_url_tmp
+
+    - name: "{{ pkg.name }} | Download"
+      ansible.builtin.get_url:
+        url: "{{ pkg.url }}"
+        dest: "{{ _deb_url_tmp.path }}/download"
+        checksum: "{{ pkg.checksum | default(omit) }}"
+        mode: "0644"
+
+    - name: "{{ pkg.name }} | Extract the archive"
+      ansible.builtin.unarchive:
+        src: "{{ _deb_url_tmp.path }}/download"
+        dest: "{{ _deb_url_tmp.path }}"
+        remote_src: true
+      when: pkg.archive is defined
+
+    - name: "{{ pkg.name }} | Locate the .deb"
+      ansible.builtin.find:
+        paths: "{{ _deb_url_tmp.path }}"
+        patterns: "{{ pkg.deb_glob | default('*.deb') }}"
+        recurse: true
+      register: _deb_url_found
+      when: pkg.archive is defined
+
+    - name: "{{ pkg.name }} | Fail if the archive held no .deb"
+      ansible.builtin.assert:
+        that: _deb_url_found.files | length > 0
+        fail_msg: >-
+          No file matching {{ pkg.deb_glob | default('*.deb') }} was found
+          inside {{ pkg.url }}. Vendors reorganise their archives without
+          notice; check the layout and set deb_glob accordingly.
+      when: pkg.archive is defined
+
+    - name: "{{ pkg.name }} | Install the package"
+      ansible.builtin.apt:
+        deb: >-
+          {{ (_deb_url_found.files | sort(attribute='path') | first).path
+             if pkg.archive is defined
+             else _deb_url_tmp.path + '/download' }}
+
+    - name: "{{ pkg.name }} | Record the installed version"
+      ansible.builtin.copy:
+        content: "{{ pkg.version }}\n"
+        dest: "{{ deb_url_state_dir }}/{{ pkg.name }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+  always:
+    - name: "{{ pkg.name }} | Clean up"
+      ansible.builtin.file:
+        path: "{{ _deb_url_tmp.path }}"
+        state: absent
+      when: _deb_url_tmp.path is defined

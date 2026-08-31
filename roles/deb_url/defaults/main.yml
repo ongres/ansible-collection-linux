@@ -1,0 +1,27 @@
+---
+# Packages installed from a vendor URL rather than a repository, for
+# software whose publisher offers no APT repo. Each entry:
+#
+#   name       (required) the package name as dpkg will know it, used
+#              to decide whether the work needs doing at all
+#   url        (required) where to fetch from
+#   version    (required) recorded in /var/lib/ansible-deb-url so an
+#              upgrade is a change to this value rather than a manual
+#              step; also what makes the role idempotent for archives,
+#              whose contents cannot be inspected without downloading
+#   checksum   optional "sha256:..." passed to get_url
+#   archive    optional: "zip" or "tar" when the URL serves an archive
+#              containing the .deb rather than the .deb itself
+#   deb_glob   optional shell glob selecting the .deb inside the
+#              archive (default "*.deb")
+#
+# Example:
+#   deb_url_packages:
+#     - name: autofirma
+#       version: "1.9"
+#       url: "https://example.gob.es/Autofirma_Linux_Debian.zip"
+#       archive: zip
+deb_url_packages: []
+
+# Where the installed-version markers live
+deb_url_state_dir: /var/lib/ansible-deb-url

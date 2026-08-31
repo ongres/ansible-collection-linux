@@ -1,0 +1,18 @@
+---
+- name: Install packages from vendor URLs
+  when: deb_url_packages | length > 0
+  block:
+    - name: Create the state directory
+      ansible.builtin.file:
+        path: "{{ deb_url_state_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install each package
+      ansible.builtin.include_tasks: install.yml
+      loop: "{{ deb_url_packages }}"
+      loop_control:
+        loop_var: pkg
+        label: "{{ pkg.name }} {{ pkg.version }}"
