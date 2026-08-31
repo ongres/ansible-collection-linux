@@ -1,0 +1,25 @@
+---
+# chezmoi version to install
+# Releases: https://github.com/twpayne/chezmoi/releases
+chezmoi_version: "2.72.1"
+
+# SHA256 checksums of the .deb package, per architecture
+# Keys match ansible_facts['architecture'] values
+chezmoi_checksums:
+  x86_64: "sha256:168063d2bbde78522751b27d0c523d41c612640c5b568d156d20a50240c827ba"
+  aarch64: "sha256:07d136f29d9a37587dd9e950a656983984b98dfbed5b15a76f6447aa51c208e6"
+
+# User whose dotfiles chezmoi manages. Empty = install the binary only,
+# which is the right default until a dotfiles repository exists
+chezmoi_user: ""
+
+# Dotfiles repository to initialize the source state from, as accepted
+# by `chezmoi init` (a full git URL, or a bare GitHub username, which
+# expands to that user's "dotfiles" repository). Empty = do not
+# initialize, leaving the user to run `chezmoi init` themselves
+chezmoi_repo: ""
+
+# Apply the dotfiles to the home directory right after initializing.
+# Only ever runs on the initial clone, never on subsequent playbook
+# runs, so local edits are never overwritten behind the user's back
+chezmoi_apply: true

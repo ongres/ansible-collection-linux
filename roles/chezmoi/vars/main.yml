@@ -1,0 +1,10 @@
+---
+_chezmoi_arch_map:
+  x86_64: amd64
+  aarch64: arm64
+
+_chezmoi_arch: "{{ _chezmoi_arch_map[ansible_facts['architecture']] }}"
+_chezmoi_package: "chezmoi_{{ chezmoi_version }}_linux_{{ _chezmoi_arch }}.deb"
+_chezmoi_download_url: >-
+  https://github.com/twpayne/chezmoi/releases/download/v{{ chezmoi_version
+  }}/{{ _chezmoi_package }}
