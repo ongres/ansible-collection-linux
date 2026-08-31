@@ -83,12 +83,14 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | `apt_packages_common` | Install/remove apt packages for all devices (included by the server and desktop roles) | [apt_packages_common.yml](playbooks/apt_packages_common.yml) | [docs](docs/roles/apt_packages_common.md) |
 | `apt_packages_server` | Install/remove apt packages for servers | [apt_packages_server.yml](playbooks/apt_packages_server.yml) | [docs](docs/roles/apt_packages_server.md) |
 | `apt_packages_desktop` | Install/remove apt packages for desktops | [apt_packages_desktop.yml](playbooks/apt_packages_desktop.yml) | [docs](docs/roles/apt_packages_desktop.md) |
+| `deb_url` | Install .deb packages from a vendor URL, for software with no APT repository | [deb_url.yml](playbooks/deb_url.yml) | [docs](docs/roles/deb_url.md) |
 | `ubuntu_uutils_fix` | Replace buggy uutils with GNU coreutils (Ubuntu 25.10+) | [ubuntu_uutils_fix.yml](playbooks/ubuntu_uutils_fix.yml) | [docs](docs/roles/ubuntu_uutils_fix.md) |
 | `ubuntu_typec_displayport_fix` | Load typec_displayport module for USB-C HDMI output | [ubuntu_typec_displayport_fix.yml](playbooks/ubuntu_typec_displayport_fix.yml) | [docs](docs/roles/ubuntu_typec_displayport_fix.md) |
 | `firmware_upgrade` | Update firmware via fwupdmgr (LVFS) | [firmware_upgrade.yml](playbooks/firmware_upgrade.yml) | [docs](docs/roles/firmware_upgrade.md) |
 | `bare_metal` | Install hardware tooling (SMART, sensors, NVMe, memtest) on physical hosts, auto-skipping VMs | [bare_metal.yml](playbooks/bare_metal.yml) | [docs](docs/roles/bare_metal.md) |
 | `o11y` | Ship host metrics (and temperatures on physical hosts) to any Prometheus remote_write provider via Grafana Alloy | [o11y.yml](playbooks/o11y.yml) | [docs](docs/roles/o11y.md) |
 | `sysctl` | Apply sysctl tunables with opinionated defaults | [sysctl.yml](playbooks/sysctl.yml) | [docs](docs/roles/sysctl.md) |
+| `desktop_settings` | GNOME settings, default editor, snap removal and XDG cleanup | [desktop_settings.yml](playbooks/desktop_settings.yml) | [docs](docs/roles/desktop_settings.md) |
 | `chrony` | Install chrony as the sole time service with slew-first configuration | [chrony.yml](playbooks/chrony.yml) | [docs](docs/roles/chrony.md) |
 | `privileged_user` | Create privileged user(s) with sudo and SSH access | [privileged_user.yml](playbooks/privileged_user.yml) | [docs](docs/roles/privileged_user.md) |
 | `postgresql_pgdg` | Install PostgreSQL from PGDG repositories with pg_hba and user management | [postgresql_pgdg.yml](playbooks/postgresql_pgdg.yml) | [docs](docs/roles/postgresql_pgdg.md) |
@@ -108,7 +110,9 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | `unifi_os_server` | Install UniFi OS Server (Podman + Ubiquiti binary installer) | [unifi_os_server.yml](playbooks/unifi_os_server.yml) | [docs](docs/roles/unifi_os_server.md) |
 | `gws` | Install [Google Workspace CLI](https://github.com/googleworkspace/cli) from GitHub Releases | [gws.yml](playbooks/gws.yml) | [docs](docs/roles/gws.md) |
 | `nix_install` | Install Nix package manager with sensible defaults | [nix_install.yml](playbooks/nix_install.yml) | [docs](docs/roles/nix_install.md) |
+| `nix_packages` | Install packages into a user's Nix profile | [nix_packages.yml](playbooks/nix_packages.yml) | [docs](docs/roles/nix_packages.md) |
 | `home_manager` | Install Nix Home Manager for a user | [home_manager.yml](playbooks/home_manager.yml) | [docs](docs/roles/home_manager.md) |
+| `pipx_packages` | Install PyPI-only applications into isolated virtualenvs with pipx | [pipx_packages.yml](playbooks/pipx_packages.yml) | [docs](docs/roles/pipx_packages.md) |
 | `chezmoi` | Install [chezmoi](https://www.chezmoi.io/) and optionally initialize a user's dotfiles from git | [chezmoi.yml](playbooks/chezmoi.yml) | [docs](docs/roles/chezmoi.md) |
 
 
