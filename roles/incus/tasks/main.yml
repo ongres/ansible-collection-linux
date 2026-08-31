@@ -1,10 +1,58 @@
 ---
-- name: Configure Incus repository
+# Incus reached the Debian and Ubuntu archives after the Zabbly
+# repository was the only way to get it, so where the packages should
+# come from now depends on the release.
+#
+# Best effort, and deliberately not fatal: a broken third-party
+# repository is exactly the state this role may be running to repair,
+# and the check below reads the existing cache rather than needing a
+# fresh one
+- name: Refresh the APT cache before looking for Incus
+  ansible.builtin.command:
+    cmd: apt-get update
+  register: _incus_cache_refresh
+  changed_when: _incus_cache_refresh.rc == 0
+  failed_when: false
+  when: incus_package_source == "auto"
+
+- name: Check whether the distribution packages Incus itself
+  ansible.builtin.command:
+    cmd: apt-cache policy incus
+  register: _incus_archive
+  changed_when: false
+  failed_when: false
+  when: incus_package_source == "auto"
+
+- name: Decide whether the Zabbly repository is needed
+  ansible.builtin.set_fact:
+    _incus_needs_zabbly: >-
+      {{ incus_package_source == "zabbly"
+         or (incus_package_source == "auto"
+             and _incus_archive.stdout | default('')
+                 is not search('Candidate: [0-9]')) }}
+
+# A repository left behind by an earlier run breaks every later
+# `apt update` on a release Zabbly publishes no suite for, which then
+# surfaces as a confusing failure far away from its cause
+- name: Remove the Zabbly Incus repository when it is not wanted
+  ansible.builtin.file:
+    path: /etc/apt/sources.list.d/incus-lts.sources
+    state: absent
+  register: _incus_repo_removed
+  when: not (_incus_needs_zabbly | bool)
+
+- name: Refresh the APT cache after removing the repository
+  ansible.builtin.apt:
+    update_cache: true
+  when: _incus_repo_removed.changed | default(false)
+
+- name: Configure the Zabbly Incus repository
   ansible.builtin.include_role:
     name: apt_repo
   vars:
     apt_repos_enable:
       - incus-lts
+  when: _incus_needs_zabbly | bool
 
 - name: Install and configure Incus
   ansible.builtin.include_tasks: install.yml

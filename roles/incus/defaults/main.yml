@@ -1,4 +1,15 @@
 ---
+# Where the Incus packages come from:
+#   auto    use the distribution's own package when it has one, and add
+#           the Zabbly repository only when it does not
+#   distro  never add a repository
+#   zabbly  always add the Zabbly repository
+# Incus is in the Ubuntu archive from 24.10 on and in Debian from 12
+# backports, so "auto" avoids a third-party repository on anything
+# recent. Zabbly also publishes per-release suites, and a distribution
+# newer than its newest suite fails to resolve at all
+incus_package_source: auto
+
 incus_packages:
   - incus
 
