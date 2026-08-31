@@ -1,6 +1,15 @@
 ---
 # Workaround for buggy Rust-based uutils in Ubuntu 25.10+
 # This role replaces uutils with GNU coreutils and pins it to prevent reinstallation
+#
+# Consequence worth knowing before enabling this role: on Ubuntu 26.04
+# the build-essential metapackage carries a hard dependency on
+# coreutils-from-uutils, and nothing Provides that name. Pinning it to
+# -10 therefore makes build-essential uninstallable, and since apt
+# solves a transaction as a whole, that single package will fail an
+# otherwise unrelated bulk install. Install gcc, g++, make, dpkg-dev,
+# libc6-dev and libcrypt-dev directly instead — that is what
+# build-essential pulls in, minus the uutils dependency.
 
 - name: Replace buggy Rust-based uutils with GNU coreutils
   ansible.builtin.command: apt-get remove coreutils-from-uutils --allow-remove-essential -y
