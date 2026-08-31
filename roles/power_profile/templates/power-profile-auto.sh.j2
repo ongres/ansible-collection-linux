@@ -1,0 +1,53 @@
+#!/bin/bash
+
+# Select a power profile based on whether mains power is connected.
+#
+# power-profiles-daemon deliberately does not switch profiles by itself:
+# it exposes them and leaves the policy to the desktop, and GNOME offers
+# only a manual choice. This script is that missing policy.
+
+set -u
+
+AC_PROFILE='{{ power_profile_ac }}'
+BATTERY_PROFILE='{{ power_profile_battery }}'
+
+# Consider only real mains adapters. A laptop reports several
+# power_supply devices — the battery itself, and on USB-C machines a
+# port per connector — and only those of type "Mains" say anything about
+# whether the machine is plugged in
+on_ac=0
+for supply in /sys/class/power_supply/*
+do
+  [ -r "$supply/type" ] || continue
+  [ "$(cat "$supply/type")" = Mains ] || continue
+  [ -r "$supply/online" ] || continue
+  if [ "$(cat "$supply/online")" = 1 ]
+  then
+    on_ac=1
+    break
+  fi
+done
+
+if [ "$on_ac" = 1 ]
+then
+  wanted="$AC_PROFILE"
+else
+  wanted="$BATTERY_PROFILE"
+fi
+
+current=$(powerprofilesctl get 2>/dev/null || true)
+if [ "$current" = "$wanted" ]
+then
+  exit 0
+fi
+
+# Fall back to the balanced profile if the wanted one is not offered on
+# this hardware, rather than leaving the machine on whatever it had
+if ! powerprofilesctl list 2>/dev/null | grep -qE "^\s*\*?\s*${wanted}:"
+then
+  echo "profile '$wanted' not available on this hardware; using balanced" >&2
+  wanted=balanced
+fi
+
+powerprofilesctl set "$wanted"
+echo "power profile set to $wanted (on_ac=$on_ac)"

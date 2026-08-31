@@ -1,0 +1,11 @@
+---
+# Profile to select while on mains power and while on battery. Valid
+# values come from `powerprofilesctl list`; on most hardware that is
+# performance, balanced and power-saver, though performance is not
+# offered on every platform
+power_profile_ac: performance
+power_profile_battery: balanced
+
+# Package providing powerprofilesctl and the daemon
+power_profile_packages:
+  - power-profiles-daemon

@@ -1,0 +1,74 @@
+---
+- name: Install power-profiles-daemon
+  ansible.builtin.apt:
+    name: "{{ power_profile_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Enable power-profiles-daemon
+  ansible.builtin.systemd:
+    name: power-profiles-daemon
+    enabled: true
+    state: started
+
+- name: Install the profile selection script
+  ansible.builtin.template:
+    src: power-profile-auto.sh.j2
+    dest: /usr/local/sbin/power-profile-auto
+    owner: root
+    group: root
+    mode: "0755"
+  register: _power_profile_script
+
+# A oneshot rather than a long-running watcher: the work is a few
+# milliseconds and there is nothing to keep in memory between events
+- name: Install the profile selection service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/power-profile-auto.service
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Select a power profile for the current power source
+      After=power-profiles-daemon.service
+      Wants=power-profiles-daemon.service
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/power-profile-auto
+
+      [Install]
+      WantedBy=multi-user.target
+  register: _power_profile_unit
+
+# udev starts the unit rather than running the script directly: RUN+= is
+# expected to be brief and non-blocking, and talking to a D-Bus daemon
+# from inside a udev event does not qualify
+- name: Install the udev rule
+  ansible.builtin.copy:
+    dest: /etc/udev/rules.d/99-power-profile-auto.rules
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Re-evaluate the power profile whenever a mains adapter is
+      # plugged in or unplugged
+      SUBSYSTEM=="power_supply", ATTR{type}=="Mains", TAG+="systemd", ENV{SYSTEMD_WANTS}+="power-profile-auto.service"
+  register: _power_profile_udev
+
+- name: Reload systemd and udev
+  ansible.builtin.shell:
+    cmd: systemctl daemon-reload && udevadm control --reload-rules
+  when: >-
+    _power_profile_unit.changed or _power_profile_udev.changed
+  changed_when: true
+
+# Enabled so the profile is correct after a boot that began on battery,
+# not only after a plug event
+- name: Enable and run the profile selection
+  ansible.builtin.systemd:
+    name: power-profile-auto.service
+    enabled: true
+    state: started
