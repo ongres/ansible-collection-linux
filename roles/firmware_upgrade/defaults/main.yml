@@ -1,0 +1,19 @@
+---
+# Install the updates that are found. false = refresh metadata and
+# report what is available without touching anything, which is a
+# reasonable default for a machine you are not standing in front of
+firmware_upgrade_apply: true
+
+# Hold individual devices at an exact firmware version instead of
+# tracking the newest LVFS offers, as `device -> version`. The key is a
+# device GUID (stable across machines of the same model, so a pin can
+# be shared) or a device ID; the value is the version string exactly as
+# fwupd reports it, which is a quad-dotted form rather than the vendor's
+# marketing number — a BIOS the vendor calls 3.05 is `0.0.3.5` here.
+# Check with: fwupdmgr get-devices --json
+#
+# A pinned device already at its version is left alone; one below it is
+# moved to exactly that version and no further. This is how a machine
+# sits out a release with field reports of bricking while every other
+# device keeps updating normally
+firmware_upgrade_pins: {}

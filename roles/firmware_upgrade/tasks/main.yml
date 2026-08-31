@@ -8,21 +8,86 @@
   changed_when: false
   failed_when: false
 
-- name: Refresh firmware metadata from LVFS
-  ansible.builtin.command: fwupdmgr refresh --force
+- name: Manage firmware
   when: fwupdmgr_check.rc == 0
-  changed_when: true
+  block:
+    - name: Refresh firmware metadata from LVFS
+      ansible.builtin.command: fwupdmgr refresh --force
+      changed_when: true
 
-- name: Check for available firmware updates
-  ansible.builtin.command: fwupdmgr get-updates
-  when: fwupdmgr_check.rc == 0
-  register: fwupd_updates
-  changed_when: false
-  failed_when: false
+    - name: Check for available firmware updates
+      ansible.builtin.command: fwupdmgr get-updates --json --no-unreported-check
+      register: _firmware_upgrade_updates
+      changed_when: false
+      failed_when: false
 
-- name: Apply firmware updates
-  ansible.builtin.command: fwupdmgr update --assume-yes
-  when:
-    - fwupdmgr_check.rc == 0
-    - fwupd_updates.rc == 0
-  register: fwupd_result
+    # fwupd exits non-zero and prints a human message when there is
+    # nothing to do, so the payload is only trusted when it looks like
+    # the expected document
+    - name: Assume nothing is pending
+      ansible.builtin.set_fact:
+        _firmware_upgrade_pending: []
+
+    - name: Collect the devices with pending updates
+      ansible.builtin.set_fact:
+        _firmware_upgrade_pending: >-
+          {{ (_firmware_upgrade_updates.stdout | from_json).Devices }}
+      when: _firmware_upgrade_updates.stdout | default('') is search('"Devices"')
+
+    - name: Report the firmware plan
+      ansible.builtin.debug:
+        msg: >-
+          {{ item.Name }} ({{ item.Version | default('unknown') }}) ->
+          {{ _pin if _pin | length > 0 else
+             (item.Releases | default([]) | map(attribute='Version') | first
+              | default('unknown')) }}
+          {{ '[pinned, already there]' if _pin | length > 0 and _pin == item.Version
+             else ('[pinned]' if _pin | length > 0 else '[latest]') }}
+          {{ '(reporting only)' if not (firmware_upgrade_apply | bool) else '' }}
+      vars:
+        _pin_keys: "{{ [item.DeviceId] + (item.Guid | default([])) }}"
+        _pin: >-
+          {{ (_pin_keys | select('in', firmware_upgrade_pins)
+              | map('extract', firmware_upgrade_pins) | first) | default('') }}
+      loop: "{{ _firmware_upgrade_pending }}"
+      loop_control:
+        label: "{{ item.Name }}"
+
+    # Pinned devices are installed by exact version, so a device already
+    # at its pin is skipped rather than reinstalled
+    - name: Hold pinned devices at their configured firmware version
+      ansible.builtin.command:
+        cmd: >-
+          fwupdmgr install {{ item.DeviceId }} {{ _pin }}
+          --assume-yes --no-reboot-check
+      vars:
+        _pin_keys: "{{ [item.DeviceId] + (item.Guid | default([])) }}"
+        _pin: >-
+          {{ (_pin_keys | select('in', firmware_upgrade_pins)
+              | map('extract', firmware_upgrade_pins) | first) | default('') }}
+      loop: "{{ _firmware_upgrade_pending }}"
+      loop_control:
+        label: "{{ item.Name }}"
+      when:
+        - firmware_upgrade_apply | bool
+        - _pin | length > 0
+        - _pin != item.Version
+
+    # Updated one device at a time rather than with a blanket
+    # `fwupdmgr update`, which would carry pinned devices past their pin
+    - name: Update unpinned devices to the latest available firmware
+      ansible.builtin.command:
+        cmd: >-
+          fwupdmgr update {{ item.DeviceId }}
+          --assume-yes --no-reboot-check
+      vars:
+        _pin_keys: "{{ [item.DeviceId] + (item.Guid | default([])) }}"
+        _pin: >-
+          {{ (_pin_keys | select('in', firmware_upgrade_pins)
+              | map('extract', firmware_upgrade_pins) | first) | default('') }}
+      loop: "{{ _firmware_upgrade_pending }}"
+      loop_control:
+        label: "{{ item.Name }}"
+      when:
+        - firmware_upgrade_apply | bool
+        - _pin | length == 0
