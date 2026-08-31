@@ -1,0 +1,56 @@
+#!/bin/bash
+
+# Load the encryption key for
+# {{ zfs_fs_encrypted_pool }}/{{ zfs_fs_encrypted_name }}, mount its
+# datasets, and release the units gated on them.
+#
+# Run this after a boot where nobody typed the passphrase at the
+# console. The machine still reaches multi-user.target, so log in over
+# SSH as the automation user (whose home deliberately lives outside the
+# encrypted /home) and run `sudo zfs-unlock`.
+
+set -u
+
+DATASET='{{ zfs_fs_encrypted_pool }}/{{ zfs_fs_encrypted_name }}'
+{% if zfs_fs_encrypted_gated_units %}
+GATED_UNITS=({% for unit in zfs_fs_encrypted_gated_units %}'{{ unit }}' {% endfor %})
+{% endif %}
+
+if [ "$(id -u)" -ne 0 ]
+then
+  echo "zfs-unlock must run as root" >&2
+  exit 1
+fi
+
+if zfs get -H -o value keystatus "$DATASET" | grep -qxF available
+then
+  echo "Key for $DATASET is already loaded."
+else
+  read -rsp "Enter passphrase for $DATASET: " PASSPHRASE
+  echo
+  if ! printf '%s\n' "$PASSPHRASE" | zfs load-key -r "$DATASET"
+  then
+    unset PASSPHRASE
+    echo "Failed to load the key for $DATASET" >&2
+    exit 1
+  fi
+  unset PASSPHRASE
+fi
+
+echo "Mounting ZFS filesystems..."
+zfs mount -a
+{% if zfs_fs_encrypted_gated_units %}
+
+# The gate ran and failed during boot; clear that before the units that
+# depend on it are started again
+systemctl reset-failed zfs-crypt-mounted.service 2>/dev/null || true
+
+for UNIT in "${GATED_UNITS[@]}"
+do
+  echo "Releasing $UNIT..."
+  systemctl reset-failed "$UNIT" 2>/dev/null || true
+  systemctl start "$UNIT"
+done
+{% endif %}
+
+echo "Done."

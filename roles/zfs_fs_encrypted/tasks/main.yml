@@ -165,3 +165,72 @@
     - zfs-mount.service
     - zfs.target
     - zfs-load-key.service
+
+- name: Install the ZFS unlock helper
+  ansible.builtin.template:
+    src: zfs-unlock.sh.j2
+    dest: "{{ zfs_fs_encrypted_unlock_helper }}"
+    owner: root
+    group: root
+    mode: '0750'
+  when: zfs_fs_encrypted_unlock_helper | length > 0
+
+- name: Configure gating of units on the encrypted datasets
+  when: zfs_fs_encrypted_gated_units | length > 0
+  block:
+    - name: Create the encrypted datasets mount check
+      ansible.builtin.template:
+        src: zfs-crypt-mounted-check.sh.j2
+        dest: /usr/local/bin/zfs-crypt-mounted-check.sh
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Create the encrypted datasets gate service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/zfs-crypt-mounted.service
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Encrypted ZFS datasets under {{ zfs_fs_encrypted_pool }}/{{ zfs_fs_encrypted_name }} are mounted
+          After=zfs-mount.service
+          Wants=zfs-mount.service
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/usr/local/bin/zfs-crypt-mounted-check.sh
+
+    - name: Create drop-in directories for the gated units
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ item }}.d"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop: "{{ zfs_fs_encrypted_gated_units }}"
+
+    - name: Gate the units on the encrypted datasets being mounted
+      ansible.builtin.copy:
+        dest: >-
+          /etc/systemd/system/{{ item }}.d/10-zfs-{{ zfs_fs_encrypted_pool
+          }}-{{ zfs_fs_encrypted_name }}.conf
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          # Hold {{ item }} back until the encrypted ZFS datasets are
+          # mounted. Without this a display manager would start with
+          # /home missing and create home directories on the underlying
+          # root filesystem. Boot still reaches multi-user.target, so
+          # the key can be loaded afterwards over SSH with `zfs-unlock`
+          [Unit]
+          Requires=zfs-crypt-mounted.service
+          After=zfs-crypt-mounted.service
+      loop: "{{ zfs_fs_encrypted_gated_units }}"
+
+    - name: Reload systemd for the gate units
+      ansible.builtin.systemd:
+        daemon_reload: true

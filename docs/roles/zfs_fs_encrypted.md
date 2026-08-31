@@ -1,3 +1,5 @@
+| `zfs_fs_encrypted_gated_units` | `[]` | Units held back until the encrypted datasets are mounted (e.g. `[graphical.target]`) |
+| `zfs_fs_encrypted_unlock_helper` | `/usr/local/sbin/zfs-unlock` | Path at which to install the unlock helper (empty = do not install) |
 # zfs_fs_encrypted
 
 Creates an encrypted parent ZFS filesystem and its children. If `zfs_fs_encrypted_password` is not provided, the role will interactively prompt for it. Boot unlock supports two modes: prompt for the passphrase at the console (default, strongest) or load it unattended from a keyfile (see [Boot unlock modes](#boot-unlock-modes)).
@@ -48,3 +50,33 @@ zfs_fs_encrypted_extra_service: |-
 zfs_fs_encrypted_extra_install: |-
   RequiredBy=sysroot.mount
 ```
+
+
+## Graceful boot and remote unlock
+
+Prompt mode has an obvious failure case on a machine that is not always attended: nobody types the passphrase, so `/home` never mounts. Left alone, the display manager still starts and creates home directories on the *underlying* root filesystem — which the real dataset can then no longer mount over cleanly. Set `zfs_fs_encrypted_gated_units` to prevent this:
+
+```yaml
+zfs_fs_encrypted_keyfile: ""             # prompt, never store the key
+zfs_fs_encrypted_ask_password_tries: 3
+zfs_fs_encrypted_ask_password_options: "--timeout=60"
+zfs_fs_encrypted_fail_if_not_loaded: false
+zfs_fs_encrypted_gated_units:
+  - graphical.target
+```
+
+Boot then takes one of two paths:
+
+1. **Passphrase typed** — the datasets mount, `zfs-crypt-mounted.service` succeeds, the gated units start, and boot is indistinguishable from an unencrypted machine.
+2. **Passphrase not typed** — after the configured attempts the key loading service gives up but does not fail the boot (`zfs_fs_encrypted_fail_if_not_loaded: false`). `zfs-crypt-mounted.service` fails, so the gated units stay down, but the system still reaches `multi-user.target`: networking and SSH come up normally. Log in remotely and run `sudo zfs-unlock`, which prompts for the passphrase, mounts the datasets, and starts the gated units. The machine proceeds as usual, without a reboot.
+
+For path 2 to be usable, the automation account's home directory must live **outside** the encrypted `/home` (e.g. `/opt/home/ansible`, set at install time), the machine must reach a network it can join unattended, and `openssh-server` must be installed.
+
+Gating is implemented as a drop-in per unit (`/etc/systemd/system/<unit>.d/10-zfs-<pool>-<name>.conf`) that adds `Requires=`/`After=zfs-crypt-mounted.service`. The gate verifies both that the key is loaded and that every child with a real mountpoint is actually mounted.
+
+
+## Known limitation: one invocation per host
+
+The role writes fixed-name artifacts (`zfs-load-key.service`, `zfs-crypt-mounted.service`, `/usr/local/bin/zfs-load-key-wrapper.sh`). Invoking it twice on the same host to manage two independent encryption roots would have the second invocation overwrite the first. Model multiple encrypted filesystems as **children of a single encryption root** instead, which is also what you want operationally: one passphrase, one key-loading service.
+
+Children may be replicated independently despite not being encryption roots: a raw send (`zfs send -w`) of a child promotes it to its own encryption root on the receiver, where its key loads with the source's passphrase.

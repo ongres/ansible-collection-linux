@@ -13,3 +13,17 @@ zfs_fs_encrypted_ask_password_options: ""
 zfs_fs_encrypted_extra_unit: ""
 zfs_fs_encrypted_extra_service: ""
 zfs_fs_encrypted_extra_install: ""
+
+# Units held back until the encrypted datasets are mounted, installed as
+# systemd drop-ins. On a desktop, gate graphical.target: otherwise the
+# display manager starts with /home unmounted and creates home
+# directories on the underlying root filesystem, which the real dataset
+# can then no longer mount over cleanly. Boot still reaches
+# multi-user.target, so the key can be loaded afterwards over SSH
+# (see zfs_fs_encrypted_unlock_helper)
+zfs_fs_encrypted_gated_units: []
+
+# Path at which to install the unlock helper, which loads the key,
+# mounts the datasets and releases the gated units. Empty = do not
+# install
+zfs_fs_encrypted_unlock_helper: /usr/local/sbin/zfs-unlock

@@ -1,0 +1,36 @@
+#!/bin/bash
+
+# Succeed only when the encrypted datasets under
+# {{ zfs_fs_encrypted_pool }}/{{ zfs_fs_encrypted_name }} have their
+# key loaded and are mounted. Units listed in zfs_fs_encrypted_gated_units
+# depend on this check, so that nothing which expects the encrypted
+# filesystems can start while they are missing.
+
+set -u
+
+DATASET='{{ zfs_fs_encrypted_pool }}/{{ zfs_fs_encrypted_name }}'
+
+if ! zfs get -H -o value keystatus "$DATASET" | grep -qxF available
+then
+  echo "Encryption key for $DATASET is not loaded" >&2
+  exit 1
+fi
+
+{% set mountpoints = [] %}
+{% if zfs_fs_encrypted_mountpoint not in ['none', 'legacy'] %}
+{%   set _ = mountpoints.append(zfs_fs_encrypted_mountpoint) %}
+{% endif %}
+{% for child in zfs_fs_encrypted_children %}
+{%   if child.mountpoint not in ['none', 'legacy'] %}
+{%     set _ = mountpoints.append(child.mountpoint) %}
+{%   endif %}
+{% endfor %}
+{% for mountpoint in mountpoints %}
+if ! findmnt --mountpoint '{{ mountpoint }}' --types zfs >/dev/null
+then
+  echo "{{ mountpoint }} is not a mounted ZFS filesystem" >&2
+  exit 1
+fi
+
+{% endfor %}
+exit 0
