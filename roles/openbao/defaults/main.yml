@@ -125,6 +125,12 @@ openbao_audit_enabled: false
 openbao_audit_path: "{{ openbao_data_dir }}/audit.log"
 openbao_audit_rotate_count: 14
 
+# --- ACL policies ---------------------------------------------------------------
+# {name: hcl-body}. Written before OIDC roles, which reference them by name --
+# OpenBao accepts a role naming a policy that does not exist, and the failure
+# surfaces as "permission denied" long after the login that looked fine.
+openbao_policies: {}
+
 # --- OIDC (Google Workspace login) ----------------------------------------------
 # OpenBao's built-in JWT/OIDC auth method pointed at Google. Replaces per-user
 # credentials with the identity provider that already enforces 2FA and already

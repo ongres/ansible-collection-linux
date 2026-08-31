@@ -55,8 +55,8 @@
 - name: Resolve a privileged token
   ansible.builtin.import_tasks: admin_token.yml
   when: openbao_audit_enabled | bool or openbao_oidc_enabled | bool
-        or openbao_backup_token_create | bool
-  tags: [openbao, audit, oidc, backup-token]
+        or openbao_backup_token_create | bool or openbao_policies | length > 0
+  tags: [openbao, audit, oidc, backup-token, policies]
 
 - name: Enable an audit device
   ansible.builtin.import_tasks: audit.yml
@@ -67,6 +67,11 @@
   ansible.builtin.import_tasks: backup_token.yml
   when: openbao_backup_token_create | bool
   tags: [openbao, backup-token]
+
+- name: Write ACL policies
+  ansible.builtin.import_tasks: policies.yml
+  when: openbao_policies | length > 0
+  tags: [openbao, policies, oidc]
 
 - name: Configure OIDC login
   ansible.builtin.import_tasks: oidc.yml

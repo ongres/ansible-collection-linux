@@ -141,24 +141,29 @@
 # names a person rather than an opaque Google subject id — the point of having an
 # audit device at all. It is also one of the two values (with `sub`) that Google
 # Workspace group queries require, so phase 2 does not have to change it.
+# The whole payload as JSON on stdin, NOT `bao write key=value`. The CLI's k=v
+# parser treats every value as a string, so a map field fails with:
+#   error converting input for field "bound_claims": expected type
+#   'map[string]interface {}', got unconvertible type 'string'
+# Reading the body from stdin also keeps the lists as real JSON arrays rather
+# than comma-joined strings the server has to re-split.
+#
+# role_type is explicit: the jwt backend serves both `jwt` and `oidc` roles, and
+# a role that silently comes out the wrong type fails at login, not here.
 - name: Define the roles
   ansible.builtin.command:
-    argv:
-      - "{{ openbao_install_dir }}/bao"
-      - write
-      - "auth/{{ openbao_oidc_path }}/role/{{ item.name }}"
-      - "user_claim=email"
-      # `hd` always; an explicit email allow-list too when the role names one.
-      # bound_claims with a LIST value means "any of these", which is how a role
-      # is narrowed to named people before Workspace groups exist (phase 2).
-      - >-
-        bound_claims={{ ({'hd': openbao_oidc_bound_domain}
-          | combine({'email': item.emails} if item.emails | default([]) | length > 0 else {}))
-          | to_json }}
-      - "allowed_redirect_uris={{ openbao_oidc_redirect_uris | join(',') }}"
-      - "token_policies={{ item.policies | join(',') }}"
-      - "token_ttl={{ item.ttl | default(openbao_oidc_token_ttl) }}"
-      - "token_max_ttl={{ item.max_ttl | default(openbao_oidc_token_max_ttl) }}"
+    cmd: "{{ openbao_install_dir }}/bao write auth/{{ openbao_oidc_path }}/role/{{ item.name }} -"
+    stdin: >-
+      {{ {
+           'role_type': 'oidc',
+           'user_claim': 'email',
+           'bound_claims': ({'hd': openbao_oidc_bound_domain}
+             | combine({'email': item.emails} if item.emails | default([]) | length > 0 else {})),
+           'allowed_redirect_uris': openbao_oidc_redirect_uris,
+           'token_policies': item.policies,
+           'token_ttl': item.ttl | default(openbao_oidc_token_ttl),
+           'token_max_ttl': item.max_ttl | default(openbao_oidc_token_max_ttl),
+         } | to_json }}
   environment: *oidc_env
   loop: "{{ openbao_oidc_roles }}"
   loop_control:
