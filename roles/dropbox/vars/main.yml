@@ -1,0 +1,2 @@
+---
+_dropbox_home: "{{ ansible_facts.getent_passwd[dropbox_user][4] }}"

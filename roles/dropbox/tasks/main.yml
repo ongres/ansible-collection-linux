@@ -1,0 +1,73 @@
+---
+- name: Check that a user is set
+  ansible.builtin.assert:
+    that: dropbox_user | length > 0
+    fail_msg: dropbox_user is required
+
+- name: Check that the Dropbox CLI is installed
+  ansible.builtin.stat:
+    path: /usr/bin/dropbox
+  register: _dropbox_cli
+
+- name: Fail if the Dropbox package is missing
+  ansible.builtin.fail:
+    msg: >-
+      /usr/bin/dropbox not found. Install the `dropbox` package first —
+      it is the bootstrapper this role drives, and it comes from
+      Dropbox's own APT repository.
+  when: not _dropbox_cli.stat.exists
+
+- name: Install the signature verification support
+  ansible.builtin.apt:
+    name: "{{ dropbox_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Look up the user's home directory
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ dropbox_user }}"
+
+- name: Check whether the daemon is already unpacked
+  ansible.builtin.stat:
+    path: "{{ _dropbox_home }}/.dropbox-dist"
+  register: _dropbox_dist
+
+# `dropbox update` downloads and unpacks the daemon and exits; it needs
+# neither a session nor a display. The alternative, `dropbox start -i`,
+# also starts it, which is not wanted from a provisioning run.
+#
+# It always asks "you must download the proprietary daemon [y/n]" and
+# blocks on input() until answered — unconditionally, whatever `dropbox
+# help update` implies, and regardless of python3-gpg, which only adds a
+# sentence to the same prompt. Without an answer on stdin the task hangs
+# indefinitely rather than failing. Should Dropbox ever ask a second
+# question, this reaches EOF and errors out, which is the right way to
+# find out
+- name: Download and unpack the daemon
+  ansible.builtin.command:
+    cmd: /usr/bin/dropbox update
+    stdin: "y"
+  become: true
+  become_user: "{{ dropbox_user }}"
+  when: not _dropbox_dist.stat.exists
+  changed_when: true
+  register: _dropbox_update
+
+- name: Configure autostart at login
+  ansible.builtin.command:
+    cmd: /usr/bin/dropbox autostart {{ 'y' if dropbox_autostart | bool else 'n' }}
+  become: true
+  become_user: "{{ dropbox_user }}"
+  changed_when: false
+
+# Linking the daemon to an account opens a browser and needs the person,
+# so provisioning stops here on purpose
+- name: Explain the remaining manual step
+  ansible.builtin.debug:
+    msg: >-
+      Daemon installed. Run `dropbox start` in a desktop session and
+      follow the link it prints to connect the account; nothing syncs
+      until then.
+  when: _dropbox_update.changed | default(false)

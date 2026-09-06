@@ -1,0 +1,15 @@
+---
+# User whose account the daemon is installed for. Dropbox is per-user:
+# the proprietary daemon unpacks into the user's home, and there is no
+# system-wide installation
+dropbox_user: ""
+
+# Start the daemon at login (writes ~/.config/autostart)
+dropbox_autostart: true
+
+# python3-gpg lets the CLI verify the signature on the daemon it
+# downloads. Without it the download still proceeds, with a warning and
+# no verification — which is not a reasonable way to install a
+# closed-source binary that runs as the user
+dropbox_packages:
+  - python3-gpg
