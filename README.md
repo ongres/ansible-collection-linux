@@ -92,6 +92,8 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | `sysctl` | Apply sysctl tunables with opinionated defaults | [sysctl.yml](playbooks/sysctl.yml) | [docs](docs/roles/sysctl.md) |
 | `desktop_settings` | GNOME settings and shortcuts, keyboard layout, default editor, snap removal, XDG cleanup and unit disabling | [desktop_settings.yml](playbooks/desktop_settings.yml) | [docs](docs/roles/desktop_settings.md) |
 | `power_profile` | Switch the power profile automatically between mains and battery | [power_profile.yml](playbooks/power_profile.yml) | [docs](docs/roles/power_profile.md) |
+| `mozilla_prefs` | Manage Firefox and Thunderbird preferences through a generated user.js | [mozilla_prefs.yml](playbooks/mozilla_prefs.yml) | [docs](docs/roles/mozilla_prefs.md) |
+| `dropbox` | Install the Dropbox daemon the distribution package leaves out | [dropbox.yml](playbooks/dropbox.yml) | [docs](docs/roles/dropbox.md) |
 | `chrony` | Install chrony as the sole time service with slew-first configuration | [chrony.yml](playbooks/chrony.yml) | [docs](docs/roles/chrony.md) |
 | `privileged_user` | Create privileged user(s) with sudo and SSH access | [privileged_user.yml](playbooks/privileged_user.yml) | [docs](docs/roles/privileged_user.md) |
 | `postgresql_pgdg` | Install PostgreSQL from PGDG repositories with pg_hba and user management | [postgresql_pgdg.yml](playbooks/postgresql_pgdg.yml) | [docs](docs/roles/postgresql_pgdg.md) |
