@@ -1,0 +1,2 @@
+---
+_mozilla_prefs_home: "{{ ansible_facts.getent_passwd[mozilla_prefs_user][4] }}"

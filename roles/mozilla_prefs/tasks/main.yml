@@ -1,0 +1,17 @@
+---
+- name: Check that a user is set
+  ansible.builtin.assert:
+    that: mozilla_prefs_user | length > 0
+    fail_msg: mozilla_prefs_user is required
+
+- name: Look up the user's home directory
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ mozilla_prefs_user }}"
+
+- name: Configure each application
+  ansible.builtin.include_tasks: app.yml
+  loop: "{{ mozilla_prefs_apps }}"
+  loop_control:
+    loop_var: app
+    label: "{{ app.dir }}"

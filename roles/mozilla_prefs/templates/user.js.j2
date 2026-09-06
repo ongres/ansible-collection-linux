@@ -1,0 +1,9 @@
+// Managed by Ansible ({{ role_name }}). Local edits are overwritten.
+//
+// user.js is read at every startup and re-applies these values, so a
+// preference set here cannot be changed from the application's own
+// settings UI: it reverts on the next start. Put settings here, not
+// state that the user may want to adjust later.
+{% for name, value in prefs | dictsort %}
+user_pref({{ name | to_json }}, {{ value | to_json }});
+{% endfor %}

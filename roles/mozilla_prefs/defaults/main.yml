@@ -1,0 +1,20 @@
+---
+# User whose profiles are configured. Mozilla profiles are per-user;
+# there is no system-wide equivalent for this mechanism
+mozilla_prefs_user: ""
+
+# Applications to configure, as a list of:
+#   dir:   profile directory, relative to the user's home
+#   match: glob selecting profiles inside it
+#   prefs: mapping of preference name to value
+#
+# Values keep their YAML type: booleans and numbers are written bare,
+# strings quoted, which is what user.js expects.
+#
+#   mozilla_prefs_apps:
+#     - dir: .mozilla/firefox
+#       match: "*.default-release"
+#       prefs:
+#         browser.startup.homepage: "about:blank"
+#         browser.newtabpage.enabled: false
+mozilla_prefs_apps: []

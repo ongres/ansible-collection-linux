@@ -1,0 +1,32 @@
+---
+- name: "{{ app.dir }} | Find the profiles"
+  ansible.builtin.find:
+    paths: "{{ _mozilla_prefs_home }}/{{ app.dir }}"
+    patterns: "{{ app.match }}"
+    file_type: directory
+  register: _mozilla_prefs_found
+  # The directory does not exist until the application has been run once
+  failed_when: false
+
+# Not a failure: a machine may simply not have started the application
+# yet. Saying so is more useful than a skipped task with no explanation
+- name: "{{ app.dir }} | Report that there is no profile yet"
+  ansible.builtin.debug:
+    msg: >-
+      No profile matching '{{ app.match }}' under
+      {{ _mozilla_prefs_home }}/{{ app.dir }}. Start the application once
+      to create one, then re-run this playbook.
+  when: _mozilla_prefs_found.files | default([]) | length == 0
+
+- name: "{{ app.dir }} | Write user.js"
+  ansible.builtin.template:
+    src: user.js.j2
+    dest: "{{ item.path }}/user.js"
+    owner: "{{ mozilla_prefs_user }}"
+    group: "{{ ansible_facts.getent_passwd[mozilla_prefs_user][2] }}"
+    mode: '0644'
+  loop: "{{ _mozilla_prefs_found.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  vars:
+    prefs: "{{ app.prefs }}"
