@@ -1,0 +1,103 @@
+---
+- name: Check that a user is set
+  ansible.builtin.assert:
+    that: jetbrains_toolbox_user | length > 0
+    fail_msg: jetbrains_toolbox_user is required
+
+- name: Look up the user's home directory
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ jetbrains_toolbox_user }}"
+
+# Presence, not version. Toolbox updates itself in place after the first
+# run, so comparing against the pinned version would reinstall an older
+# build over a newer one on every run
+- name: Check whether Toolbox is already installed
+  ansible.builtin.stat:
+    path: "{{ _jetbrains_toolbox_bin }}"
+  register: _jetbrains_toolbox_present
+
+- name: Install Toolbox
+  when: not _jetbrains_toolbox_present.stat.exists
+  block:
+    - name: Create a working directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: jetbrains-toolbox
+      register: _jetbrains_toolbox_tmp
+
+    - name: Create the installation directory
+      ansible.builtin.file:
+        path: "{{ _jetbrains_toolbox_root }}"
+        state: directory
+        owner: "{{ jetbrains_toolbox_user }}"
+        group: "{{ _jetbrains_toolbox_group }}"
+        mode: '0755'
+
+    # Downloaded separately from the unpacking because unarchive has no
+    # checksum parameter; verifying a 143 MB vendor tarball is not
+    # optional, so get_url does the fetch
+    - name: Download the tarball
+      ansible.builtin.get_url:
+        url: "{{ jetbrains_toolbox_url }}"
+        dest: "{{ _jetbrains_toolbox_tmp.path }}/toolbox.tar.gz"
+        checksum: "{{ jetbrains_toolbox_checksum }}"
+        mode: '0644'
+
+    # The tarball unpacks to jetbrains-toolbox-<build>/, one level deeper
+    # than wanted, hence the strip
+    - name: Unpack
+      ansible.builtin.unarchive:
+        src: "{{ _jetbrains_toolbox_tmp.path }}/toolbox.tar.gz"
+        remote_src: true
+        dest: "{{ _jetbrains_toolbox_root }}"
+        owner: "{{ jetbrains_toolbox_user }}"
+        group: "{{ _jetbrains_toolbox_group }}"
+        extra_opts: [--strip-components=1]
+
+  always:
+    - name: Remove the working directory
+      ansible.builtin.file:
+        path: "{{ _jetbrains_toolbox_tmp.path }}"
+        state: absent
+      when: _jetbrains_toolbox_tmp.path is defined
+
+# Neither is guaranteed on a fresh account, and file: state=link does
+# not create the parent
+- name: Create the user directories Toolbox is linked into
+  ansible.builtin.file:
+    path: "{{ _jetbrains_toolbox_home }}/{{ item }}"
+    state: directory
+    owner: "{{ jetbrains_toolbox_user }}"
+    group: "{{ _jetbrains_toolbox_group }}"
+    mode: '0755'
+  loop:
+    - .local/bin
+    - .local/share/applications
+
+- name: Link Toolbox onto PATH
+  ansible.builtin.file:
+    src: "{{ _jetbrains_toolbox_bin }}"
+    dest: "{{ _jetbrains_toolbox_home }}/.local/bin/jetbrains-toolbox"
+    state: link
+    owner: "{{ jetbrains_toolbox_user }}"
+    group: "{{ _jetbrains_toolbox_group }}"
+    follow: false
+
+- name: Install the desktop entry
+  ansible.builtin.template:
+    src: jetbrains-toolbox.desktop.j2
+    dest: "{{ _jetbrains_toolbox_home }}/.local/share/applications/jetbrains-toolbox.desktop"
+    owner: "{{ jetbrains_toolbox_user }}"
+    group: "{{ _jetbrains_toolbox_group }}"
+    mode: '0644'
+  when: jetbrains_toolbox_desktop_entry | bool
+
+# Signing in and choosing which IDEs to install is interactive, so
+# provisioning stops at a working launcher
+- name: Explain the remaining manual step
+  ansible.builtin.debug:
+    msg: >-
+      Toolbox installed. Launch it, sign in to your JetBrains account and
+      install the IDEs you want; it updates itself and them from then on.
+  when: not _jetbrains_toolbox_present.stat.exists

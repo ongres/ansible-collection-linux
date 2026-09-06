@@ -1,0 +1,5 @@
+---
+_jetbrains_toolbox_home: "{{ ansible_facts.getent_passwd[jetbrains_toolbox_user][4] }}"
+_jetbrains_toolbox_root: "{{ _jetbrains_toolbox_home }}/{{ jetbrains_toolbox_dir }}"
+_jetbrains_toolbox_bin: "{{ _jetbrains_toolbox_root }}/bin/jetbrains-toolbox"
+_jetbrains_toolbox_group: "{{ ansible_facts.getent_passwd[jetbrains_toolbox_user][2] }}"

@@ -1,0 +1,20 @@
+---
+# User to install Toolbox for. Per-user by nature: it signs into a
+# JetBrains account and manages IDEs inside the user's home
+jetbrains_toolbox_user: ""
+
+# Pinned release. Find the current one at
+# https://data.services.jetbrains.com/products/releases?code=TBA&latest=true&type=release
+# The version is the full build number, which is what the URL uses
+jetbrains_toolbox_version: "3.7.2.87231"
+jetbrains_toolbox_checksum: "sha256:f5a01f0b23843120c5137ae98b701c424761f813d8cfcd7965dad5c3c84bd396"
+jetbrains_toolbox_url: >-
+  https://download.jetbrains.com/toolbox/jetbrains-toolbox-{{ jetbrains_toolbox_version }}.tar.gz
+
+# Where Toolbox lives. This is the path Toolbox uses for itself, so
+# installing here means the role and the application agree
+jetbrains_toolbox_dir: .local/share/JetBrains/Toolbox
+
+# Write a desktop entry, so it appears in the launcher before it has
+# been run once
+jetbrains_toolbox_desktop_entry: true
