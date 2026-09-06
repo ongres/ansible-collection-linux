@@ -1,0 +1,28 @@
+---
+# User whose prefix the packages are installed into. Per-user by design:
+# see the docs on why these are not installed system-wide
+npm_packages_user: ""
+
+# Install prefix, relative to the user's home. ~/.local puts executables
+# in ~/.local/bin, which Ubuntu's default ~/.profile already adds to
+# PATH when it exists
+npm_packages_prefix: .local
+
+# Packages to install, by registry name — including the scope where
+# there is one, e.g. "@openai/codex"
+npm_packages: []
+
+# Update packages that are already installed to the registry's latest.
+# Off by default: several of these tools update themselves, and a
+# playbook fighting a self-updater is a poor arrangement
+npm_packages_upgrade: false
+
+# Install npm from the distribution. Turn off where node comes from
+# somewhere else — nvm, Nix, a vendor repository — and apt's copy would
+# only shadow it
+npm_packages_install_npm: true
+npm_packages_npm_package: npm
+
+# Overridden by a fact once the prefix has been read; declared here so
+# the install task's condition is safe when there is nothing to do
+_npm_packages_present: []

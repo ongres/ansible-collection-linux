@@ -1,0 +1,94 @@
+---
+- name: Check that a user is set
+  ansible.builtin.assert:
+    that: npm_packages_user | length > 0
+    fail_msg: npm_packages_user is required
+
+- name: Install npm
+  ansible.builtin.apt:
+    name: "{{ npm_packages_npm_package }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when:
+    - npm_packages | length > 0
+    - npm_packages_install_npm | bool
+
+- name: Look up the user's home directory
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ npm_packages_user }}"
+
+- name: Create the prefix directory
+  ansible.builtin.file:
+    path: "{{ _npm_packages_root }}/lib"
+    state: directory
+    owner: "{{ npm_packages_user }}"
+    group: "{{ ansible_facts.getent_passwd[npm_packages_user][2] }}"
+    mode: '0755'
+  when: npm_packages | length > 0
+
+# --depth 0 keeps the output to the top-level packages. A prefix holding
+# nothing yet makes npm exit non-zero, which is not an error here
+- name: Read the installed packages
+  ansible.builtin.command:
+    argv:
+      - npm
+      - ls
+      - --global
+      - --prefix
+      - "{{ _npm_packages_root }}"
+      - --depth
+      - "0"
+      - --json
+  become: true
+  become_user: "{{ npm_packages_user }}"
+  register: _npm_packages_installed
+  changed_when: false
+  failed_when: false
+  when: npm_packages | length > 0
+
+# `npm ls --json` reports the top level under "dependencies". A prefix
+# that holds nothing yet yields an empty object, and a non-zero exit,
+# which is why the read above does not treat failure as an error
+- name: Note which packages are already installed
+  ansible.builtin.set_fact:
+    _npm_packages_present: "{{ _parsed.get('dependencies', {}) | list }}"
+  vars:
+    _parsed: >-
+      {{ (_npm_packages_installed.stdout | default('') | trim or '{}') | from_json }}
+  when: npm_packages | length > 0
+
+- name: Install the missing packages
+  ansible.builtin.command:
+    argv:
+      - npm
+      - install
+      - --global
+      - --prefix
+      - "{{ _npm_packages_root }}"
+      - "{{ item }}"
+  become: true
+  become_user: "{{ npm_packages_user }}"
+  loop: "{{ npm_packages }}"
+  when:
+    - npm_packages | length > 0
+    - item not in _npm_packages_present
+  changed_when: true
+
+- name: Update the installed packages
+  ansible.builtin.command:
+    argv:
+      - npm
+      - update
+      - --global
+      - --prefix
+      - "{{ _npm_packages_root }}"
+      - "{{ item }}"
+  become: true
+  become_user: "{{ npm_packages_user }}"
+  loop: "{{ npm_packages }}"
+  when:
+    - npm_packages_upgrade | bool
+    - item in _npm_packages_present
+  changed_when: true

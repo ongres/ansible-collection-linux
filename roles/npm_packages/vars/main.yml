@@ -1,0 +1,3 @@
+---
+_npm_packages_home: "{{ ansible_facts.getent_passwd[npm_packages_user][4] }}"
+_npm_packages_root: "{{ _npm_packages_home }}/{{ npm_packages_prefix }}"
