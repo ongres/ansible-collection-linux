@@ -41,6 +41,8 @@ Values keep their YAML type. Booleans and numbers are written bare and strings q
 
 Mozilla profiles are created on first launch, with a random prefix (`gpp0mqtv.default-release`), which is why the role globs rather than taking a path.
 
+Where the profile directory itself lives is not fixed either. Firefox 155 moved to the XDG base directories, so a current install keeps profiles under `~/.config/mozilla/firefox` while `~/.mozilla/firefox` retains only `extensions/`; older versions use the latter, and Thunderbird still uses `~/.thunderbird`. Point `dir` at whichever applies, or list both — a path with no profile costs one message.
+
 On a machine where the application has never run there is no profile, and the role says so and moves on rather than failing — a fresh install legitimately has none. Start the application once, then re-run. This also means the ordering on a new machine is: install, launch once, add any extensions by hand, then apply this role.
 
 
