@@ -34,10 +34,18 @@
   changed_when: false
   failed_when: false
 
+# argv, not a command string: a GVariant value carries its own quoting
+# ("['<Super>Up']"), and a string command is split with shell rules that
+# strip exactly those quotes, leaving gsettings to reject "[<Super>Up]".
+# argv passes the value as one argument, verbatim
 - name: Apply GNOME settings that differ
   ansible.builtin.command:
-    cmd: >-
-      gsettings set {{ item.item.schema }} {{ item.item.key }} {{ item.item.value }}
+    argv:
+      - gsettings
+      - set
+      - "{{ item.item.schema }}"
+      - "{{ item.item.key }}"
+      - "{{ item.item.value }}"
   become: true
   become_user: "{{ desktop_settings_user }}"
   environment: *desktop_settings_bus
@@ -203,8 +211,8 @@
     - name: Stop XDG from recreating them
       ansible.builtin.lineinfile:
         path: "{{ _home }}/.config/user-dirs.dirs"
-        regexp: '^XDG_{{ item | upper }}_DIR='
-        line: 'XDG_{{ item | upper }}_DIR="$HOME/"'
+        regexp: '^XDG_{{ _desktop_settings_xdg_keys.get(item, item | upper) }}_DIR='
+        line: 'XDG_{{ _desktop_settings_xdg_keys.get(item, item | upper) }}_DIR="$HOME/"'
         create: true
         owner: "{{ desktop_settings_user }}"
         group: "{{ desktop_settings_user }}"

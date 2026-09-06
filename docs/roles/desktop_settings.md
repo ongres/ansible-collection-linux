@@ -48,6 +48,8 @@ Values are passed to `gsettings` verbatim, so a GNOME enum needs its own inner q
 
 **Removing an XDG directory means editing `user-dirs.dirs`.** GNOME recreates any directory still named there at the next login, so deleting it alone achieves nothing. The role rewrites the entry and then removes the directory only if it is empty.
 
+The variable names do not all follow from the directory name — `Public` is `XDG_PUBLICSHARE_DIR` and `Downloads` is `XDG_DOWNLOAD_DIR`, singular — so the role maps them rather than uppercasing. Getting one wrong writes a variable nothing reads: `xdg-user-dirs-update` then appends the real one at the next login and recreates the directory, with the run reporting success.
+
 This is one-directional: dropping a name from `desktop_settings_remove_xdg_dirs` stops the role suppressing it, but does not restore an entry it suppressed on an earlier run. On a fresh machine that never matters; on one where a directory was suppressed and then wanted back, repair `user-dirs.dirs` by hand once.
 
 Worth keeping `Pictures`: GNOME's screenshot tool writes to `$XDG_PICTURES_DIR/Screenshots`, so suppressing it scatters screenshots into the home directory. `Desktop`, `Downloads` and `Documents` are assumed by enough applications to be worth leaving alone too.

@@ -10,3 +10,19 @@ _desktop_settings_ck_base: /org/gnome/settings-daemon/plugins/media-keys/custom-
 _desktop_settings_ck_paths: >-
   [{% for i in range(desktop_settings_custom_keybindings | length) %}'{{
   _desktop_settings_ck_base }}custom{{ i }}/'{{ ", " if not loop.last else "" }}{% endfor %}]
+
+
+# xdg-user-dirs' variable names do not all follow from the directory
+# name: Public is PUBLICSHARE and Downloads is DOWNLOAD, singular.
+# Deriving the name by uppercasing writes a variable nothing reads, and
+# xdg-user-dirs-update then appends the real one at the next login and
+# recreates the directory. Anything unlisted falls back to uppercasing
+_desktop_settings_xdg_keys:
+  Desktop: DESKTOP
+  Documents: DOCUMENTS
+  Downloads: DOWNLOAD
+  Music: MUSIC
+  Pictures: PICTURES
+  Public: PUBLICSHARE
+  Templates: TEMPLATES
+  Videos: VIDEOS
