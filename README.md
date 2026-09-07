@@ -95,6 +95,8 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | `mozilla_prefs` | Manage Firefox and Thunderbird preferences through a generated user.js | [mozilla_prefs.yml](playbooks/mozilla_prefs.yml) | [docs](docs/roles/mozilla_prefs.md) |
 | `dropbox` | Install the Dropbox daemon the distribution package leaves out | [dropbox.yml](playbooks/dropbox.yml) | [docs](docs/roles/dropbox.md) |
 | `npm_packages` | Install Node CLI tools into a user's own prefix | [npm_packages.yml](playbooks/npm_packages.yml) | [docs](docs/roles/npm_packages.md) |
+| `jetbrains_toolbox` | Install JetBrains Toolbox, which then manages the IDEs | [jetbrains_toolbox.yml](playbooks/jetbrains_toolbox.yml) | [docs](docs/roles/jetbrains_toolbox.md) |
+| `user_bin_links` | Symlink command names in a user's ~/.local/bin | [user_bin_links.yml](playbooks/user_bin_links.yml) | [docs](docs/roles/user_bin_links.md) |
 | `chrony` | Install chrony as the sole time service with slew-first configuration | [chrony.yml](playbooks/chrony.yml) | [docs](docs/roles/chrony.md) |
 | `privileged_user` | Create privileged user(s) with sudo and SSH access | [privileged_user.yml](playbooks/privileged_user.yml) | [docs](docs/roles/privileged_user.md) |
 | `postgresql_pgdg` | Install PostgreSQL from PGDG repositories with pg_hba and user management | [postgresql_pgdg.yml](playbooks/postgresql_pgdg.yml) | [docs](docs/roles/postgresql_pgdg.md) |
