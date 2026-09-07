@@ -1,0 +1,83 @@
+---
+# Fail on the two things that cannot be defaulted, and fail BEFORE installing anything: a runner
+# installed with no token is a service that crash-loops in `verify` and a host that looks
+# configured.
+- name: Assert this architecture has a package to install
+  ansible.builtin.assert:
+    that: gitlab_runner_docker_arch | length > 0
+    quiet: true
+    fail_msg: >-
+      No Debian architecture mapping for '{{ ansible_architecture }}'
+      (known: {{ gitlab_runner_docker_arch_map.keys() | list | join(', ') }}). Extend
+      gitlab_runner_docker_arch_map.
+
+- name: Assert a runner token was supplied
+  ansible.builtin.assert:
+    that: gitlab_runner_docker_token | length > 0
+    quiet: true
+    fail_msg: >-
+      gitlab_runner_docker_token is empty. A `glrt-` authentication token identifies exactly one
+      runner: mint one in GitLab for this architecture, store it, and pass it in — this role
+      never registers a runner itself.
+  no_log: true
+
+- name: Warn when the package will not be verified
+  ansible.builtin.debug:
+    msg: >-
+      No checksum for {{ gitlab_runner_docker_arch }} in
+      gitlab_runner_docker_deb_checksums, so the .deb is installed unverified. Add the value
+      from v{{ gitlab_runner_docker_version }}/release.sha256.
+  when: gitlab_runner_docker_deb_checksums[gitlab_runner_docker_arch] | default('') | length == 0
+
+# From GitLab's published .deb rather than an APT repository: nothing third-party ends up in
+# sources.list, and an upgrade is a change to gitlab_runner_docker_version.
+- name: Install gitlab-runner from GitLab's published package
+  ansible.builtin.include_role:
+    name: deb_url
+  vars:
+    deb_url_packages:
+      - name: gitlab-runner
+        version: "{{ gitlab_runner_docker_version }}"
+        url: "{{ gitlab_runner_docker_deb_url }}"
+        checksum: "{{ gitlab_runner_docker_deb_checksums[gitlab_runner_docker_arch] | default(omit, true) }}"
+
+# Before the service starts: docker creates a missing bind-mount source as root, or refuses it,
+# and either way the failure surfaces inside a job rather than here.
+- name: Create the runner's state directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ ([gitlab_runner_docker_builds_dir, gitlab_runner_docker_cache_dir]
+            + gitlab_runner_docker_state_dirs) | unique }}"
+
+# Templated rather than produced by `gitlab-runner register`: an authentication token needs no
+# registration call, and a rendered file is the whole configuration in one reviewable place
+# instead of state accumulated by a command.
+- name: Write the runner configuration
+  ansible.builtin.template:
+    src: config.toml.j2
+    dest: /etc/gitlab-runner/config.toml
+    owner: root
+    group: root
+    # It holds the token, and the runner runs as root.
+    mode: "0600"
+  no_log: true
+  notify: Restart gitlab-runner
+
+- name: Ensure the gitlab-runner service is enabled and running
+  ansible.builtin.service:
+    name: gitlab-runner
+    state: started
+    enabled: true
+
+# The real check that the token is valid and GitLab is reachable: `verify` asks GitLab whether
+# this runner exists, so a revoked or mistyped token fails here rather than on the first job.
+- name: Verify the runner is registered with GitLab
+  ansible.builtin.command:
+    cmd: gitlab-runner verify
+  register: _glr_verify
+  changed_when: false
+  failed_when: _glr_verify.rc != 0

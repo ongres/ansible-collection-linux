@@ -1,0 +1,7 @@
+---
+# The runner reads config.toml at startup and on SIGHUP; a restart is the simple, correct answer
+# and costs only the jobs in flight, which `shutdown_timeout` covers.
+- name: Restart gitlab-runner
+  ansible.builtin.service:
+    name: gitlab-runner
+    state: restarted

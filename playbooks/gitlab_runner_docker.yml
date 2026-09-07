@@ -1,0 +1,8 @@
+---
+# A host-level gitlab-runner with the docker executor, independent of any Kubernetes cluster on
+# the same host. Needs gitlab_runner_docker_token in the host's variables — see the role defaults.
+- hosts: all
+  become: true
+  gather_facts: true
+  roles:
+    - role: ongres.linux.gitlab_runner_docker
