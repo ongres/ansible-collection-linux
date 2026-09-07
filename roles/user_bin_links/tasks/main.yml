@@ -1,0 +1,63 @@
+---
+- name: Check that a user is set
+  ansible.builtin.assert:
+    that: user_bin_links_user | length > 0
+    fail_msg: user_bin_links_user is required
+  when: user_bin_links | length > 0
+
+- name: Look up the user's home directory
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ user_bin_links_user }}"
+  when: user_bin_links | length > 0
+
+- name: Create the link directory
+  ansible.builtin.file:
+    path: "{{ _user_bin_links_root }}"
+    state: directory
+    owner: "{{ user_bin_links_user }}"
+    group: "{{ _user_bin_links_group }}"
+    mode: '0755'
+  when: user_bin_links | length > 0
+
+# A link whose target does not exist is created happily and fails only
+# when someone runs it, so the targets are checked and reported. Not
+# fatal: a target may legitimately be installed later in the same run
+- name: Check that the targets exist
+  ansible.builtin.stat:
+    path: "{{ item.target | regex_replace('^~/', _user_bin_links_home + '/') }}"
+  loop: "{{ user_bin_links }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _user_bin_links_targets
+  when: user_bin_links | length > 0
+
+- name: Report links whose target is missing
+  ansible.builtin.debug:
+    msg: >-
+      These links point at something that does not exist yet:
+      {{ _missing | join(', ') }}. They will be created, but will fail
+      when run until the target is installed.
+  vars:
+    _missing: >-
+      {{ _user_bin_links_targets.results | default([])
+         | rejectattr('stat.exists')
+         | map(attribute='item.name') | list }}
+  when:
+    - user_bin_links | length > 0
+    - _missing | length > 0
+
+# force: an existing link pointing elsewhere is repointed rather than
+# left stale, which is what makes this idempotent when a target moves
+- name: Create the links
+  ansible.builtin.file:
+    src: "{{ item.target | regex_replace('^~/', _user_bin_links_home + '/') }}"
+    dest: "{{ _user_bin_links_root }}/{{ item.name }}"
+    state: link
+    force: true
+    follow: false
+    owner: "{{ user_bin_links_user }}"
+    group: "{{ _user_bin_links_group }}"
+  loop: "{{ user_bin_links }}"
+  loop_control:
+    label: "{{ item.name }} -> {{ item.target }}"

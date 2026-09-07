@@ -1,0 +1,14 @@
+---
+# User whose ~/.local/bin the links are created in
+user_bin_links_user: ""
+
+# Directory holding the links, relative to the user's home
+user_bin_links_dir: .local/bin
+
+# Links to create, as a list of {name, target}. A target beginning with
+# ~/ is expanded against the user's home:
+#
+#   user_bin_links:
+#     - { name: bazel, target: "~/.nix-profile/bin/bazelisk" }
+#     - { name: k, target: /usr/bin/kubectl }
+user_bin_links: []

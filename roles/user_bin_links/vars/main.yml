@@ -1,0 +1,4 @@
+---
+_user_bin_links_home: "{{ ansible_facts.getent_passwd[user_bin_links_user][4] }}"
+_user_bin_links_group: "{{ ansible_facts.getent_passwd[user_bin_links_user][2] }}"
+_user_bin_links_root: "{{ _user_bin_links_home }}/{{ user_bin_links_dir }}"
