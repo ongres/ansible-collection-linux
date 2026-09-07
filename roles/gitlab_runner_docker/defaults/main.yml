@@ -10,13 +10,21 @@
 # Installed from GitLab's published .deb via the deb_url role rather than an APT repository:
 # no third-party repo or GPG key to manage, and the version below is the whole upgrade procedure.
 gitlab_runner_docker_version: "19.3.1"
-gitlab_runner_docker_deb_url: >-
+gitlab_runner_docker_deb_base: >-
   https://gitlab-runner-downloads.s3.dualstack.us-east-1.amazonaws.com/v{{
-  gitlab_runner_docker_version }}/deb/gitlab-runner_{{ gitlab_runner_docker_arch }}.deb
-# Published by GitLab at <release>/release.sha256. Keyed by architecture, and absent means the
-# download is not verified — so add the entry when adopting a new architecture or version.
+  gitlab_runner_docker_version }}/deb
+gitlab_runner_docker_deb_url: >-
+  {{ gitlab_runner_docker_deb_base }}/gitlab-runner_{{ gitlab_runner_docker_arch }}.deb
+# TWO packages, not one: since 19.x the runner .deb declares
+# `Depends: gitlab-runner-helper-images (= <version>-1)` — the helper images it uses to clone and
+# upload artifacts — and dpkg refuses the runner alone. Architecture-independent, so one URL.
+gitlab_runner_docker_helper_deb_url: >-
+  {{ gitlab_runner_docker_deb_base }}/gitlab-runner-helper-images.deb
+# Published by GitLab at <release>/release.sha256, keyed by the file's own name. Absent means the
+# download is not verified, so add the entry when adopting a new version or architecture.
 gitlab_runner_docker_deb_checksums:
   arm64: "sha256:8f000f589a1892bb5909b6dffeae315f0a34dc1f52df334ffa7b08da44773d4e"
+  helper-images: "sha256:8c25f4effa571198c8542d2269cc0d6987bb1d73263e6eaf6362c00a3347a347"
 
 # Debian architecture names, not the kernel's: `uname -m` says aarch64 where dpkg says arm64.
 gitlab_runner_docker_arch_map:
