@@ -89,3 +89,33 @@
   register: _glr_verify
   changed_when: false
   failed_when: _glr_verify.rc != 0
+
+# VALID IS NOT THE SAME AS RIGHT. `verify` above passes for any token GitLab recognises, so a
+# token copied from the wrong runner leaves everything green while this host answers for someone
+# else's jobs — a host registered against an amd64 entry will take amd64 work and fail it in ways
+# that look like anything but a swapped token. Asking GitLab which runner the token IS costs one
+# request and no extra credential.
+- name: Ask GitLab which runner this token identifies
+  ansible.builtin.uri:
+    url: "{{ gitlab_runner_docker_gitlab_url | regex_replace('/$', '') }}/api/v4/runners/verify"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      token: "{{ gitlab_runner_docker_token }}"
+    status_code: [200, 201]
+  register: _glr_identity
+  changed_when: false
+  check_mode: false
+  no_log: true
+  when: gitlab_runner_docker_expected_id | string | length > 0
+
+- name: Assert the token belongs to the expected runner
+  ansible.builtin.assert:
+    that: _glr_identity.json.id | int == gitlab_runner_docker_expected_id | int
+    quiet: true
+    fail_msg: >-
+      This token belongs to runner {{ _glr_identity.json.id | default('unknown') }}, not
+      {{ gitlab_runner_docker_expected_id }}. The service is running and registered — against the
+      WRONG runner, so it will take that runner's jobs. Store the right token for
+      {{ gitlab_runner_docker_arch }} and re-run; pause the other runner in GitLab meanwhile.
+  when: gitlab_runner_docker_expected_id | string | length > 0
