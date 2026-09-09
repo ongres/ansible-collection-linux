@@ -87,10 +87,22 @@
             get_attributes: false
           register: _pikvm_base_stat
 
+        # tmp_dest IS REQUIRED HERE, and its absence is a silent trap. get_url streams the
+        # download into a temporary file and only then moves it to `dest`; by default that temp
+        # file goes to the module's remote_tmp, which on this appliance lives under /tmp because
+        # the root filesystem is read-only. **/tmp is an 865 MB tmpfs** — RAM — while these ISOs
+        # are 3-4 GB, so the download cannot fit and fills the appliance's memory trying. What it
+        # looks like from the outside is a play that hangs for as long as you let it, with no
+        # output and nothing in the image store.
+        #
+        # Staging it in the MSD directory instead puts the temp file on the same (23 GB)
+        # filesystem as the destination, which also makes the final move a rename rather than a
+        # copy.
         - name: Download the base ISO if missing
           ansible.builtin.get_url:
             url: "{{ _pikvm_iso.url }}"
             dest: "{{ _pikvm_base_path }}"
+            tmp_dest: "{{ pikvm_msd_dir }}"
             mode: "0644"
             checksum: "{{ _pikvm_iso.checksum | default(omit) }}"
             timeout: 30

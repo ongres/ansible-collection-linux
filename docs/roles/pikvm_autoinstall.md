@@ -24,6 +24,21 @@ mount with room for it). The MSD partition is returned to read-only before the
 image is attached.
 
 
+## The appliance's /tmp is 865 MB of RAM
+
+Base ISOs are 3-4 GB and `get_url` stages a download in the module's temp directory before moving
+it to the destination. On a PiKVM that temp directory is under **`/tmp`**, because the root
+filesystem is read-only — and `/tmp` is an **865 MB tmpfs**. A download therefore cannot fit, and
+what it looks like from the outside is a play that hangs indefinitely with no output and nothing
+new in the image store.
+
+The role passes `tmp_dest: {{ pikvm_msd_dir }}` so the staging file lands on the same 23 GB
+partition as the destination (which also makes the final move a rename rather than a copy). If an
+ISO is already present in the store the download is skipped entirely, so seeding it by hand — for
+instance with `curl` on the appliance, which is also markedly faster over IPv6 — is a supported
+shortcut rather than a workaround.
+
+
 ## Variables
 
 | Variable | Default | Description |
