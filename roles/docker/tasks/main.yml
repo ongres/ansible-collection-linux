@@ -34,3 +34,16 @@
     append: true
   loop: "{{ docker_users }}"
   when: docker_users | length > 0
+
+# Cross-architecture builds and runs, on hosts that ask for them. Separate file because it is a
+# capability rather than part of installing Docker, and because it pulls ~160 MB of emulators that
+# a host which only runs native images should never see.
+- name: Set up cross-architecture builds and runs
+  ansible.builtin.include_tasks: multiarch.yml
+  vars:
+    # The platforms that actually need an emulator. This host's own is dropped: it is served by
+    # the kernel's native ELF loader, has no binfmt registration to find, and asserting one would
+    # fail on a correctly configured host.
+    _docker_foreign_platforms: >-
+      {{ docker_multiarch_platforms | reject('equalto', docker_native_platform) | list }}
+  when: docker_multiarch | bool

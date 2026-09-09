@@ -1,0 +1,9 @@
+---
+# systemd-binfmt is what turns /usr/lib/binfmt.d/*.conf into live kernel registrations. It is a
+# `static` oneshot bound to proc-sys-fs-binfmt_misc.mount, so it runs at boot and after a package
+# drops new files in — but a restart is what guarantees the registrations exist NOW, in the same
+# play that installed them, rather than after the next reboot.
+- name: Register the binfmt handlers
+  ansible.builtin.systemd_service:
+    name: systemd-binfmt
+    state: restarted

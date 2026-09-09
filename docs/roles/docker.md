@@ -13,6 +13,76 @@ source is architecture- and release-pinned (`arch=…`, the host's `distribution
 |----------|---------|-------------|
 | `docker_packages` | `["docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"]` | Packages installed from Docker's repo |
 | `docker_users` | `[]` | Users added to the `docker` group. **Root-equivalent** access to the daemon — keep minimal; empty means manage Docker via `sudo` only |
+| `docker_multiarch` | `false` | Install QEMU user-mode emulation and a multi-platform buildx builder, so this host can build and run images for other architectures |
+| `docker_multiarch_packages` | `["qemu-user", "qemu-user-binfmt"]` | The emulators and their binfmt registration *(see [defaults](../../roles/docker/defaults/main.yml))* |
+| `docker_multiarch_platforms` | `["linux/amd64"]` | Platforms that must work when the role finishes. Asserted, not assumed |
+| `docker_multiarch_binfmt` | *(map)* | Docker platform → binfmt registration name *(see [defaults](../../roles/docker/defaults/main.yml))* |
+| `docker_native_platform` | *(derived)* | This host's own platform, dropped from the checks — it needs no emulator |
+| `docker_buildx_builder` | `multiarch` | Name of the `docker-container` buildx builder created when multiarch is enabled |
+| `docker_buildx_builder_default` | `false` | Make that builder the default. Off, so existing single-arch builds keep using `default` |
+
+
+## Cross-architecture builds and runs
+
+`docker_multiarch: true` gives a host two things it does not have by default, and both are needed:
+
+1. **binfmt_misc registrations**, so the *kernel* knows to run a foreign ELF binary through a
+   static QEMU emulator. Without them anything non-native is `exec format error`, in a
+   `docker run` and in a `RUN` line alike.
+2. **A buildx builder on the `docker-container` driver.** The default `docker` driver builds
+   through the daemon and can only emit a multi-platform *manifest* when that daemon uses the
+   containerd image store; a BuildKit container can do it on any daemon.
+
+```yaml
+- role: ongres.linux.docker
+  vars:
+    docker_multiarch: true
+    docker_multiarch_platforms: [linux/amd64]
+```
+
+```bash
+docker run --rm --platform linux/amd64 alpine uname -m           # x86_64, emulated
+docker buildx build --builder multiarch --platform linux/amd64,linux/arm64 --push -t … .
+```
+
+### Why not `multiarch/qemu-user-static --reset -p yes`
+
+That container (and its maintained successor, `tonistiigi/binfmt --install all`) is the recipe
+every guide quotes, and it is the wrong shape for a managed host:
+
+- The registrations are **kernel state, lost on every reboot**, and nothing brings them back — the
+  host silently loses the capability until someone re-runs the container.
+- The emulator it registers **lives inside that ephemeral image**. It works because the
+  registration carries the `F` flag, so the kernel holds an open descriptor to the interpreter and
+  the file may vanish; which means the binary backing the host's capability is not on the host.
+- It needs a privileged container and a registry pull to establish what the distribution ships as
+  two packages, with the emulators on disk and the registration re-applied at boot by
+  `systemd-binfmt`.
+
+It remains the right answer where there are no distribution packages — a container-optimised host,
+or an ephemeral CI runner.
+
+### The `F` flag, which is what makes it work in containers
+
+Registrations belong to the host kernel and a container sees them, but **without `F` the kernel
+resolves the interpreter path at exec time inside the container's mount namespace**, where
+`/usr/libexec/qemu-binfmt/qemu-x86_64-static` does not exist. With `F` the kernel opened the
+interpreter when the registration was made and holds that descriptor, so the emulator need exist
+nowhere but on the host. Getting this wrong looks like `exec format error` inside containers while
+the same binary runs fine on the host — so the role asserts the flag rather than trusting it.
+
+### Package names moved
+
+**`qemu-user-static` no longer exists on Ubuntu 26.04.** `qemu-user` now ships the *static*
+emulators (`Replaces: qemu-user-static`) and `qemu-user-binfmt` carries the registration
+(`Provides: qemu-user-static`), applied through `systemd-binfmt` rather than `binfmt-support`. On
+Debian, and on Ubuntu before 25.10, set `docker_multiarch_packages: [qemu-user-static,
+binfmt-support]`.
+
+Note that on Ubuntu the QEMU packages are version-locked together through the `ubuntu-virt`
+metapackage: installing `qemu-user` will upgrade `qemu-system-*` to the same version. On a
+hypervisor host that is a pending update being taken, not a version jump — running VMs keep the
+binary they were started with.
 
 
 ## Notes

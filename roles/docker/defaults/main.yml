@@ -11,3 +11,49 @@ docker_packages:
 # Users to add to the "docker" group. Membership grants root-equivalent control of the
 # daemon, so keep this list minimal (empty = manage Docker via sudo only).
 docker_users: []
+
+# ---- Cross-architecture builds and runs -----------------------------------------------------
+# Registers QEMU as the kernel's interpreter for foreign ELF binaries, so `docker run --platform`
+# and `docker buildx build --platform` work for architectures this host is not. Off by default:
+# the emulators are ~160 MB and only a BUILD host has any use for them.
+docker_multiarch: false
+
+# NOT `qemu-user-static`: that package no longer exists on Ubuntu 26.04. `qemu-user` now ships the
+# STATIC emulators (it `Replaces: qemu-user-static`) and `qemu-user-binfmt` is the registration
+# (it `Provides: qemu-user-static`), applied through systemd-binfmt. On Debian and on Ubuntu
+# releases before 25.10, override this with `[qemu-user-static, binfmt-support]`.
+docker_multiarch_packages:
+  - qemu-user
+  - qemu-user-binfmt
+
+# The foreign platforms that must WORK when this role finishes. Asserted, not assumed: a missing
+# registration is invisible until a build fails with `exec format error`.
+docker_multiarch_platforms:
+  - linux/amd64
+
+# Docker's platform name -> the binfmt_misc registration that serves it. Only the entries named by
+# docker_multiarch_platforms are ever looked up.
+docker_multiarch_binfmt:
+  linux/amd64: qemu-x86_64
+  linux/386: qemu-i386
+  linux/arm64: qemu-aarch64
+  linux/arm/v7: qemu-arm
+  linux/ppc64le: qemu-ppc64le
+  linux/s390x: qemu-s390x
+  linux/riscv64: qemu-riscv64
+
+# This host's own platform, which needs no emulator and is dropped from the checks above.
+docker_native_platform: >-
+  {{ {'x86_64': 'linux/amd64', 'aarch64': 'linux/arm64'}[ansible_architecture] | default('') }}
+
+# A buildx builder on the `docker-container` driver, created when multiarch is enabled.
+#
+# WHY ONE IS NEEDED AT ALL: the default `docker` driver builds through the daemon, and can only
+# emit a multi-platform MANIFEST when that daemon uses the containerd image store. A BuildKit
+# container can do it on any daemon, keeps a build cache of its own, and is the shape every
+# multi-arch build recipe assumes.
+docker_buildx_builder: multiarch
+# Left OFF: making it the default silently changes what existing single-arch builds use, including
+# `--load`, which the docker-container driver cannot do without an explicit export. Callers opt in
+# per build with `--builder`.
+docker_buildx_builder_default: false
