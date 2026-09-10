@@ -13,6 +13,16 @@
 # volumes, which belong to instances and images and are Incus's to create and destroy — the type
 # filter below is what keeps those from ever being mistaken for a missing custom volume.
 #
+# MEMBER-LOCAL IN A CLUSTER, and that is the whole reason for `--target` below. A custom volume
+# on a clustered pool belongs to ONE member: `ci-cache` on two members is two volumes on two
+# pools. But `incus storage volume list` reports EVERY member's volumes and takes no --target at
+# all (Incus 7.0), while `create`/`edit` without one act on whichever member Incus resolves the
+# name to. Left as it was,
+# this role would see another member's volume, decide nothing is missing, and then push this
+# host's definition onto THAT volume — which is exactly what happened on 2026-09-10, when a run
+# limited to `thanatos` rewrote eros's `ci-cache` description and left thanatos without a volume
+# at all. Both the listing and the writes are now scoped to the member this play is running on.
+#
 # ONE `list --format json` supplies BOTH the existence check and the current definition, rather
 # than following up with `incus storage volume show`. That is not just to save a round trip:
 # `show` emits `created_at` as a YAML timestamp, PyYAML parses it into a datetime, and a dict
@@ -21,6 +31,17 @@
 # the volume reported `changed` on every run. `from_json` keeps `created_at` a plain string and
 # the dict stays a dict. (`incus profile show` has no such field, which is why profiles.yml can
 # safely parse YAML.)
+
+- name: Decide whether volume operations name a cluster member
+  ansible.builtin.set_fact:
+    # Clustered: `create` and `edit` are scoped to THIS member (both take --target; `list` does
+    # NOT in Incus 7.0, so the listing is filtered by each volume's `location` below).
+    # Standalone: there is no target to name and passing one is an error, so the flag is empty.
+    _incus_volume_target: >-
+      {{ ('--target ' ~ incus_cluster_server_name) if incus_cluster_enabled else '' }}
+    # The same choice as a URL query parameter, for the API call that writes the definition.
+    _incus_volume_query_target: >-
+      {{ ('&target=' ~ incus_cluster_server_name) if incus_cluster_enabled else '' }}
 
 - name: List existing Incus custom storage volumes
   ansible.builtin.command:
@@ -42,6 +63,7 @@
       {{ item.item.pool | default(incus_storage_pool_name) }}
       {{ item.item.name }}
       --project {{ item.item.project | default('default') }}
+      {{ _incus_volume_target }}
       --type {{ item.item.type | default('filesystem') }}
   loop: "{{ _incus_volume_list.results }}"
   loop_control:
@@ -53,17 +75,39 @@
   # deleting the volume, so it is deliberately not reconciled below.
   when: item.item.name not in _existing
   vars:
+    # ON THIS MEMBER ONLY. The listing is cluster-wide, so without the location filter another
+    # member's volume of the same name reads as "already there" and nothing is ever created here.
     _existing: >-
-      {{ item.stdout | from_json | selectattr('type', 'eq', 'custom') | map(attribute='name') | list }}
+      {{ (_all | selectattr('location', 'defined')
+               | selectattr('location', 'eq', incus_cluster_server_name) | list
+          if incus_cluster_enabled else _all)
+         | map(attribute='name') | list }}
+    _all: >-
+      {{ item.stdout | from_json | selectattr('type', 'eq', 'custom') | list }}
   changed_when: true
 
+# WRITTEN THROUGH THE API, not `incus storage volume edit`, and only because the CLI cannot do
+# it: in a cluster where two members hold a volume of the same name, `edit --target <member>`
+# fails outright with "More than one cluster member has a volume named …. Please target a specific
+# member" (Incus 7.0.1) — the flag it tells you to pass is the flag that was passed. `show
+# --target` and `set --target` both honour it, so this is an `edit`-specific gap. `incus query`
+# puts the target where the API takes it, as a query parameter, and a PUT keeps the replace
+# semantics the comparison below assumes.
 - name: Apply Incus custom storage volume definitions
-  ansible.builtin.shell:
-    cmd: >-
-      incus storage volume edit
-      {{ item.item.pool | default(incus_storage_pool_name) }} {{ item.item.name }}
-      --project {{ item.item.project | default('default') }}
-    stdin: "{{ _desired | to_nice_yaml }}"
+  # argv, not a command string: the payload is JSON with spaces in it and a description that may
+  # carry an apostrophe, so neither whitespace splitting nor shell quoting may touch it.
+  ansible.builtin.command:
+    argv:
+      - incus
+      - query
+      - -X
+      - PUT
+      - >-
+        /1.0/storage-pools/{{ item.item.pool | default(incus_storage_pool_name) }}/volumes/custom/{{
+        item.item.name }}?project={{ item.item.project | default('default')
+        }}{{ _incus_volume_query_target }}
+      - --data
+      - "{{ _desired | to_json }}"
   loop: "{{ _incus_volume_list.results }}"
   loop_control:
     label: >-
@@ -73,6 +117,11 @@
     # definition is pushed now and matches on the next run.
     _current: >-
       {{ item.stdout | from_json | selectattr('type', 'eq', 'custom')
+         | selectattr('name', 'eq', item.item.name)
+         | rejectattr('location', 'ne', incus_cluster_server_name)
+         | list | first | default({}, true)
+         if incus_cluster_enabled
+         else item.stdout | from_json | selectattr('type', 'eq', 'custom')
          | selectattr('name', 'eq', item.item.name) | list | first | default({}, true) }}
     _desired:
       config: "{{ item.item.config | default({}) }}"
