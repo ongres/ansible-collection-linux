@@ -18,6 +18,22 @@ RAM_HEADROOM = {{ incus_placement_min_free_ram_mb }} * 1024 * 1024  # bytes to k
 DISK_BUDGET = {{ incus_placement_pool_budget_gb }} * 1024 * 1024 * 1024
 DISK_HEADROOM = {{ incus_placement_min_free_disk_mb }} * 1024 * 1024
 
+# Anti-affinity. Instances carrying this config key are spread across members by its VALUE: the
+# member already holding the fewest of the same group wins, ahead of free RAM. Everything without
+# the key is placed exactly as before.
+#
+# This exists because nothing else here spreads anything. The selection below is a greedy best-fit
+# on free RAM, so three control-plane replicas created back to back all land on whichever member is
+# roomiest — turning a 3-replica quorum into three eggs in one basket, which is worse than the
+# single replica it replaced. CAPI has no failure domains on this provider and CAPN passes no
+# anti-affinity, but it CAN set arbitrary instance config (LXCMachineSpec.Config), so a machine
+# template declaring SPREAD_KEY is all the coupling needed.
+#
+# Counting is done against expanded_config, so the key may come from a profile as well as from the
+# instance. get_instances() also accounts for placements already decided but not yet completed,
+# which is what makes a burst of replicas spread rather than race.
+SPREAD_KEY = "{{ incus_placement_spread_key }}"
+
 
 def parse_bytes(size):
     # Incus size string ("60GiB", "512MiB", "1000MB", or a bare byte count) -> int bytes.
@@ -44,9 +60,11 @@ def instance_placement(request, candidate_members):
     need_mem = need.memory_size          # 0 == no limits.memory set on the instance
     arch = request.architecture
     want_gpu = request.config.get("user.gpu", "") in ["1", "true", "yes", "required"]
+    want_group = request.config.get(SPREAD_KEY, "") if SPREAD_KEY != "" else ""
 
     log_info("placement: reason=", request.reason, " name=", request.name,
-             " arch=", arch, " mem=", need_mem, " cpu=", need.cpu_cores, " gpu=", want_gpu)
+             " arch=", arch, " mem=", need_mem, " cpu=", need.cpu_cores, " gpu=", want_gpu,
+             " spread=", want_group)
     if need_mem == 0:
         log_warn(request.name, ": no limits.memory (missing flavor?); headroom floor only")
 
@@ -62,6 +80,7 @@ def instance_placement(request, candidate_members):
     best = None
     best_free = -1
     best_load = 0.0
+    best_peers = -1   # instances of want_group already on the chosen member; -1 == nothing chosen
 
     for member in candidate_members:
         res = get_cluster_member_resources(member.server_name)
@@ -98,9 +117,20 @@ def instance_placement(request, candidate_members):
         #    on this member (all projects — "" == every project) and require the new cap to leave
         #    DISK_HEADROOM under DISK_BUDGET. Bounds the worst case (all thin disks fully grown),
         #    which is what matters on a shared, thin-provisioned ZFS pool. Opt-in via DISK_BUDGET.
+        # One listing per member, shared by the disk gate and the spread count below — both walk
+        # every instance on the member across every project ("" == all projects).
+        # ARGUMENT ORDER IS (project, location) — `starlark.UnpackArgs(..., "project??", &project,
+        # "location??", &location)` in Incus's instance_placement.go. Passing the member first
+        # filters on a PROJECT of that name, which never matches, and the call then returns an
+        # empty list with no error. That silently disabled the disk gate below from the day it was
+        # written: `committed` was always 0, so the budget never bit. Empty project = all projects.
+        member_instances = []
+        if (DISK_BUDGET > 0 and need_disk > 0) or want_group != "":
+            member_instances = get_instances("", member.server_name)
+
         if DISK_BUDGET > 0 and need_disk > 0:
             committed = 0
-            for inst in get_instances(member.server_name, ""):
+            for inst in member_instances:
                 rd = inst.expanded_devices.get("root", {})
                 if rd.get("pool", "") != disk_pool:
                     continue
@@ -115,17 +145,39 @@ def instance_placement(request, candidate_members):
                          " + need ", need_disk, " + headroom exceeds budget ", DISK_BUDGET)
                 continue
 
-        # 5. Best fit: most free RAM, lowest 1-minute load as tiebreak.
+        # 5. Anti-affinity: how many of this instance's spread group are already here?
+        #    A count, not a gate — with more replicas than members the surplus has to land
+        #    somewhere, and refusing would be worse than doubling up evenly.
+        peers = 0
+        if want_group != "":
+            for inst in member_instances:
+                if inst.expanded_config.get(SPREAD_KEY, "") == want_group:
+                    peers = peers + 1
+
+        # 6. Best fit. FEWEST GROUP PEERS FIRST, then most free RAM, then lowest 1-minute load.
+        #    Ordering matters: free RAM ahead of peers would let one roomy member take a whole
+        #    quorum. When nothing declares a group, peers is 0 everywhere and this is the same
+        #    most-free-RAM choice it has always been.
         # NB: `load` is a reserved word in Starlark (the load() statement), so use load_avg.
         state = get_cluster_member_state(member.server_name)
         load_avg = state.sysinfo.load_averages[0] if state.sysinfo.load_averages else 0.0
-        if free > best_free or (free == best_free and load_avg < best_load):
+        better = False
+        if best == None:
+            better = True
+        elif peers < best_peers:
+            better = True
+        elif peers == best_peers:
+            if free > best_free or (free == best_free and load_avg < best_load):
+                better = True
+        if better:
             best = member.server_name
             best_free = free
             best_load = load_avg
+            best_peers = peers
 
     if best == None:
         fail("no cluster member matches arch/resources/hints for " + request.name)
 
-    log_info("placing ", request.name, " on ", best, " (free_ram=", best_free, ")")
+    log_info("placing ", request.name, " on ", best, " (free_ram=", best_free,
+             " group_peers=", best_peers, ")")
     set_target(best)

@@ -238,3 +238,13 @@ incus_placement_min_free_ram_mb: 1024
 # set it per host to the usable pool size MINUS non-instance consumers (OS datasets, image store).
 incus_placement_pool_budget_gb: 0
 incus_placement_min_free_disk_mb: 10240
+
+# Anti-affinity key for placement.star.j2. Instances whose (expanded) config carries this key are
+# spread across members by its VALUE — the member holding the fewest of the same group wins, ahead
+# of free RAM. Instances without the key are unaffected.
+#
+# Set it on a machine template rather than a profile when the point is to spread THAT pool: CAPN's
+# LXCMachineSpec.Config reaches instance config, so a KubeadmControlPlane's template can declare
+# `user.placement-group: <cluster>-cp` and get one replica per host without CAPI failure domains,
+# which this provider does not implement. Empty string disables the gate entirely.
+incus_placement_spread_key: "user.placement-group"
