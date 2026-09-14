@@ -26,6 +26,13 @@ unifi_network_password: ""
 # Consoles ship a self-signed certificate.
 unifi_network_validate_certs: false
 
+# Master switch, read through `| bool` so a string from `-e unifi_network_enabled=false` behaves as
+# written (bare `-e key=value` passes a STRING, and a non-empty string is truthy).
+# Default on, so declaring reserved ranges is enough to get the check. Set false to
+# keep the declaration in code while the check is not yet runnable — a missing credential should
+# show as a deliberate, greppable "off" rather than as a broken playbook or, worse, a silent skip.
+unifi_network_enabled: true
+
 # Blocks that must stay OUTSIDE the DHCP pool. Each entry:
 #   name:    what the block is for, quoted back in the failure message   [required]
 #   network: the UniFi network's display name (e.g. "Default")           [required]

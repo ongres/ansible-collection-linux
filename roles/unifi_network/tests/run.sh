@@ -65,6 +65,10 @@ run "an incomplete reserved range is refused" fail "need name, network, first an
 run "no reserved ranges means no work"        ok "" -e '{"unifi_network_reserved_ranges":[]}'
 run "reserved ranges without credentials are refused" fail "unifi_network_username/password are empty" \
     -e "$RESERVED"
+run "the switch turns the check off without breaking the run" ok "NOT verified against" \
+    -e "$RESERVED" -e '{"unifi_network_enabled":false}'
+run "the switch also accepts the string form -e takes" ok "NOT verified against" \
+    -e "$RESERVED" -e unifi_network_enabled=false
 
 echo
 echo "passed: $pass   failed: $fail"
