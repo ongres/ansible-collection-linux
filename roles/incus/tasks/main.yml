@@ -102,12 +102,24 @@
 # So a member holding no local instances never brings incusd up after a reboot: peers reach a
 # member on its :8443 API, which nothing socket-activates, and it sits OFFLINE in
 # `incus cluster list` until someone runs an incus command on it. Measured on `yang`, 2026-09-11.
-# Enabling the service directly makes systemd start it at boot regardless of what is placed there.
-- name: Ensure incus.service starts at boot on cluster members
-  ansible.builtin.systemd_service:
-    name: incus.service
-    enabled: true
+# `systemctl enable incus.service` DOES NOT WORK for this, and fails silently: the unit's [Install]
+# section is only `Also=incus-startup.service incus.socket`, with no WantedBy=, so enabling it
+# creates no symlink into any target and `systemctl is-enabled` reports `indirect` forever.
+# add-wants writes the multi-user.target.wants symlink directly, which is the supported way to make
+# a unit start at boot when its own [Install] will not ask for it.
+- name: Check whether incus.service is already wanted at boot
+  ansible.builtin.stat:
+    path: /etc/systemd/system/multi-user.target.wants/incus.service
+  register: _incus_boot_want
   when: incus_cluster_enabled
+
+- name: Ensure incus.service starts at boot on cluster members
+  ansible.builtin.command:
+    cmd: systemctl add-wants multi-user.target incus.service
+  when:
+    - incus_cluster_enabled
+    - not _incus_boot_want.stat.exists
+  changed_when: true
 
 - name: Configure Incus projects
   ansible.builtin.include_tasks: projects.yml

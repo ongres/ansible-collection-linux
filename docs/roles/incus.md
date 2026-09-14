@@ -334,8 +334,8 @@ configures the `ovn-central` RAFT database (central nodes) and the `ovn-controll
 (all members), and points Incus at the OVN northbound DB. It follows the Incus
 [OVN setup guide](https://linuxcontainers.org/incus/docs/main/howto/network_ovn_setup/).
 
-> **Validated on a three-member rack, 2026-09-11.** Central-node topology is driven by explicit
-> vars, not inventory auto-discovery.
+> **Validated on a three-member rack, 2026-09-11**, including the member-rejoin reboot gate on
+> 2026-09-14. Central-node topology is driven by explicit vars, not inventory auto-discovery.
 
 > **Secure the databases.** By default `ovn-central` is started with
 > `--db-{nb,sb}-create-insecure-remote=yes`, which opens 6641/6642 in **plaintext** on
