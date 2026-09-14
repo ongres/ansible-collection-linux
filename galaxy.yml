@@ -1,6 +1,6 @@
 namespace: ongres
 name: linux
-version: 2.10.1
+version: 2.11.1
 readme: README.md
 authors:
   - OnGres <info@ongres.com>

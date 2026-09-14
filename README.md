@@ -111,6 +111,7 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | `nfs_server` | NFS exports via nfs-kernel-server | [nfs_server.yml](playbooks/nfs_server.yml) | [docs](docs/roles/nfs_server.md) |
 | `netplan_bridge` | Native Linux bridges via netplan, behind a rollback guard (an Incus OVN uplink that costs no extra port) | [netplan_bridge.yml](playbooks/netplan_bridge.yml) | [docs](docs/roles/netplan_bridge.md) |
 | `unifi_network` | Assert a UniFi controller's DHCP pools still leave reserved address blocks alone (read-only) | [unifi_network.yml](playbooks/unifi_network.yml) | [docs](docs/roles/unifi_network.md) |
+| `zfs_relocate` | Move an existing directory onto its own ZFS dataset and free the space it used (verified copy, then delete) | [zfs_relocate.yml](playbooks/zfs_relocate.yml) | [docs](docs/roles/zfs_relocate.md) |
 | `iscsi_target` | iSCSI export of ZFS zvols via LIO (targetcli) | [iscsi_target.yml](playbooks/iscsi_target.yml) | [docs](docs/roles/iscsi_target.md) |
 | `restic_rest_server` | Restic REST server, append-only, one repo per device | [restic_rest_server.yml](playbooks/restic_rest_server.yml) | [docs](docs/roles/restic_rest_server.md) |
 | `restic_backup` | Back up files to a restic repository on a systemd timer (the client side) | [restic_backup.yml](playbooks/restic_backup.yml) | [docs](docs/roles/restic_backup.md) |

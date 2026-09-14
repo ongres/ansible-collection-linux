@@ -1,0 +1,43 @@
+---
+# Move an existing directory onto its own ZFS dataset, and free the space it used.
+#
+# THE POINT IS THE SPACE, not the dataset. Mounting a dataset over a populated directory hides the
+# old contents rather than reclaiming them — the files stay on the original filesystem, still
+# consuming it, invisible to `du`. So this renames the directory aside, mounts the dataset, copies
+# the data in, verifies it, and only then deletes the original.
+#
+# ORDER OF OPERATIONS, because each step is chosen to fail safe:
+#   1. skip entirely if the dataset already exists and is mounted at the path (idempotent)
+#   2. check the pool has room for the source
+#   3. stop the services that hold the directory open
+#   4. rename <path> -> <path>.zfs-migrating   (a rename, so it needs no free space and is atomic)
+#   5. create the dataset with mountpoint=<path>
+#   6. rsync -aHAX --numeric-ids from the renamed copy    (-H matters: image stores are hardlinked)
+#   7. compare file counts, and only then delete the renamed copy
+#   8. start the services again
+# A failure anywhere leaves the original directory intact under its .zfs-migrating name; the role
+# still restarts the services, and never deletes anything it has not verified.
+
+zfs_relocate_pool: zp0
+# Parent dataset under the pool; datasets are created as <pool>/<parent>/<name>.
+zfs_relocate_parent: plain
+
+# Directories to relocate. Each entry:
+#   name:       dataset name under the parent                                    [required]
+#   path:       absolute directory to relocate                                   [required]
+#   services:   systemd units to stop for the move and start afterwards (default []).
+#               Write them OUTERMOST FIRST — a CI runner before the container engine it drives.
+#               They are stopped in that order and started in reverse. Units that are absent or
+#               inactive are skipped, not an error.
+#   properties: extra ZFS properties merged over zfs_relocate_default_properties
+zfs_relocate_items: []
+
+# Defaults suited to container image stores: no atime churn, and the xattr/ACL settings overlayfs
+# needs on ZFS. Overridden per item via `properties`.
+zfs_relocate_default_properties:
+  atime: "off"
+  xattr: sa
+  acltype: posixacl
+
+# Suffix for the renamed original while the copy is in flight.
+zfs_relocate_staging_suffix: .zfs-migrating

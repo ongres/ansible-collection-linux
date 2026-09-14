@@ -1,0 +1,22 @@
+---
+- name: Assert every relocation is fully specified
+  ansible.builtin.assert:
+    that:
+      - item.name is defined and item.name | length > 0
+      - item.path is defined and item.path.startswith('/')
+    fail_msg: "zfs_relocate_items entries need a `name` and an absolute `path` (got: {{ item }})"
+    quiet: true
+  loop: "{{ zfs_relocate_items }}"
+
+- name: Install rsync
+  ansible.builtin.apt:
+    name: rsync
+    state: present
+  when: zfs_relocate_items | length > 0
+
+- name: Relocate each directory onto its dataset
+  ansible.builtin.include_tasks: relocate.yml
+  loop: "{{ zfs_relocate_items }}"
+  loop_control:
+    loop_var: item
+    label: "{{ item.path }} -> {{ zfs_relocate_pool }}/{{ zfs_relocate_parent }}/{{ item.name }}"
