@@ -109,6 +109,7 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | `sanoid_syncoid` | ZFS snapshot policies (sanoid) and push replication (syncoid) | [sanoid_syncoid.yml](playbooks/sanoid_syncoid.yml) | [docs](docs/roles/sanoid_syncoid.md) |
 | `zfs_syncuser` | Restricted user for receiving ZFS send streams | [zfs_syncuser.yml](playbooks/zfs_syncuser.yml) | [docs](docs/roles/zfs_syncuser.md) |
 | `nfs_server` | NFS exports via nfs-kernel-server | [nfs_server.yml](playbooks/nfs_server.yml) | [docs](docs/roles/nfs_server.md) |
+| `netplan_bridge` | Native Linux bridges via netplan, behind a rollback guard (an Incus OVN uplink that costs no extra port) | [netplan_bridge.yml](playbooks/netplan_bridge.yml) | [docs](docs/roles/netplan_bridge.md) |
 | `iscsi_target` | iSCSI export of ZFS zvols via LIO (targetcli) | [iscsi_target.yml](playbooks/iscsi_target.yml) | [docs](docs/roles/iscsi_target.md) |
 | `restic_rest_server` | Restic REST server, append-only, one repo per device | [restic_rest_server.yml](playbooks/restic_rest_server.yml) | [docs](docs/roles/restic_rest_server.md) |
 | `restic_backup` | Back up files to a restic repository on a systemd timer (the client side) | [restic_backup.yml](playbooks/restic_backup.yml) | [docs](docs/roles/restic_backup.md) |

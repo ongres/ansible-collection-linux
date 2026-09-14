@@ -1,0 +1,53 @@
+---
+# Native Linux bridges declared through netplan, in a file of this role's own.
+#
+# WHY A ROLE AND NOT A HAND-WRITTEN FILE: applying a bad network configuration over SSH strands
+# the host, and a rack host's recovery path is a KVM switch and somebody walking to it. Every
+# apply here is therefore guarded by a host-side rollback timer that restores the previous
+# /etc/netplan and re-applies it unless this role cancels the timer after verifying the host is
+# still reachable. See tasks/main.yml.
+#
+# THE CASE THIS EXISTS FOR: an Incus OVN uplink. Incus enslaves a bare NIC to an OVS bridge and
+# refuses it outright if it carries an address, but hangs a veth pair off a NATIVE bridge and
+# leaves its addressing alone — so a host with one cable can carry its own IP and the OVN uplink
+# on the same port, provided that port is in a bridge. See the incus role's `incus_ovn_*` vars.
+
+# Bridges to declare. Each entry:
+#   name:        bridge interface name (e.g. br0)                         [required]
+#   interfaces:  list of NICs to enslave; [] is a valid, address-less bridge
+#   dhcp4/dhcp6: bridge addressing (default false)
+#   accept_ra:   default false
+#   addresses:   list of static CIDR addresses (optional)
+#   routes:      list of netplan route mappings (optional)
+#   nameservers: netplan nameservers mapping (optional)
+#   link_local:  netplan link-local list; [] suppresses the 169.254/fe80 addresses
+#   parameters:  netplan bridge parameters (default: stp off, forward-delay 0)
+#   optional:    don't block boot on this bridge (default true)
+netplan_bridges: []
+
+# Enslaved NICs are also emitted as `ethernets:` entries with DHCP off, so a lower-numbered
+# netplan file (or NetworkManager's catch-all) cannot keep addressing an interface that is now a
+# bridge port. Set false only if something else owns those definitions.
+netplan_bridge_manage_ports: true
+
+# This role's own netplan file. The 60- prefix puts it after the installer's 00- file, so its
+# ethernet overrides win the merge.
+netplan_bridge_file: /etc/netplan/60-ongres-bridges.yaml
+
+# Seconds before the host-side rollback fires. The role cancels it once it has verified the host.
+# 0 disables the guard entirely — only for a host you can physically reach.
+netplan_bridge_rollback_seconds: 180
+
+# Address the host must still reach after the apply, as proof the change did not strand it.
+# Empty = only check that every declared bridge came up.
+netplan_bridge_verify_host: ""
+
+# Enslaving the interface that currently carries the default route is how the OVN uplink ends up
+# on a single-cabled host — but only works if the BRIDGE takes over the addressing. The role
+# refuses that combination unless the bridge has dhcp4 or static addresses. Set true to skip the
+# check (you are then responsible for the host's addressing).
+netplan_bridge_allow_unaddressed_primary: false
+
+# Seconds to wait after `netplan apply` before checking the bridges — the renderer has to build
+# them and re-acquire addressing first.
+netplan_bridge_settle_seconds: 10

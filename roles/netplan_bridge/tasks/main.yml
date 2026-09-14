@@ -1,0 +1,121 @@
+---
+# Declare native Linux bridges via netplan, behind a rollback guard.
+#
+# THE GUARD IS THE POINT. `netplan apply` can take the host off the network, and then no later
+# Ansible task can repair it — the connection this role runs over is the thing it just broke. So
+# before applying, a systemd transient timer is armed ON THE HOST to restore the previous
+# /etc/netplan and re-apply it. The role cancels that timer only after proving, over the
+# still-working connection, that the bridges came up and the host can still reach the network.
+#
+# The cancel is a plain task at the end of the block, deliberately NOT in `always`: any failure
+# above aborts the block, the timer survives, and the host heals itself a few minutes later.
+
+- name: Assert every bridge has a name
+  ansible.builtin.assert:
+    that:
+      - item.name is defined
+      - item.name | length > 0
+    fail_msg: "netplan_bridges entries need a `name` (got: {{ item }})"
+    quiet: true
+  loop: "{{ netplan_bridges }}"
+
+- name: Read the interfaces carrying the default route
+  ansible.builtin.command:
+    cmd: ip -o route show default
+  register: _netplan_bridge_default_route
+  check_mode: false
+  changed_when: false
+
+# Enslaving the default-route NIC is exactly how a single-cabled host gets an OVN uplink — but the
+# bridge has to take the addressing over, or the host loses its network the instant netplan applies.
+- name: Refuse to enslave the default-route interface into an unaddressed bridge
+  ansible.builtin.assert:
+    that: >-
+      netplan_bridge_allow_unaddressed_primary
+      or (item.interfaces | default([])
+          | intersect(_netplan_bridge_default_route.stdout | regex_findall('dev (\S+)'))
+          | length == 0)
+      or (item.dhcp4 | default(false))
+      or (item.addresses | default([]) | length > 0)
+    fail_msg: >-
+      Bridge {{ item.name }} enslaves an interface that carries this host's default route
+      ({{ item.interfaces | default([]) | join(', ') }}), but the bridge has neither dhcp4 nor
+      static addresses — applying it would strand the host. Give the bridge the addressing
+      (dhcp4: true, or addresses:), or set netplan_bridge_allow_unaddressed_primary if something
+      else provides it.
+    quiet: true
+  loop: "{{ netplan_bridges }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Declare the bridges
+  ansible.builtin.template:
+    src: bridges.yaml.j2
+    dest: "{{ netplan_bridge_file }}"
+    # netplan warns loudly about world-readable configuration; ownership comes from `become: true`,
+    # and leaving it implicit is what lets the offline test suite render this unprivileged.
+    mode: "0600"
+  register: _netplan_bridge_file_state
+
+- name: Apply the bridge configuration
+  when: _netplan_bridge_file_state is changed and not ansible_check_mode
+  block:
+    # The rollback copy is what is on disk MINUS our file, i.e. the configuration that was working
+    # before this run — not whatever a previous run of this role left behind.
+    - name: Arm the host-side rollback timer
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          rm -rf /root/.netplan-rollback
+          cp -a /etc/netplan /root/.netplan-rollback
+          rm -f "/root/.netplan-rollback/$(basename '{{ netplan_bridge_file }}')"
+          systemctl stop ongres-netplan-rollback.timer 2>/dev/null || true
+          systemctl reset-failed ongres-netplan-rollback.timer 2>/dev/null || true
+          systemd-run --unit=ongres-netplan-rollback \
+            --on-active={{ netplan_bridge_rollback_seconds }} \
+            /bin/sh -c 'rm -f /etc/netplan/*.yaml && cp -a /root/.netplan-rollback/. /etc/netplan/ && netplan apply'
+      changed_when: true
+      when: netplan_bridge_rollback_seconds | int > 0
+
+    # netplan parses EVERY file in the directory, so a bad render breaks configuration this role
+    # never touched. Catch it before apply — generate writes backend config, it does not change
+    # the running network.
+    - name: Check the whole netplan configuration parses
+      ansible.builtin.command:
+        cmd: netplan generate
+      changed_when: false
+
+    - name: Apply netplan
+      ansible.builtin.command:
+        cmd: netplan apply
+      changed_when: true
+
+    # Give the renderer time to build the bridge and re-acquire addressing before judging it.
+    - name: Wait for the bridges to settle
+      ansible.builtin.pause:
+        seconds: "{{ netplan_bridge_settle_seconds }}"
+
+    - name: Verify every declared bridge exists and is up
+      ansible.builtin.command:
+        cmd: ip -br link show {{ item.name }}
+      register: _netplan_bridge_check
+      changed_when: false
+      failed_when: _netplan_bridge_check.rc != 0 or ('UP' not in _netplan_bridge_check.stdout)
+      loop: "{{ netplan_bridges }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Verify the host can still reach the network
+      ansible.builtin.command:
+        cmd: ping -c2 -W2 {{ netplan_bridge_verify_host }}
+      changed_when: false
+      when: netplan_bridge_verify_host | length > 0
+
+    # Reached only when every check above passed.
+    - name: Cancel the rollback timer
+      ansible.builtin.shell:
+        cmd: |
+          systemctl stop ongres-netplan-rollback.timer 2>/dev/null || true
+          systemctl reset-failed ongres-netplan-rollback.timer 2>/dev/null || true
+      changed_when: false
+      when: netplan_bridge_rollback_seconds | int > 0

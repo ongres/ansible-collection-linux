@@ -1,0 +1,11 @@
+---
+# Offline harness: renders the role against stub commands and never touches a real network.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    netplan_bridge_file: "{{ lookup('env', 'NETPLAN_OUT') }}"
+    netplan_bridge_rollback_seconds: 0     # no systemd in the harness
+    netplan_bridge_settle_seconds: 0
+  roles:
+    - role: ongres.linux.netplan_bridge

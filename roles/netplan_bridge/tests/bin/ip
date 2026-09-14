@@ -1,0 +1,13 @@
+#!/bin/sh
+# Stub: `ip -o route show default` returns DEFAULT_ROUTE_DEV (empty = no default route);
+# `ip -br link show X` reports UP unless X is in BRIDGE_DOWN.
+case "$*" in
+  *"route show default"*)
+    [ -n "$DEFAULT_ROUTE_DEV" ] && echo "default via 10.0.0.1 dev $DEFAULT_ROUTE_DEV proto dhcp"
+    exit 0 ;;
+  *"-br link show"*)
+    name="${*##* }"
+    case " $BRIDGE_DOWN " in *" $name "*) echo "$name DOWN"; exit 0 ;; esac
+    echo "$name UP"; exit 0 ;;
+esac
+exit 0
