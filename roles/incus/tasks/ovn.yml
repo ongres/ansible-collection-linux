@@ -132,12 +132,74 @@
       check_mode: false
       changed_when: false
 
-    # Map name -> status ("Pending" until finalized, then "Created").
-    - name: Compute network status map
+    # Map name -> status ("Pending" until finalized, then "Created") and name -> live config.
+    - name: Compute network status and config maps
       ansible.builtin.set_fact:
         _incus_net_status: >-
           {{ dict(_incus_networks.stdout | from_json | map(attribute='name') | list
              | zip(_incus_networks.stdout | from_json | map(attribute='status') | list)) }}
+        _incus_net_config: >-
+          {{ dict(_incus_networks.stdout | from_json | map(attribute='name') | list
+             | zip(_incus_networks.stdout | from_json
+                   | map(attribute='config', default={}) | list)) }}
+
+    # Every create below is guarded on ABSENCE, so editing incus_ovn_uplink_config or a network's
+    # config after the network exists would otherwise do nothing and still report success — the
+    # same shape as the storage-pool bug where a wrong first result froze in place invisibly. Flatten
+    # what is declared so it can be compared against what is live.
+    - name: Flatten the declared network configuration
+      ansible.builtin.set_fact:
+        _incus_net_declared: "{{ _declared_uplink + _declared_overlays }}"
+      vars:
+        _declared_uplink: >-
+          {{ incus_ovn_uplink_config | dict2items
+             | map('combine', {'net': incus_ovn_uplink_name}) | list }}
+        _declared_overlays: >-
+          {%- set out = [] -%}
+          {%- for n in incus_ovn_networks -%}
+          {%- for k, v in (n.config | default({})).items() -%}
+          {{- out.append({'net': n.name, 'key': k, 'value': v}) or '' -}}
+          {%- endfor -%}
+          {%- endfor -%}
+          {{ out }}
+
+    - name: Collect drift between the declared and live network configuration
+      ansible.builtin.set_fact:
+        _incus_net_drift: >-
+          {{ _incus_net_drift | default([])
+             + [item.net ~ ' ' ~ item.key ~ ': declared ' ~ item.value
+                ~ ', live ' ~ _incus_net_config.get(item.net, {}).get(item.key, '(unset)')] }}
+      when:
+        - item.net in _incus_net_status
+        - _incus_net_config.get(item.net, {}).get(item.key, '(unset)') | string != item.value | string
+      loop: "{{ _incus_net_declared }}"
+      loop_control:
+        label: "{{ item.net }}/{{ item.key }}"
+
+    # Reconciling automatically would be wrong: several of these keys cannot usefully change in
+    # place. Moving ipv4.ovn.ranges, for one, does not move the address an existing OVN network
+    # already holds in volatile.network.ipv4.address — the overlay has to be re-created to draw
+    # from the new range. So report and stop, the way capn_shape_guard does.
+    - name: Refuse to run against a network whose configuration has drifted
+      ansible.builtin.fail:
+        msg: |
+          The declared OVN network configuration differs from what is live, and every create in
+          this role is guarded on absence — so applying would change nothing and report success.
+
+          {% for d in _incus_net_drift %}  - {{ d }}
+          {% endfor %}
+          These are not reconciled in place because several cannot be: changing ipv4.ovn.ranges
+          does not move an address a network already holds. To apply the change, delete the
+          affected networks and let this role re-create them (ON THE MEMBER THAT OWNS THEM, and
+          note incusd caches its OVN client — restart incus there if a delete hangs):
+
+            incus network delete {{ incus_ovn_networks | map(attribute='name') | join(' ') }}
+            incus network delete {{ incus_ovn_uplink_name }}
+            # re-run this role, then restart ovn-controller on every member or no chassis registers
+
+          Deleting an OVN network takes every instance on it with it. Check `incus network show`
+          for what is attached first.
+      when: _incus_net_drift | default([]) | length > 0
 
     - name: Create pending uplink on each member
       ansible.builtin.command:
