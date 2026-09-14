@@ -1,0 +1,7 @@
+---
+# Offline harness: unifi_network_config_override replaces the controller, so no HTTP happens.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - role: ongres.linux.unifi_network
