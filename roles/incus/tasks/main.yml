@@ -93,6 +93,22 @@
     - incus_service_wait_for_dns
     - incus_service_dns_wait_name | length > 0
 
+# A CLUSTER MEMBER MUST RUN ITS DAEMON AT BOOT, and the packaged units do not guarantee that.
+# incus.service ships socket-activated ("indirect"), and incus-startup.service — the only unit
+# WantedBy=multi-user.target — runs `incusd activateifneeded`, which upstream starts only when the
+# host has auto-started instances, instances that were running before the last shutdown, or
+# scheduled snapshots (cmd/incusd/main_activateifneeded.go). It has NO cluster-membership check.
+#
+# So a member holding no local instances never brings incusd up after a reboot: peers reach a
+# member on its :8443 API, which nothing socket-activates, and it sits OFFLINE in
+# `incus cluster list` until someone runs an incus command on it. Measured on `yang`, 2026-09-11.
+# Enabling the service directly makes systemd start it at boot regardless of what is placed there.
+- name: Ensure incus.service starts at boot on cluster members
+  ansible.builtin.systemd_service:
+    name: incus.service
+    enabled: true
+  when: incus_cluster_enabled
+
 - name: Configure Incus projects
   ansible.builtin.include_tasks: projects.yml
   when: incus_projects | length > 0

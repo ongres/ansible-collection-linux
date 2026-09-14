@@ -74,6 +74,8 @@ are installed `latest`; with no channel they are `present` and apt owns the vers
 | `incus_ovn_central` | `false` | Is this host an OVN central (RAFT NB/SB DB + northd) node? |
 | `incus_ovn_local_address` | `""` | This host's address for OVN DB binding + Geneve encapsulation |
 | `incus_ovn_central_addresses` | `[]` | Addresses of all OVN central nodes (first = RAFT bootstrap) |
+| `incus_ovn_db_local_only` | `false` | **Single-central only.** Bind the OVN databases to their unix sockets only (nothing on 6641/6642) |
+| `incus_ovn_encap_address` | `""` | Geneve tunnel endpoint for this host, when it should differ from `incus_ovn_local_address` (empty = same) |
 | `incus_ovn_northbound_connection` | `""` | Override the derived NB connection string (default `tcp:<addr>:6641,…`) |
 | `incus_ovn_southbound_connection` | `""` | Override the derived SB connection string (default `tcp:<addr>:6642,…` or local socket) |
 | `incus_ovn_manage_networks` | `false` | Create the uplink + OVN networks (enable on **one** designated node) |
@@ -332,16 +334,37 @@ configures the `ovn-central` RAFT database (central nodes) and the `ovn-controll
 (all members), and points Incus at the OVN northbound DB. It follows the Incus
 [OVN setup guide](https://linuxcontainers.org/incus/docs/main/howto/network_ovn_setup/).
 
-> **Validate on hardware.** The OVN control plane is real host plumbing. Databases are configured
-> insecurely (TCP, no TLS), so run OVN traffic over a trusted network (e.g. Tailscale) or add TLS as
-> a follow-up. Central-node topology is driven by explicit vars, not inventory auto-discovery.
+> **Validated on a three-member rack, 2026-09-11.** Central-node topology is driven by explicit
+> vars, not inventory auto-discovery.
+
+> **Secure the databases.** By default `ovn-central` is started with
+> `--db-{nb,sb}-create-insecure-remote=yes`, which opens 6641/6642 in **plaintext** on
+> `incus_ovn_local_address` — anything that can reach them can rewrite the virtual network.
+>
+> - **Single central:** set `incus_ovn_db_local_only: true`. The databases then bind only their
+>   unix sockets and nothing listens on the network at all.
+> - **Clustered central (RAFT):** local-only is *not* available, and the reason is easy to miss —
+>   ovsdb clients are **leader-only** by default, so a unix-socket client on a follower fails with
+>   `database connection failed ()` and has no second address to try. (Measured: OK on the leader,
+>   FAIL on both followers.) Instead put `incus_ovn_local_address` on a trusted transport such as
+>   Tailscale, and keep the data plane fast by setting **`incus_ovn_encap_address`** to the host's
+>   LAN address: the databases and RAFT then ride the encrypted link while Geneve — which carries
+>   every instance packet and wants the biggest MTU — stays on the physical LAN.
+
+> **Two ordering rules in a cluster**, both learned the hard way:
+> 1. `network.ovn.northbound_connection` is a **cluster-wide** Incus key. Setting it makes incusd
+>    notify every peer, and each peer validates by connecting to its **own** OVS — so it fails until
+>    every member has Open vSwitch (`failed to notify peer …: Failed to connect to OVS`). The role
+>    therefore sets it only from the `incus_ovn_manage_networks` node, so **run that node last**.
+> 2. For the same reason, install OVN on the other members before the designated one.
 
 Per host (central node shown; on non-central members set `incus_ovn_central: false`):
 
 ```yaml
 incus_ovn_enabled: true
 incus_ovn_central: true                    # RAFT DB + northd on this node
-incus_ovn_local_address: "{{ ansible_host }}"     # e.g. the Tailscale IP
+incus_ovn_local_address: "{{ ansible_host }}"     # DB bind + RAFT (put on Tailscale)
+incus_ovn_encap_address: "192.168.0.155"   # Geneve data plane (the fast LAN)
 incus_ovn_central_addresses:               # all central nodes; first = RAFT bootstrap
   - "<eros-ip>"
   # - "<yin-ip>"      # add the other two for a 3-node HA central
@@ -370,6 +393,12 @@ incus_ovn_networks:
 The uplink is created pending on each member first, then finalized cluster-wide; overlay networks
 attach to it. All creation steps are idempotent (skipped when the network already exists / is
 `Created`).
+
+The uplink's `parent` may be a bare NIC **or a native Linux bridge**, and the difference matters on a
+host with one cable: Incus enslaves a bare NIC to an OVS bridge and refuses it outright if it has an
+address (*"Cannot start network as uplink network interface … has one or more IP addresses
+configured on it"*), whereas a native bridge gets a **veth pair** into Incus's OVS bridge and keeps
+its own addressing. So `parent: br0` lets the uplink share the host's existing port.
 
 
 ## Instance placement scriptlet

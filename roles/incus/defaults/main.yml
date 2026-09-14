@@ -179,6 +179,31 @@ incus_ovn_local_address: ""
 # A single-central setup is just one address. Used to template /etc/default/ovn-central
 # and to derive the northbound/southbound connection strings.
 incus_ovn_central_addresses: []
+# SINGLE-CENTRAL ONLY. Keep the OVN databases off the network: bind only their local unix
+# sockets, so nothing listens on 6641/6642 at all. Without this, ovn-central is started
+# with --db-{nb,sb}-create-insecure-remote=yes, which opens those ports in PLAINTEXT on
+# incus_ovn_local_address — i.e. to that whole subnet — and anything that reaches them can
+# rewrite the virtual network.
+#
+# NOT usable with a RAFT cluster, and the reason is not obvious: ovsdb clients are
+# leader-only by default, so a client on a FOLLOWER gets "database connection failed ()"
+# with no redirect to try. Measured on a three-member rack 2026-09-11 — the unix socket
+# worked on the leader and failed on both followers. A clustered deployment therefore needs
+# real client remotes; put them on a trusted network (see incus_ovn_encap_address, which
+# lets the Geneve data plane stay on a fast LAN while the databases ride Tailscale).
+# Asserted against incus_ovn_central_addresses | length > 1.
+incus_ovn_db_local_only: false
+
+# Geneve tunnel endpoint for THIS host (ovn-encap-ip), when it should differ from
+# incus_ovn_local_address. Empty = use incus_ovn_local_address.
+#
+# Why split them: incus_ovn_local_address binds the OVN databases and the RAFT ports, which
+# is control-plane traffic that wants an authenticated, encrypted transport (e.g. Tailscale),
+# while ovn-encap-ip carries every instance packet between members and wants the fastest path
+# with the largest MTU (the physical LAN). Geneve over WireGuard pays a second encapsulation
+# and drops the usable MTU far enough that a CNI inside the instances has to shrink again.
+incus_ovn_encap_address: ""
+
 # Overrides for the derived connection strings (leave empty to derive from the addresses
 # above: tcp:<addr>:6641 for NB, tcp:<addr>:6642 for SB, or the local unix socket when a
 # single central node is also this host).

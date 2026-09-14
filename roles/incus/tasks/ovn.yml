@@ -9,13 +9,32 @@
   ansible.builtin.set_fact:
     _incus_ovn_nb: >-
       {{ incus_ovn_northbound_connection if (incus_ovn_northbound_connection | length > 0)
-         else (incus_ovn_central_addresses | map('regex_replace', '^', 'tcp:') | map('regex_replace', '$', ':6641') | join(',')) }}
+         else ('unix:/run/ovn/ovnnb_db.sock' if incus_ovn_db_local_only
+               else (incus_ovn_central_addresses | map('regex_replace', '^', 'tcp:') | map('regex_replace', '$', ':6641') | join(','))) }}
     _incus_ovn_sb: >-
       {{ incus_ovn_southbound_connection if (incus_ovn_southbound_connection | length > 0)
          else ('unix:/run/ovn/ovnsb_db.sock'
-               if (incus_ovn_central_addresses | length == 1 and incus_ovn_central)
+               if (incus_ovn_db_local_only or (incus_ovn_central_addresses | length == 1 and incus_ovn_central))
                else (incus_ovn_central_addresses | map('regex_replace', '^', 'tcp:') | map('regex_replace', '$', ':6642') | join(','))) }}
-    _incus_ovn_encap_ip: "{{ incus_ovn_local_address if (incus_ovn_local_address | length > 0) else '127.0.0.1' }}"
+    _incus_ovn_encap_ip: >-
+      {{ incus_ovn_encap_address if (incus_ovn_encap_address | length > 0)
+         else (incus_ovn_local_address if (incus_ovn_local_address | length > 0) else '127.0.0.1') }}
+
+# ovsdb clients are leader-only by default, and a single unix socket gives them nothing else to
+# try — so on a RAFT follower every client fails with "database connection failed ()". Verified on
+# hardware 2026-09-11: OK on the leader, FAIL on both followers.
+- name: Assert the OVN databases are single-central when they are local-only
+  ansible.builtin.assert:
+    that:
+      - incus_ovn_central
+      - incus_ovn_central_addresses | length <= 1
+    fail_msg: >-
+      incus_ovn_db_local_only works only for a SINGLE ovn-central. ovsdb clients are leader-only,
+      so a unix-socket client on a RAFT follower cannot reach the database and has no other
+      address to fall back to. For a clustered central, leave it false and put
+      incus_ovn_local_address on a trusted network (Tailscale), keeping the Geneve data plane on
+      the LAN via incus_ovn_encap_address.
+  when: incus_ovn_db_local_only
 
 # --- Packages ---
 - name: Install OVN host packages (all members)
@@ -86,10 +105,20 @@
   check_mode: false
   changed_when: false
 
+# network.ovn.northbound_connection is a CLUSTER-WIDE key: setting it makes incusd notify every
+# peer, and each peer validates it by connecting to its OWN OVS. So it cannot be set until every
+# member has Open vSwitch running — set it from one host, and run that host last. Setting it per
+# host fails on the first one with:
+#   Error: failed to notify peer <peer>:8443: Failed to connect to OVS: ...
+#   /run/openvswitch/db.sock: connect: no such file or directory
+# Measured on a three-member rack, 2026-09-11. On a standalone host there are no peers, so the
+# designated-node gate does not apply.
 - name: Set Incus OVN northbound connection
   ansible.builtin.command:
     cmd: incus config set network.ovn.northbound_connection {{ _incus_ovn_nb }}
-  when: (_incus_ovn_nb_current.stdout | trim) != (_incus_ovn_nb | trim)
+  when:
+    - (_incus_ovn_nb_current.stdout | trim) != (_incus_ovn_nb | trim)
+    - incus_ovn_manage_networks or not incus_cluster_enabled
   changed_when: true
 
 # --- Uplink + OVN networks (one designated node) ---
