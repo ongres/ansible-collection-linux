@@ -26,64 +26,33 @@
     - unifi_network_enabled | bool
     - unifi_network_reserved_ranges | length > 0
   block:
-    - name: Assert credentials are present
+    - name: Assert an API key is present
       ansible.builtin.assert:
-        that:
-          - unifi_network_username | length > 0
-          - unifi_network_password | length > 0
+        that: unifi_network_api_key | length > 0
         fail_msg: >-
-          unifi_network_reserved_ranges is set but unifi_network_username/password are empty.
-          The key-authenticated Integration API cannot read network configuration, so this needs a
-          local administrator account — see docs/roles/unifi_network.md.
+          unifi_network_reserved_ranges is set but unifi_network_api_key is empty. Generate a key in
+          the console under Settings -> Control Plane -> Integrations and store it — see
+          docs/roles/unifi_network.md.
         quiet: true
       when: unifi_network_config_override | length == 0
 
-    # UniFi OS authenticates at the console and proxies the Network application beneath it, so the
-    # session cookie from here is what the /proxy/network/... paths accept. No CSRF token is needed:
-    # this role only ever reads.
-    - name: Log in to the UniFi console
-      ansible.builtin.uri:
-        url: "{{ unifi_network_url }}/api/auth/login"
-        method: POST
-        body_format: json
-        body:
-          username: "{{ unifi_network_username }}"
-          password: "{{ unifi_network_password }}"
-        validate_certs: "{{ unifi_network_validate_certs }}"
-        status_code: [200]
-      register: _unifi_login
-      no_log: true
-      check_mode: false
-      changed_when: false
+    - name: Read the live DHCP configuration
+      ansible.builtin.include_tasks: fetch.yml
       when: unifi_network_config_override | length == 0
 
-    - name: Read the network configuration
-      ansible.builtin.uri:
-        url: "{{ unifi_network_url }}/proxy/network/api/s/{{ unifi_network_site }}/rest/networkconf"
-        method: GET
-        headers:
-          Cookie: "{{ _unifi_login.cookies_string }}"
-        validate_certs: "{{ unifi_network_validate_certs }}"
-        status_code: [200]
-        return_content: true
-      register: _unifi_netconf
-      check_mode: false
-      changed_when: false
-      when: unifi_network_config_override | length == 0
-
-    - name: Select the network objects to evaluate
+    - name: Select the networks to evaluate
       ansible.builtin.set_fact:
         _unifi_networks: >-
           {{ unifi_network_config_override if (unifi_network_config_override | length > 0)
-             else (_unifi_netconf.json.data | default([])) }}
+             else _unifi_fetched }}
 
-    - name: Assert each reserved block names a network that exists and serves DHCP
+    - name: Assert each reserved block names a network that exists
       ansible.builtin.assert:
         that: _match | length > 0
         fail_msg: >-
           No UniFi network named {{ item.network | quote }} was found (have:
           {{ _unifi_networks | map(attribute='name') | list | join(', ') }}). The `network` key is
-          the network's DISPLAY NAME, which is usually "Default" rather than the site id.
+          the network's DISPLAY NAME.
         quiet: true
       vars:
         _match: "{{ _unifi_networks | selectattr('name', 'equalto', item.network) | list }}"
@@ -92,8 +61,7 @@
         label: "{{ item.name }} -> {{ item.network }}"
 
     # Overlap, with addresses compared as integers: two ranges overlap iff each starts at or below
-    # where the other ends. A network with no dhcpd_start/stop (DHCP off, or relayed) cannot
-    # overlap anything, so it passes.
+    # where the other ends. A network with no DHCP range (server off, or relayed) cannot overlap.
     - name: Collect reserved blocks the DHCP pool has grown over
       ansible.builtin.set_fact:
         _unifi_overlaps: >-
@@ -102,8 +70,8 @@
                 ~ item.network ~ ' (' ~ _start ~ '-' ~ _stop ~ ')'] }}
       vars:
         _net: "{{ (_unifi_networks | selectattr('name', 'equalto', item.network) | list | first) }}"
-        _start: "{{ _net.dhcpd_start | default('') }}"
-        _stop: "{{ _net.dhcpd_stop | default('') }}"
+        _start: "{{ _net.start | default('') }}"
+        _stop: "{{ _net.stop | default('') }}"
         # Dotted quad -> integer. Written out rather than with zip/map because Jinja's `product`
         # filter is the Cartesian product, not multiplication — it silently produces nonsense.
         _first_i: >-
@@ -137,6 +105,6 @@
           {% for o in _unifi_overlaps %}  - {{ o }}
           {% endfor %}
           Fix it at the controller ({{ unifi_network_url }}) under Settings -> Networks -> the
-          network above, by moving DHCP Range Start or Stop clear of the block. If the fields are
-          greyed out, turn off "Auto-Scale Network" first.
+          network above, by moving the DHCP range clear of the block. If the fields are greyed out,
+          turn off "Auto-Scale Network" first.
       when: _unifi_overlaps | default([]) | length > 0

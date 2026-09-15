@@ -12,16 +12,16 @@
 # controller has no idea they are taken and will lease them to the next device that asks. The
 # reservation lives in the controller's UI; this turns it into something a playbook run enforces.
 
-# Controller base URL and site. For UniFi OS consoles the Network application is proxied, which the
-# API paths below account for; `default` is the site id of the first site, whatever its display name.
+# Controller base URL, and the site's INTERNAL REFERENCE (what the classic API called the site id —
+# `default` for the first site, whatever its display name). The role resolves it to the UUID the
+# Integration API addresses sites by, so this stays stable and readable.
 unifi_network_url: "https://192.168.0.1"
 unifi_network_site: default
 
-# Local administrator credentials. Use the secret store rather than literals — see
-# docs/roles/unifi_network.md. An API key is NOT usable here: the key-authenticated Integration API
-# is device- and client-oriented and does not expose network configuration.
-unifi_network_username: ""
-unifi_network_password: ""
+# API key from the console (Settings -> Control Plane -> Integrations), sent as X-API-KEY. Use the
+# secret store rather than a literal. No local account and no password: the key authenticates the
+# Network Integration API, which exposes network configuration from Network 10.0 onward.
+unifi_network_api_key: ""
 
 # Consoles ship a self-signed certificate.
 unifi_network_validate_certs: false
@@ -42,6 +42,6 @@ unifi_network_enabled: true
 unifi_network_reserved_ranges: []
 
 # Testing / dry-run seam: when set, skip the API calls entirely and evaluate the assertions against
-# this list of network objects (the shape `rest/networkconf` returns). The offline suite drives the
-# overlap logic through this, so the comparison is covered without a controller.
+# this list of `{name, start, stop}` — the role's own normalised shape, not the API's, so the tests
+# stay meaningful if Ubiquiti moves the fields again. `start`/`stop` omitted means DHCP is off.
 unifi_network_config_override: []
