@@ -92,6 +92,65 @@
     - capn_shape_instance_type == 'container'
     - _shape_recorded.k8s_node_privileged | bool != capn_shape_privileged | bool
 
+# ---------------------------------------------------------------------------- observed privilege
+# The stamp above compares a DECLARATION against a DECLARATION: what cluster-vars.yaml asked for at
+# creation against what it asks for now. It can therefore confirm, at length and in green, a cluster
+# that is the exact opposite of both — which is what happened on this rack, undetected for 19 days:
+# every node ran security.privileged with k8s_node_privileged: false recorded and requested.
+#
+# The comment that justified leaving this out (k8s-bootstrap.yml) said the stamp carries "the parts
+# live Incus cannot show (privileged, the StorageClass)". That is false for privileged, and it costs
+# nothing to disprove: `incus list --format json` already returns `expanded_config` for every
+# instance, and this role already runs exactly that command. No extra call, no extra dependency.
+#
+# `expanded_config` and not `config`, deliberately — the effective value after profiles are applied
+# is what the kernel acts on, and the whole class of bug here is a profile and an instance key
+# disagreeing about who wins.
+- name: Derive the effective privilege of each node instance
+  ansible.builtin.set_fact:
+    _shape_priv_nodes: >-
+      {{ (_shape_priv_nodes | default([])) + [{
+           'name': item.name,
+           'priv': ('unknown'
+                    if (item.expanded_config is not defined or item.expanded_config is none)
+                    else item.expanded_config.get('security.privileged', 'false'))
+         }] }}
+  loop: "{{ _shape_nodes }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# 'unknown' is a real answer and must not be read as 'false'. An instance whose expanded_config the
+# daemon did not return tells us nothing, and a guard that treats silence as agreement is the
+# failure mode being fixed here. Those are dropped, and if that leaves nothing the check is skipped.
+- name: Compare the live privilege against what this playbook asks for
+  ansible.builtin.fail:
+    msg: |
+      Cluster '{{ capn_shape_cluster }}' asks for k8s_node_privileged
+      '{{ capn_shape_privileged | bool }}', but the RUNNING instances disagree:
+
+      {% for n in _shape_priv_nodes | rejectattr('priv', 'equalto', 'unknown') %}
+        {{ n.name }}: security.privileged = {{ n.priv }}
+      {% endfor %}
+
+      This is the effective value from `incus list --format json` -> expanded_config, i.e. after
+      profiles are applied. It is what the kernel is actually enforcing, whatever the manifests,
+      the profiles or the shape stamp say.
+
+      The usual cause: the `-unpriv` Incus profiles express unprivileged by OMITTING
+      security.privileged, but CAPN stamps `security.privileged: "true"` on the INSTANCE, and Incus
+      resolves instance config above profile config. A profile cannot unset it. The fix is
+      `config: {security.privileged: "false"}` on the LXCMachineTemplate itself — see
+      kubernetes/clusters/*/nodes/container-unprivileged/.
+
+      A node cannot be re-privileged in place: the kubeadm KubeletConfiguration patch
+      (featureGates.KubeletInUserNamespace) is written when the node joins. Destroy and re-create,
+      per the procedure above.
+  when:
+    - capn_shape_instance_type == 'container'
+    - _shape_priv_nodes | default([]) | rejectattr('priv', 'equalto', 'unknown') | list | length > 0
+    - _shape_priv_nodes | rejectattr('priv', 'equalto', 'unknown')
+        | map(attribute='priv') | map('bool') | unique | list != [capn_shape_privileged | bool]
+
 # A stamp that disagrees with Incus means something changed outside these playbooks. Do not guess
 # which side is right: the operator has to look.
 - name: Refuse to act on inconsistent state

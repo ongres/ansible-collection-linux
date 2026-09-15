@@ -1,0 +1,50 @@
+[
+  {
+    "name": "ptest-control-plane-ct-11",
+    "type": "container",
+    "status": "Running",
+    "location": "eros",
+    "architecture": "aarch64",
+    "config": {},
+    "expanded_config": {
+      "limits.cpu": "1",
+      "security.nesting": "true",
+      "security.privileged": "false"
+    },
+    "profiles": [
+      "default"
+    ]
+  },
+  {
+    "name": "ptest-md-0-ct-22",
+    "type": "container",
+    "status": "Running",
+    "location": "eros",
+    "architecture": "aarch64",
+    "config": {},
+    "expanded_config": {
+      "limits.cpu": "1",
+      "security.nesting": "true",
+      "security.privileged": "false"
+    },
+    "profiles": [
+      "default"
+    ]
+  },
+  {
+    "name": "ptest-9f3-lb",
+    "type": "container",
+    "status": "Running",
+    "location": "eros",
+    "architecture": "aarch64",
+    "config": {},
+    "expanded_config": {
+      "limits.cpu": "1",
+      "security.nesting": "true",
+      "security.privileged": "true"
+    },
+    "profiles": [
+      "default"
+    ]
+  }
+]

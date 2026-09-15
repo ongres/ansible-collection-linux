@@ -88,5 +88,38 @@ run "stamp disagrees with Incus -> BLOCKED as inconsistent" fail "Inconsistent s
 run "stale stamp with no instances -> greenfield" ok "Treating this as greenfield" empty.json 6.0.5 \
     -e capn_shape_cluster=mgmt -e capn_shape_instance_type=virtual-machine -e capn_shape_storage_class=none
 
+# --- live privilege, observed from expanded_config (not from the stamp) ---
+# The regression these exist for: the rack ran privileged nodes for 19 days while both the stamp and
+# cluster-vars.yaml said unprivileged. Every case below is one the old guard passed.
+run "live privileged, asks privileged -> no-op" ok "" ct-priv.json 6.14 \
+    -e capn_shape_cluster=ptest -e capn_shape_instance_type=container -e capn_shape_privileged=true -e capn_shape_storage_class=none
+
+run "live PRIVILEGED, asks unprivileged -> BLOCKED" fail "the RUNNING instances disagree" ct-priv.json 6.14 \
+    -e capn_shape_cluster=ptest -e capn_shape_instance_type=container -e capn_shape_privileged=false -e capn_shape_storage_class=none
+
+run "live unprivileged, asks unprivileged -> no-op" ok "" ct-unpriv.json 6.14 \
+    -e capn_shape_cluster=ptest -e capn_shape_instance_type=container -e capn_shape_privileged=false -e capn_shape_storage_class=none
+
+run "live UNPRIVILEGED, asks privileged -> BLOCKED" fail "the RUNNING instances disagree" ct-unpriv.json 6.14 \
+    -e capn_shape_cluster=ptest -e capn_shape_instance_type=container -e capn_shape_privileged=true -e capn_shape_storage_class=none
+
+# An absent security.privileged key with expanded_config PRESENT is Incus's default, i.e.
+# unprivileged — it must read as false, not as unknown.
+run "absent key reads as unprivileged" ok "" ct-unpriv-implicit.json 6.14 \
+    -e capn_shape_cluster=ptest -e capn_shape_instance_type=container -e capn_shape_privileged=false -e capn_shape_storage_class=none
+
+run "absent key vs asks privileged -> BLOCKED" fail "the RUNNING instances disagree" ct-unpriv-implicit.json 6.14 \
+    -e capn_shape_cluster=ptest -e capn_shape_instance_type=container -e capn_shape_privileged=true -e capn_shape_storage_class=none
+
+# The LB carries security.privileged=true in both unpriv fixtures on purpose: if it were ever
+# counted as a node, the two "live unprivileged" cases above would fail.
+run "the LB is not counted as a node" ok "" ct-unpriv.json 6.14 \
+    -e capn_shape_cluster=ptest -e capn_shape_instance_type=container -e capn_shape_privileged=false -e capn_shape_storage_class=none
+
+# No expanded_config at all is NOT evidence of unprivileged. Silence must skip the check, never
+# satisfy it — a guard that reads silence as agreement is the bug being fixed.
+run "no expanded_config -> check skipped, not failed" ok "" ct.json 6.14 \
+    -e capn_shape_cluster=mgmt -e capn_shape_instance_type=container -e capn_shape_privileged=true -e capn_shape_storage_class=none
+
 echo; echo "== $pass passed, $fail failed =="
 [ $fail -eq 0 ]

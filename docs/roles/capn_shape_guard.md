@@ -12,8 +12,13 @@ half-apply. This role compares the shape about to be applied against the shape a
 and **fails with the delete-and-re-create procedure** when they differ.
 
 It reads **live Incus**, not a state file: Incus stays readable when the cluster's own API is down,
-and it cannot be left stale by a run that failed half way. A stamp file is kept as well, but only
-for the parts of the shape Incus cannot show from outside (`privileged`, the StorageClass).
+and it cannot be left stale by a run that failed half way. A stamp file is kept as well, for the
+parts of the shape Incus does not show from outside — which is the StorageClass, and **not**
+`privileged`. That correction matters: this role, and the playbooks that call it, previously held
+that Incus could not show the privilege of a running instance, and so checked it only stamp against
+declaration. `incus list --format json` returns `expanded_config` for every instance, which carries
+the effective `security.privileged`. On the OnGres rack that gap let both clusters run privileged
+for 19 days while every declaration said otherwise. Check 3 below closes it.
 
 Checks, in order:
 
@@ -21,9 +26,16 @@ Checks, in order:
    one fails the run. The control-plane load balancer is excluded: `loadBalancer.lxc` is an LXC
    container in both shapes.
 2. **privileged change** — a kubeadm-time decision (unprivileged nodes carry a
-   `featureGates.KubeletInUserNamespace` patch), so it needs the same re-create.
-3. **inconsistent state** — the stamp disagrees with Incus. Fails without guessing which is right.
-4. **prerequisites of the requested shape** — unprivileged containers need Incus
+   `featureGates.KubeletInUserNamespace` patch), so it needs the same re-create. Declaration against
+   declaration: the stamp recorded at creation against what is being asked for now.
+3. **privilege drift, observed** — the *effective* `security.privileged` of each running node, from
+   `expanded_config` (i.e. after profiles are applied), against `capn_shape_privileged`. This is the
+   only check that can catch a cluster which is not what any of its declarations say. The LB is
+   excluded as in check 1. An instance whose `expanded_config` the daemon did not return reads as
+   `unknown` and is dropped — silence must skip the check, never satisfy it — and if that leaves no
+   node, the check is skipped rather than passed.
+4. **inconsistent state** — the stamp disagrees with Incus. Fails without guessing which is right.
+5. **prerequisites of the requested shape** — unprivileged containers need Incus
    ≥ `capn_shape_min_incus_unprivileged`; a container cluster may not name a VM-only StorageClass
    (`zfs-block` is a ZVOL over iSCSI, and a container can neither run an initiator nor format a
    block device).
