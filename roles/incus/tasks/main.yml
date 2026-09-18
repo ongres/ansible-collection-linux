@@ -125,6 +125,12 @@
   ansible.builtin.include_tasks: projects.yml
   when: incus_projects | length > 0
 
+# Pool-level config before any volume is created from it: `volume.*` keys are defaults applied at
+# volume-CREATION time, so setting them afterwards leaves existing volumes untouched.
+- name: Configure the storage pool
+  ansible.builtin.include_tasks: storage_pool.yml
+  when: incus_storage_pool_config | length > 0
+
 # After projects (a custom volume lives in one) and BEFORE profiles: a profile `disk` device
 # that names a custom volume is validated against that volume when the profile is applied.
 - name: Configure Incus custom storage volumes

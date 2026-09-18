@@ -1,0 +1,61 @@
+---
+# Pool-LEVEL configuration keys (incus_storage_pool_config), applied idempotently.
+#
+# WHY THIS EXISTS. `volume.zfs.delegate=true` is what lets an UNPRIVILEGED container see its own
+# ZFS dataset: OpenZFS namespace delegation. Without it `zfs list` inside the container's user
+# namespace returns "no datasets available", cAdvisor's filesystem probe gets nothing back, and
+# kubelet exits before ContainerManager starts — so every Kubernetes node crash-loops with
+# "failed to get rootfs info: cannot find filesystem info for device <dataset>", an error that
+# names ZFS and privilege nowhere. Measured on the OnGres rack: 833 kubelet restarts without it,
+# 1 with it. It was set by hand for a day because nothing here managed it, which is exactly the
+# kind of undeclared state that survives until a host is rebuilt and then fails obscurely.
+#
+# CLUSTER-WIDE, NOT MEMBER-LOCAL. `source` and `size` belong to a member and need `--target`;
+# `volume.*` and the rest are cluster-wide. This task handles only the cluster-wide kind, and the
+# assert below refuses the member-local ones rather than writing them to the wrong scope. As with
+# profiles, declare incus_storage_pool_config on ONE member: a cluster-wide write from several
+# members at once is how `network.ovn.northbound_connection` broke this role before.
+#
+# NB pool `volume.*` keys are DEFAULTS FOR NEW VOLUMES. They do not retrofit existing ones — a
+# volume created before the key was set keeps its old behaviour until it is recreated, or the key
+# is set on that volume directly.
+
+- name: Assert no member-local pool keys were given to a cluster-wide task
+  ansible.builtin.assert:
+    that: incus_storage_pool_config.keys() | select('in', _incus_pool_member_local_keys) | list | length == 0
+    quiet: true
+    fail_msg: >-
+      incus_storage_pool_config carries member-local key(s)
+      {{ incus_storage_pool_config.keys() | select('in', _incus_pool_member_local_keys) | list | join(', ') }}.
+      Those are per-member and need `--target`; this task writes cluster-wide keys only. The pool's
+      backing store is owned by incus_storage_source and asserted in install.yml.
+
+- name: Read the current configuration of storage pool '{{ incus_storage_pool_name }}'
+  ansible.builtin.command:
+    cmd: incus storage show {{ incus_storage_pool_name }}
+  register: _incus_pool_show
+  check_mode: false
+  changed_when: false
+
+- name: Collect the pool's current configuration
+  ansible.builtin.set_fact:
+    _incus_pool_cfg: "{{ (_incus_pool_show.stdout | from_yaml).config | default({}, true) }}"
+
+# Compared as strings on both sides: Incus returns every value as a string ("true", "8GiB"), while
+# YAML hands us a real bool for `true`, so a naive comparison reports a change on every run.
+- name: Apply pool configuration keys that differ
+  ansible.builtin.command:
+    cmd: incus storage set {{ incus_storage_pool_name }} {{ item.key }}={{ item.value }}
+  loop: "{{ incus_storage_pool_config | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}={{ item.value }}"
+  when: (_incus_pool_cfg[item.key] | default('', true) | string) != (item.value | string)
+  changed_when: true
+
+- name: Report pool keys that only affect volumes created from now on
+  ansible.builtin.debug:
+    msg: >-
+      {{ incus_storage_pool_config.keys() | select('match', '^volume\.') | list | join(', ') }}
+      are defaults for NEW volumes on '{{ incus_storage_pool_name }}'. Volumes that already exist
+      keep their current behaviour until recreated, or until the key is set on the volume itself.
+  when: incus_storage_pool_config.keys() | select('match', '^volume\.') | list | length > 0

@@ -143,6 +143,23 @@ incus_projects: []
 # A `filesystem` volume can be attached to SEVERAL instances at once — shared over virtiofs to
 # VMs, bind-mounted into containers — which is how a host-shared directory is handed to every
 # instance on this member. A `block` volume cannot be shared that way.
+# CLUSTER-WIDE configuration keys on the storage pool, e.g.:
+#
+#   incus_storage_pool_config:
+#     volume.zfs.delegate: "true"   # unprivileged containers can see their own ZFS dataset
+#
+# `volume.*` keys are DEFAULTS FOR NEW VOLUMES and do not retrofit existing ones. Declare this on
+# ONE cluster member only — these keys are cluster-wide, and writing them from several members at
+# once is how network.ovn.northbound_connection broke this role before. Member-local keys
+# (`source`, `size`) are refused: the backing store is incus_storage_source's job.
+incus_storage_pool_config: {}
+
+# Pool keys that belong to a member rather than the cluster, and so cannot go in
+# incus_storage_pool_config. Override only if a future Incus adds another.
+_incus_pool_member_local_keys:
+  - source
+  - size
+
 incus_storage_volumes: []
 
 # Client certificates to add to the daemon trust store, applied idempotently (matched

@@ -66,6 +66,7 @@ are installed `latest`; with no channel they are `present` and apt owns the vers
 | `incus_cluster_join_token` | `""` | One-time join token from `incus cluster add <name>`; required when joining (secret) |
 | `incus_profiles` | `[]` | Flavor profiles applied idempotently — list of `{name, description?, config?, devices?}` |
 | `incus_projects` | `[]` | Projects applied idempotently — list of `{name, description?, config?}` (config mirrors `incus project show`) |
+| `incus_storage_pool_config` | `{}` | **Cluster-wide** configuration keys on the pool, e.g. `volume.zfs.delegate: "true"`. Declare on ONE member. `volume.*` keys are defaults for NEW volumes and do not retrofit existing ones; member-local keys (`source`, `size`) are refused |
 | `incus_storage_volumes` | `[]` | Custom storage volumes applied idempotently — list of `{name, pool?, project?, type?, description?, config?}` (see [Shared volumes](#shared-volumes)) |
 | `incus_trusted_certificates` | `[]` | Client certs added to the trust store idempotently — list of `{name, certificate, projects?, restricted?, type?}` |
 | `incus_ovn_enabled` | `false` | Install OVN/OVS, point Incus at the OVN northbound DB, and (optionally) create OVN networks |
