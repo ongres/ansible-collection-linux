@@ -1,0 +1,5 @@
+---
+# Role-internal derivations. Not user-facing; override the public vars in defaults/main.yml.
+
+# Networks that declare static routes, so ovn_routes.yml reads the list once and stays legible.
+_incus_ovn_routed_networks: "{{ incus_ovn_networks | selectattr('routes', 'defined') | list }}"

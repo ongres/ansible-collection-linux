@@ -230,3 +230,9 @@
         label: "{{ item.name }}"
       when: item.name not in _incus_net_status
       changed_when: true
+
+    # Logical-router static routes, after the networks exist. Same one-member gate as the networks
+    # themselves: these live in the shared northbound database.
+    - name: Apply OVN logical router static routes
+      ansible.builtin.include_tasks: ovn_routes.yml
+      when: _incus_ovn_routed_networks | length > 0

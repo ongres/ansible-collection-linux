@@ -1,0 +1,168 @@
+---
+# Static routes on the OVN LOGICAL ROUTER of each managed network - the `routes:` key on an entry
+# of incus_ovn_networks.
+#
+# WHY THIS EXISTS. Incus exposes no config key for logical-router static routes, so anything an OVN
+# network must reach beyond its uplink default gateway has to be added with `ovn-nbctl`, and is
+# then invisible to Incus: it survives by luck, not by design, and nothing restores it.
+#
+# The case that forced it: instances on an OVN network reaching a TAILSCALE address. On a plain
+# bridge the host is the instance gateway, so instances inherit its routes for free; on OVN the
+# gateway is the logical router, which knows only the uplink. A controller that addresses anything
+# by tailnet name then fails with a DNS error that says nothing about routing.
+#
+# ONE MEMBER ONLY, like the networks themselves: these live in the northbound database, which every
+# member shares. Gated on incus_ovn_manage_networks by the caller.
+#
+# NB `ovn-nbctl` defaults to the local unix socket, which is NOT where a hardened deployment keeps
+# its northbound DB - bind the DB to an address and the socket stops answering. Hence --db.
+
+- name: Resolve the northbound database connection for ovn-nbctl
+  ansible.builtin.command:
+    cmd: incus config get network.ovn.northbound_connection
+  register: _incus_ovn_nb_live
+  changed_when: false
+  check_mode: false
+
+- name: Fail clearly if there is no northbound connection to talk to
+  ansible.builtin.assert:
+    that: (_incus_ovn_nb_live.stdout | trim) | length > 0
+    quiet: true
+    fail_msg: >-
+      network.ovn.northbound_connection is empty, so ovn-nbctl has no database to address and would
+      quietly fall back to the local unix socket. Routes cannot be managed until the OVN databases
+      are configured.
+
+- name: List the OVN logical router ports
+  ansible.builtin.command:
+    cmd: >-
+      ovn-nbctl --db={{ _incus_ovn_nb_live.stdout | trim }} --format=json
+      --columns=name,networks list logical_router_port
+  register: _incus_ovn_lrp
+  changed_when: false
+  check_mode: false
+
+# Found by ADDRESS, not by name. Incus names the router `incus-net<id>-lr` from an internal id it
+# does not publish, so matching the internal port that carries the network's own gateway address is
+# the only derivation that does not guess at it.
+# item.0 is a [name, networks] port row; item.1 is the network declaring routes.
+- name: Map each managed network to its logical router
+  ansible.builtin.set_fact:
+    _incus_ovn_lr_map: >-
+      {{ _incus_ovn_lr_map | default({}) | combine({item.1.name: (item.0[0] | regex_replace('-lrp-int$', ''))}) }}
+  loop: "{{ (_incus_ovn_lrp.stdout | from_json).data | product(_incus_ovn_routed_networks) | list }}"
+  loop_control:
+    label: "{{ item.1.name }} -> {{ item.0[0] }}"
+  when:
+    - item.0[0] is search('-lrp-int$')
+    - (item.1.config | default({}))['ipv4.address'] | default('', true) | length > 0
+    - (item.0[1] | string) is search((item.1.config)['ipv4.address'] | regex_escape)
+
+- name: Assert every network wanting routes resolved to a logical router
+  ansible.builtin.assert:
+    that: item.name in (_incus_ovn_lr_map | default({}))
+    quiet: true
+    fail_msg: >-
+      No OVN logical router found for network '{{ item.name }}'. Its internal router port should
+      carry {{ (item.config | default({}))['ipv4.address'] | default('(no ipv4.address set)') }};
+      a network declaring `routes:` must also declare `ipv4.address`, which is how its router is
+      identified.
+  loop: "{{ _incus_ovn_routed_networks }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Read the static routes already on each logical router
+  ansible.builtin.command:
+    cmd: >-
+      ovn-nbctl --db={{ _incus_ovn_nb_live.stdout | trim }}
+      lr-route-list {{ _incus_ovn_lr_map[item.name] }}
+  loop: "{{ _incus_ovn_routed_networks }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _incus_ovn_routes_now
+  changed_when: false
+  check_mode: false
+
+# Matched on destination AND next hop together, whitespace normalised: a destination present with
+# the WRONG next hop is the interesting failure, and checking the prefix alone would call it
+# correct. --may-exist keeps a racing re-run from erroring.
+- name: Add the missing static routes
+  ansible.builtin.command:
+    cmd: >-
+      ovn-nbctl --db={{ _incus_ovn_nb_live.stdout | trim }} --may-exist
+      lr-route-add {{ _incus_ovn_lr_map[item.0.name] }}
+      {{ item.1.destination }} {{ item.1.nexthop }}
+  loop: "{{ _incus_ovn_routed_networks | subelements('routes') }}"
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1.destination }} via {{ item.1.nexthop }}"
+  when: >-
+    (item.1.destination ~ ' ' ~ item.1.nexthop) not in
+    ((_incus_ovn_routes_now.results | selectattr('item.name', 'equalto', item.0.name)
+      | map(attribute='stdout') | first | default('')) | regex_replace('[ \t]+', ' '))
+  changed_when: true
+
+# ---- between-run detection -----------------------------------------------------------------
+# Everything above runs only when the role runs. These routes are undeclared state as far as Incus
+# is concerned, so the interesting failure is losing one BETWEEN runs — and its symptom is a name
+# that stops resolving, which sends you looking at DNS.
+
+- name: Record the resolved routes for the checker
+  ansible.builtin.copy:
+    dest: "{{ incus_ovn_routes_state_file }}"
+    mode: "0644"
+    # network<TAB>router<TAB>destination<TAB>nexthop — the router resolved here, so the checker
+    # never has to repeat the address-matching that finds it.
+    content: |
+      {% for n in _incus_ovn_routed_networks %}
+      {% for r in n.routes %}
+      {{ n.name }}	{{ _incus_ovn_lr_map[n.name] }}	{{ r.destination }}	{{ r.nexthop }}
+      {% endfor %}
+      {% endfor %}
+  when: incus_ovn_routes_monitor | bool
+
+- name: Ensure the node_exporter textfile directory exists
+  ansible.builtin.file:
+    path: "{{ incus_ovn_routes_textfile_dir }}"
+    state: directory
+    mode: "0755"
+  when: incus_ovn_routes_monitor | bool
+
+- name: Install the OVN route checker
+  ansible.builtin.template:
+    src: ovn-route-check.sh.j2
+    dest: /usr/local/sbin/incus-ovn-route-check
+    mode: "0755"
+  when: incus_ovn_routes_monitor | bool
+
+- name: Install the OVN route checker units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - incus-ovn-route-check.service
+    - incus-ovn-route-check.timer
+  register: _incus_ovn_check_units
+  when: incus_ovn_routes_monitor | bool
+
+- name: Reload systemd for the OVN route checker
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when:
+    - incus_ovn_routes_monitor | bool
+    - _incus_ovn_check_units is changed
+
+- name: Enable the OVN route checker timer
+  ansible.builtin.systemd_service:
+    name: incus-ovn-route-check.timer
+    enabled: true
+    state: started
+  when: incus_ovn_routes_monitor | bool
+
+# Run it once now so the metric exists immediately, rather than appearing up to one interval later
+# and looking like a gap in the data.
+- name: Prime the OVN route metrics
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/incus-ovn-route-check
+  changed_when: false
+  when: incus_ovn_routes_monitor | bool

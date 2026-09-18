@@ -235,9 +235,31 @@ incus_ovn_uplink_name: ""          # e.g. "UPLINK"; empty = don't manage network
 incus_ovn_uplink_members: []
 # Cluster-wide uplink config (ipv4.gateway, ipv4.ovn.ranges, dns.nameservers, ...).
 incus_ovn_uplink_config: {}
-# OVN overlay networks attached to the uplink. Each: {name, config?} (config e.g.
-# ipv4.address: 10.100.0.1/24, ipv4.nat: "true").
+# OVN overlay networks attached to the uplink. Each: {name, config?, routes?}.
+#   config  e.g. ipv4.address: 10.100.0.1/24, ipv4.nat: "true"
+#   routes  optional list of {destination, nexthop} static routes on the network's OVN LOGICAL
+#           ROUTER, for anything the instances must reach that the uplink's default gateway does
+#           not know — a tailnet, say. Incus has no config key for these, so they are applied with
+#           `ovn-nbctl` and would otherwise be undeclared state that nothing restores. A network
+#           declaring `routes` MUST also declare `ipv4.address`: that address is how its logical
+#           router is identified (Incus names the router from an internal id it does not publish).
 incus_ovn_networks: []
+
+# Watch the declared OVN routes between role runs. They live in the northbound database, which no
+# Incus config key describes: the role restores one on its next run, but nothing notices in
+# between, and a missing route surfaces as a NAME RESOLUTION failure somewhere else entirely.
+#
+# The timer re-adds a missing route and COUNTS the repair — a route can take out cluster
+# management, so waiting for a human is worse than fixing it, and the counter is what keeps the fix
+# from being silent. Alert on incus_ovn_route_repairs_total increasing, and on
+# incus_ovn_route_check_timestamp_seconds going stale, which is how a dead checker shows up.
+#
+# Needs node_exporter's textfile collector pointed at incus_ovn_routes_textfile_dir:
+#   node_exporter_extra_args: ["--collector.textfile.directory=/var/lib/prometheus/node-exporter"]
+incus_ovn_routes_monitor: true
+incus_ovn_routes_check_interval: 10min
+incus_ovn_routes_textfile_dir: /var/lib/prometheus/node-exporter
+incus_ovn_routes_state_file: /var/lib/incus-ovn-routes.tsv
 
 # Resource-aware instance placement via a Starlark scriptlet (cluster scheduler).
 # Only meaningful in a cluster, but harmless to set on a single member.

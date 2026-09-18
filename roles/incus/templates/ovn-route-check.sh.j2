@@ -1,0 +1,68 @@
+#!/bin/bash
+# {{ ansible_managed }}
+#
+# Checks that every DECLARED OVN logical-router static route is still present, repairs it if not,
+# and publishes the result as node_exporter textfile metrics.
+#
+# WHY A TIMER AND NOT JUST THE ROLE. These routes live in the OVN northbound database, which no
+# Incus config key describes. The role puts them back on its next run, but nothing notices in
+# between — and the symptom of a missing one is a management controller failing to resolve a name,
+# which points at DNS and not at routing. That gap is the whole reason this exists.
+#
+# REPAIRS, and counts them. A missing route can take out cluster management entirely, so waiting
+# for a human is worse than fixing it; the counter is what stops the fix being silent. Alert on
+# the counter INCREASING, not on its value.
+set -uo pipefail
+
+ROUTES_FILE='{{ incus_ovn_routes_state_file }}'
+OUT='{{ incus_ovn_routes_textfile_dir }}/incus_ovn_routes.prom'
+STATE='{{ incus_ovn_routes_state_file }}.repairs'
+TMP="$(mktemp)"; trap 'rm -f "$TMP"' EXIT
+
+emit() { printf '%s\n' "$*" >> "$TMP"; }
+
+emit '# HELP incus_ovn_route_present Declared OVN logical-router static route observed before any repair (1 present, 0 missing).'
+emit '# TYPE incus_ovn_route_present gauge'
+emit '# HELP incus_ovn_route_repairs_total Times this checker has re-added a missing route.'
+emit '# TYPE incus_ovn_route_repairs_total counter'
+emit '# HELP incus_ovn_route_check_success Whether the last check ran to completion (1) or could not query OVN (0).'
+emit '# TYPE incus_ovn_route_check_success gauge'
+emit '# HELP incus_ovn_route_check_timestamp_seconds Unix time of the last completed check; alert if this goes stale.'
+emit '# TYPE incus_ovn_route_check_timestamp_seconds gauge'
+
+NB="$(incus config get network.ovn.northbound_connection 2>/dev/null || true)"
+if [ -z "$NB" ] || [ ! -r "$ROUTES_FILE" ]; then
+  # Cannot check. Say so explicitly rather than emitting a reassuring 1, and leave any previous
+  # repair counter untouched.
+  emit 'incus_ovn_route_check_success 0'
+  emit "incus_ovn_route_check_timestamp_seconds $(date +%s)"
+  mv "$TMP" "$OUT"; chmod 0644 "$OUT"; exit 0
+fi
+
+repairs="$(cat "$STATE" 2>/dev/null || echo 0)"
+ok=1
+
+while IFS=$'\t' read -r net lr dest nexthop; do
+  [ -n "${net:-}" ] || continue
+  listing="$(ovn-nbctl --db="$NB" lr-route-list "$lr" 2>/dev/null)" || { ok=0; continue; }
+  if printf '%s' "$listing" | tr -s ' \t' ' ' | grep -qF "$dest $nexthop"; then
+    present=1
+  else
+    present=0
+    if ovn-nbctl --db="$NB" --may-exist lr-route-add "$lr" "$dest" "$nexthop" 2>/dev/null; then
+      repairs=$((repairs + 1))
+      logger -t incus-ovn-route-check "re-added missing OVN route $dest via $nexthop on $lr (network $net)"
+    else
+      ok=0
+      logger -t incus-ovn-route-check "FAILED to re-add missing OVN route $dest via $nexthop on $lr"
+    fi
+  fi
+  emit "incus_ovn_route_present{network=\"$net\",router=\"$lr\",destination=\"$dest\",nexthop=\"$nexthop\"} $present"
+done < "$ROUTES_FILE"
+
+printf '%s\n' "$repairs" > "$STATE"
+emit "incus_ovn_route_repairs_total $repairs"
+emit "incus_ovn_route_check_success $ok"
+emit "incus_ovn_route_check_timestamp_seconds $(date +%s)"
+
+mv "$TMP" "$OUT"; chmod 0644 "$OUT"

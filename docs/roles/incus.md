@@ -66,6 +66,9 @@ are installed `latest`; with no channel they are `present` and apt owns the vers
 | `incus_cluster_join_token` | `""` | One-time join token from `incus cluster add <name>`; required when joining (secret) |
 | `incus_profiles` | `[]` | Flavor profiles applied idempotently — list of `{name, description?, config?, devices?}` |
 | `incus_projects` | `[]` | Projects applied idempotently — list of `{name, description?, config?}` (config mirrors `incus project show`) |
+| `incus_ovn_routes_monitor` | `true` | Install a systemd timer that re-checks the declared OVN routes between role runs, repairs a missing one, and publishes node_exporter textfile metrics (`incus_ovn_route_present`, `incus_ovn_route_repairs_total`, `incus_ovn_route_check_success`, `incus_ovn_route_check_timestamp_seconds`). Needs the textfile collector enabled |
+| `incus_ovn_routes_check_interval` | `10min` | How often that timer runs |
+| `incus_ovn_routes_textfile_dir` | `/var/lib/prometheus/node-exporter` | Where the metrics are written; must match `--collector.textfile.directory` |
 | `incus_storage_pool_config` | `{}` | **Cluster-wide** configuration keys on the pool, e.g. `volume.zfs.delegate: "true"`. Declare on ONE member. `volume.*` keys are defaults for NEW volumes and do not retrofit existing ones; member-local keys (`source`, `size`) are refused |
 | `incus_storage_volumes` | `[]` | Custom storage volumes applied idempotently — list of `{name, pool?, project?, type?, description?, config?}` (see [Shared volumes](#shared-volumes)) |
 | `incus_trusted_certificates` | `[]` | Client certs added to the trust store idempotently — list of `{name, certificate, projects?, restricted?, type?}` |
