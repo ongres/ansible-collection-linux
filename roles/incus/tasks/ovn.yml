@@ -236,3 +236,17 @@
     - name: Apply OVN logical router static routes
       ansible.builtin.include_tasks: ovn_routes.yml
       when: _incus_ovn_routed_networks | length > 0
+
+# --- The host's own routes into the OVN subnets (EVERY member) --------------------------------
+# Deliberately OUTSIDE the `incus_ovn_manage_networks` block above. Everything in that block writes
+# to state every member shares — the uplink, the networks, the logical-router routes — so exactly
+# one member may do it. A kernel route is the opposite: it lives in one host's own routing table
+# and is worth nothing to its peers, so every member has to install its own.
+#
+# Reads no shared state either, which is why it can run on a member that manages nothing: the
+# network's uplink address is readable from any member of the cluster.
+- name: Ensure this host routes into the OVN subnets
+  ansible.builtin.include_tasks: host_routes.yml
+  when:
+    - incus_ovn_host_routes | bool
+    - incus_ovn_networks | length > 0

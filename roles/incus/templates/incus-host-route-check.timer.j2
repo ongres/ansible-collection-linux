@@ -1,0 +1,15 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Periodic check of this host's kernel routes into the Incus OVN subnets
+
+[Timer]
+# Soon after boot as well as at boot: the service runs from multi-user.target, and if incusd was
+# still starting then it will have reported check_success 0 without a nexthop to work from. This
+# is the second chance, before the long interval takes over.
+OnBootSec=1min
+OnUnitActiveSec={{ incus_ovn_routes_check_interval }}
+AccuracySec=30s
+Unit=incus-host-route-check.service
+
+[Install]
+WantedBy=timers.target

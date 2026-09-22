@@ -261,6 +261,32 @@ incus_ovn_routes_check_interval: 10min
 incus_ovn_routes_textfile_dir: /var/lib/prometheus/node-exporter
 incus_ovn_routes_state_file: /var/lib/incus-ovn-routes.tsv
 
+# THE ROUTE IN THE OTHER DIRECTION: the HOST's own kernel route into each OVN network's subnet.
+#
+# An OVN network is not on any bridge the host is attached to, so the host cannot reach its
+# instances at all without a route to the subnet via the network's uplink address. Everything that
+# talks to those instances FROM the host needs it — on this rack that is every `kubectl` against a
+# cluster whose API is on OVN, which means losing it breaks the path you would use to diagnose it,
+# with a symptom (timeouts to the subnet) that reads as a cluster fault rather than a routing one.
+#
+# PER-HOST, unlike incus_ovn_networks[].routes: those live in the shared northbound database and
+# are written by one member, this is a kernel route and every member needs its own.
+#
+# NOT DECLARED, DERIVED. The destination is the network's own `ipv4.address`; the nexthop is its
+# `volatile.network.ipv4.address`, which INCUS allocates — so it is resolved at check time rather
+# than written down. A value Incus owns, copied into a file Incus never reads, is correct only
+# until the network is next recreated.
+#
+# This is also why it is not netplan. The host's LAN interface is DHCP-managed and typically
+# undescribed by the playbook that uses this role; taking it over to add one static route means
+# re-rendering the connection the host is reached through, to store a value that is not a fact
+# about the LAN in the first place.
+#
+# Persistence is the SERVICE (WantedBy=multi-user.target, so it runs at boot). The timer is drift
+# repair on top, and shares incus_ovn_routes_check_interval.
+incus_ovn_host_routes: true
+incus_ovn_host_routes_state_file: /var/lib/incus-ovn-host-routes.tsv
+
 # Resource-aware instance placement via a Starlark scriptlet (cluster scheduler).
 # Only meaningful in a cluster, but harmless to set on a single member.
 incus_placement_enabled: false

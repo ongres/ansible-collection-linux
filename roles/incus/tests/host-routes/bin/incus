@@ -1,0 +1,12 @@
+#!/bin/bash
+# Stub `incus`. NEXTHOP is what `network get <net> volatile.network.ipv4.address` returns; empty
+# means the daemon answered with nothing, which is the case the script must not treat as "missing".
+# NEXTHOP_<net> overrides it per network, so a multi-network case can have one good and one bad.
+if [ "${1:-}" = "network" ] && [ "${2:-}" = "get" ]; then
+  var="NEXTHOP_${3}"
+  val="${!var-}"
+  [ -n "${val:-}" ] && { printf '%s\n' "$val"; exit 0; }
+  [ -n "${NEXTHOP:-}" ] && { printf '%s\n' "$NEXTHOP"; exit 0; }
+  exit 0
+fi
+echo "stub incus: unexpected args: $*" >&2; exit 64

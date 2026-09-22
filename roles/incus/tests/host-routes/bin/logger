@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stub `logger`: keep the messages where the suite can assert on them instead of in the journal.
+shift 2 2>/dev/null || true
+echo "$*" >> "${LOGS:-/dev/null}"

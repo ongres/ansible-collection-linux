@@ -1,0 +1,102 @@
+#!/bin/bash
+# {{ ansible_managed }}
+#
+# Ensures this HOST has a kernel route into each OVN network's subnet, repairs it if not, and
+# publishes the result as node_exporter textfile metrics.
+#
+# WHY THIS EXISTS. An OVN network hangs off the uplink, not off any bridge the host is attached
+# to, so the host cannot reach its own instances without a route to the subnet via the network's
+# uplink address. On this rack every `kubectl` against a cluster whose API lives on OVN goes
+# through that route — which makes losing it particularly nasty, because it breaks the path you
+# would use to diagnose it and presents as timeouts to the subnet rather than as a routing fault.
+#
+# WHY IT IS NOT NETPLAN, and not a written-down address. The nexthop is the network's
+# `volatile.network.ipv4.address`, which INCUS allocates and reassigns when the network is
+# recreated. Resolving it here means the route follows an OVN rebuild instead of silently pointing
+# at an address that used to be right. It also keeps the host's DHCP-managed LAN interface — the
+# one this host is reached through — out of the picture entirely.
+#
+# PERSISTENCE IS THE SERVICE, not this script's timer: the unit is WantedBy=multi-user.target and
+# so runs at boot. The timer is drift repair on top of that.
+#
+# REPAIRS, and counts them. Alert on the counter INCREASING, not on its value, and on the
+# timestamp going stale, which is how a dead checker shows up.
+set -uo pipefail
+
+ROUTES_FILE='{{ incus_ovn_host_routes_state_file }}'
+OUT='{{ incus_ovn_routes_textfile_dir }}/incus_ovn_host_routes.prom'
+STATE='{{ incus_ovn_host_routes_state_file }}.repairs'
+TMP="$(mktemp)"; trap 'rm -f "$TMP"' EXIT
+
+emit() { printf '%s\n' "$*" >> "$TMP"; }
+
+emit '# HELP incus_ovn_host_route_present Host kernel route to an OVN subnet observed before any repair (1 present with the right nexthop, 0 missing or wrong).'
+emit '# TYPE incus_ovn_host_route_present gauge'
+emit '# HELP incus_ovn_host_route_repairs_total Times this checker has re-added a missing or wrong host route.'
+emit '# TYPE incus_ovn_host_route_repairs_total counter'
+emit '# HELP incus_ovn_host_route_check_success Whether the last check ran to completion (1) or could not resolve what it needed (0).'
+emit '# TYPE incus_ovn_host_route_check_success gauge'
+emit '# HELP incus_ovn_host_route_check_timestamp_seconds Unix time of the last completed check; alert if this goes stale.'
+emit '# TYPE incus_ovn_host_route_check_timestamp_seconds gauge'
+
+finish() {
+  emit "incus_ovn_host_route_check_success $1"
+  emit "incus_ovn_host_route_check_timestamp_seconds $(date +%s)"
+  mv "$TMP" "$OUT"; chmod 0644 "$OUT"
+  exit 0
+}
+
+[ -r "$ROUTES_FILE" ] || finish 0
+
+repairs="$(cat "$STATE" 2>/dev/null || echo 0)"
+ok=1
+
+while IFS=$'\t' read -r net addr; do
+  [ -n "${net:-}" ] && [ -n "${addr:-}" ] || continue
+
+  # The declared address is the network's own gateway (10.252.0.1/24); the route wants the subnet
+  # it implies. python3 rather than a dependency on ansible.utils' ipaddr for one line of netmask
+  # arithmetic — Ansible already requires python3 on this host.
+  dest="$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]).network)' "$addr" 2>/dev/null)"
+  if [ -z "${dest:-}" ]; then
+    ok=0
+    logger -t incus-host-route-check "cannot derive a subnet from declared address '$addr' for network $net"
+    continue
+  fi
+
+  # AT BOOT incusd may still be starting, and this unit is deliberately early. Retry briefly
+  # rather than leave the route missing until the timer's next tick.
+  nexthop=""
+  for _ in 1 2 3 4 5; do
+    nexthop="$(incus network get "$net" volatile.network.ipv4.address 2>/dev/null | tr -d '[:space:]')"
+    [ -n "$nexthop" ] && break
+    sleep 3
+  done
+  if [ -z "$nexthop" ]; then
+    # Cannot tell whether the route is right, so say nothing about it. Emitting 0 here would read
+    # as "the route is missing" and send someone after the wrong thing.
+    ok=0
+    logger -t incus-host-route-check "no volatile.network.ipv4.address for network $net; cannot check its host route"
+    continue
+  fi
+
+  # `replace` covers both failure modes, so the check has to as well: a route that is absent, and
+  # one that survived an OVN rebuild still pointing at the previous uplink address.
+  if ip -4 route show "$dest" 2>/dev/null | grep -qE "(^|[[:space:]])via[[:space:]]+${nexthop//./\\.}([[:space:]]|$)"; then
+    present=1
+  else
+    present=0
+    if ip route replace "$dest" via "$nexthop" 2>/dev/null; then
+      repairs=$((repairs + 1))
+      logger -t incus-host-route-check "re-added host route $dest via $nexthop (network $net)"
+    else
+      ok=0
+      logger -t incus-host-route-check "FAILED to add host route $dest via $nexthop (network $net)"
+    fi
+  fi
+  emit "incus_ovn_host_route_present{network=\"$net\",destination=\"$dest\",nexthop=\"$nexthop\"} $present"
+done < "$ROUTES_FILE"
+
+printf '%s\n' "$repairs" > "$STATE"
+emit "incus_ovn_host_route_repairs_total $repairs"
+finish "$ok"
