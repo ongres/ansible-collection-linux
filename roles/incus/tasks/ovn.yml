@@ -247,6 +247,7 @@
 # network's uplink address is readable from any member of the cluster.
 - name: Ensure this host routes into the OVN subnets
   ansible.builtin.include_tasks: host_routes.yml
-  when:
-    - incus_ovn_host_routes | bool
-    - incus_ovn_networks | length > 0
+  # NOT gated on incus_ovn_networks. That list is cluster-wide state declared only on the seed, so
+  # gating on it skipped this silently on every joining member — the hosts it most needed to run
+  # on. The checker asks the daemon instead, which every member can do.
+  when: incus_ovn_host_routes | bool

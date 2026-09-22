@@ -13,12 +13,16 @@
 # kernel route in one host's own table, so every host needs its own. The caller must therefore NOT
 # gate this on incus_ovn_manage_networks.
 #
-# NOTHING IS DECLARED HERE THAT INCUS ALREADY KNOWS. The destination comes from the network's own
-# `ipv4.address`; the NEXTHOP is its `volatile.network.ipv4.address`, which Incus allocates and
-# reassigns when a network is recreated — so the checker resolves it at run time instead of this
-# role writing it down. A value Incus owns, copied into a file Incus never reads, is correct only
-# until the next rebuild, and that rebuild is precisely when someone is least likely to think of
-# this file.
+# NOTHING IS DECLARED HERE AT ALL. The checker asks `incus network list` for the set of OVN
+# networks, each one's subnet and each one's uplink address, so this role installs a unit and
+# nothing else.
+#
+# That is not only tidiness. A first version wrote the subnets into a state file from
+# `incus_ovn_networks`, and it could never have worked on a member other than the seed: joining
+# members deliberately declare no cluster-wide state, so that list is empty on them and the whole
+# include was skipped — silently, on exactly the hosts the feature claims to cover. Deriving it
+# from the daemon fixes that and, incidentally, makes the route follow an OVN rebuild instead of
+# pointing at an address that used to be right.
 #
 # AND THAT IS ALSO WHY IT IS NOT NETPLAN. The interface carrying this route is the host's LAN NIC:
 # DHCP-managed, and typically not described by the playbook at all. Declaring the route there means
@@ -28,22 +32,6 @@
 # PERSISTENCE IS THE SERVICE (WantedBy=multi-user.target), not the timer. The timer repairs drift
 # between boots, which is a different failure and deserves its own mechanism rather than being
 # conflated with "does this survive a reboot".
-
-- name: Record the OVN subnets this host must route to
-  ansible.builtin.copy:
-    dest: "{{ incus_ovn_host_routes_state_file }}"
-    mode: "0644"
-    # network<TAB>declared-address. The ADDRESS, not the subnet: the checker derives the subnet,
-    # so this file says exactly what the inventory says and there is one less place for the two to
-    # disagree. Networks without an ipv4.address have no subnet to route to and are skipped.
-    content: |
-      {% for n in incus_ovn_networks %}
-      {% set addr = (n.config | default({}))['ipv4.address'] | default('', true) %}
-      {% if addr | length > 0 %}
-      {{ n.name }}	{{ addr }}
-      {% endif %}
-      {% endfor %}
-  register: _incus_host_routes_state
 
 - name: Ensure the node_exporter textfile directory exists
   ansible.builtin.file:
@@ -91,7 +79,7 @@
 # script exits 0 whether it repaired anything or not, by design — it is a monitor first.
 - name: Read the repair counter before applying
   ansible.builtin.slurp:
-    src: "{{ incus_ovn_host_routes_state_file }}.repairs"
+    src: "{{ incus_ovn_host_routes_state_file }}"
   register: _incus_host_route_repairs_before
   failed_when: false
   changed_when: false
@@ -105,7 +93,7 @@
 
 - name: Note whether a route had to be repaired
   ansible.builtin.slurp:
-    src: "{{ incus_ovn_host_routes_state_file }}.repairs"
+    src: "{{ incus_ovn_host_routes_state_file }}"
   register: _incus_host_route_repairs_after
   failed_when: false
   changed_when: >-

@@ -284,8 +284,13 @@ incus_ovn_routes_state_file: /var/lib/incus-ovn-routes.tsv
 #
 # Persistence is the SERVICE (WantedBy=multi-user.target, so it runs at boot). The timer is drift
 # repair on top, and shares incus_ovn_routes_check_interval.
+#
+# Nothing declares WHICH subnets: the checker asks `incus network list` for the OVN networks and
+# both addresses it needs. That is what lets it work on a joining member, which declares no
+# cluster-wide state of its own and therefore has an empty incus_ovn_networks.
 incus_ovn_host_routes: true
-incus_ovn_host_routes_state_file: /var/lib/incus-ovn-host-routes.tsv
+# Holds only the repair counter, so it survives a reboot and the counter does not reset to zero.
+incus_ovn_host_routes_state_file: /var/lib/incus-ovn-host-routes.count
 
 # Resource-aware instance placement via a Starlark scriptlet (cluster scheduler).
 # Only meaningful in a cluster, but harmless to set on a single member.

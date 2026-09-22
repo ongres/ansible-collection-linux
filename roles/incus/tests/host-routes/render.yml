@@ -4,7 +4,7 @@
   gather_facts: false
   connection: local
   vars:
-    incus_ovn_host_routes_state_file: "{{ out_dir }}/routes.tsv"
+    incus_ovn_host_routes_state_file: "{{ out_dir }}/repairs.count"
     incus_ovn_routes_textfile_dir: "{{ out_dir }}"
   tasks:
     - name: Render the host route checker
