@@ -1,0 +1,17 @@
+#!/bin/bash
+# Stub `incus` for the storage-prerequisite asserts.
+#   POOL_YAML          -> `incus storage show <pool>`
+#   VOL_<name>_YAML    -> `incus storage volume show <pool> <name> ...`
+#   VOL_<name>_RC      -> make that volume's read fail (e.g. 1), stderr from VOL_<name>_ERR
+case "${1:-} ${2:-} ${3:-}" in
+  "storage show "*|"storage show")
+    printf '%s\n' "${POOL_YAML:-}" ;;
+  "storage volume show")
+    name="$5"
+    rcv="VOL_${name//-/_}_RC"; rc="${!rcv:-0}"
+    if [ "$rc" != "0" ]; then
+      errv="VOL_${name//-/_}_ERR"; printf '%s\n' "${!errv:-not found}" >&2; exit "$rc"
+    fi
+    v="VOL_${name//-/_}_YAML"; printf '%s\n' "${!v:-}" ;;
+  *) echo "stub incus: unexpected args: $*" >&2; exit 64 ;;
+esac

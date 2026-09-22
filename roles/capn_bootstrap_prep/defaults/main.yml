@@ -24,6 +24,37 @@ capn_bootstrap_image_alias: ""
 # Incus trust entry (name) that must exist (added via incus_trusted_certificates). Empty =
 # don't assert a trust cert.
 capn_bootstrap_trust_name: capn
+# --- Incus STORAGE prerequisites, for the unprivileged-container node shape ---
+# These exist because their absence does not look like their cause. Both are declared in host_vars
+# and applied by ongres.linux.incus, which is a SEPARATE playbook from the two that build clusters
+# — so a rebuild can be run against a host that never got them, and nothing says so until a node
+# is already failing.
+#
+# capn_bootstrap_pool_config: cluster-wide pool keys that must already be set, e.g.
+#   {volume.zfs.delegate: "true"}. Without that one, `zfs list` inside an unprivileged node's user
+#   namespace returns nothing, cAdvisor's filesystem probe gets nothing back, and kubelet dies
+#   before ContainerManager starts with "failed to get rootfs info: cannot find filesystem info for
+#   device <dataset>" — a message naming neither ZFS delegation nor privilege. Measured on this
+#   rack: 833 kubelet restarts without it, 1 with it.
+#   NB it is a default applied at volume CREATION, so it must be set BEFORE the nodes are made.
+#
+# capn_bootstrap_volume_config: custom volumes whose config must already match, as a list of
+#   {name, pool?, project?, config: {...}}. The case in hand is `security.shifted: "true"` on a
+#   host-shared cache attached to unprivileged nodes: without it Incus falls back to recursively
+#   chowning the volume into the container's map at instance start, which on a volume of millions
+#   of inodes presents as a rebuild that HANGS rather than one that fails. It also cannot be
+#   changed while an instance has the volume attached, so the only window is between a teardown
+#   and the next build — which is exactly when this role runs.
+#
+# Both empty = assert nothing, which is right for a shape that needs neither.
+capn_bootstrap_pool_name: default
+capn_bootstrap_pool_config: {}
+capn_bootstrap_volume_config: []
+# Cluster member to scope volume reads to. A custom volume on a clustered pool is member-local —
+# the same name on two members is two volumes — and `incus storage volume show` without --target
+# resolves to whichever member Incus picks. Empty = standalone, pass no target.
+capn_bootstrap_cluster_member: ""
+
 # Assert that the Docker service is running. Docker is only needed by the kind -> pivot path
 # (kind runs its nodes as containers); a workload cluster is created straight on the management
 # cluster and never touches Docker, so that flow sets this false rather than coupling itself to

@@ -43,6 +43,101 @@
       Apply eros.yaml incus_trusted_certificates via the ongres.linux.incus role.
   when: capn_bootstrap_trust_name | length > 0
 
+# ---------------------------------------------------------------- Incus storage prerequisites
+# Asserted rather than applied. This role's job is to refuse a build whose prerequisites are
+# missing, and applying Incus configuration from here would put a second writer on state
+# ongres.linux.incus already owns — including keys that are CLUSTER-WIDE, where two writers is the
+# failure this rack has already had once. The fail messages name the role that does own it.
+
+- name: Read the storage pool configuration
+  ansible.builtin.command: "incus storage show {{ capn_bootstrap_pool_name }}"
+  register: _capn_prep_pool
+  changed_when: false
+  check_mode: false
+  when: capn_bootstrap_pool_config | length > 0
+
+- name: Assert the storage pool carries the configuration the node shape needs
+  ansible.builtin.assert:
+    # Normalised to LOWERCASE STRINGS on both sides. Incus quotes these, so the value is usually
+    # already "true" — but an unquoted YAML `true` parses to the boolean, whose `| string` is
+    # "True" with a capital T, and the comparison then fails for a pool that is correctly
+    # configured. A check that reads false for a correct pool is worse than no check at all.
+    that: >-
+      ((_capn_prep_pool.stdout | from_yaml).config | default({}))[item.key] | default('')
+      | string | lower == item.value | string | lower
+    quiet: true
+    fail_msg: >-
+      Storage pool '{{ capn_bootstrap_pool_name }}' has
+      {{ item.key }}={{ ((_capn_prep_pool.stdout | from_yaml).config | default({}))[item.key]
+                         | default('(unset)') }},
+      but this cluster's node shape needs {{ item.key }}={{ item.value }}.
+      It is declared in host_vars as incus_storage_pool_config and applied by the
+      ongres.linux.incus role — run that against this host first.
+      NB `volume.*` keys are defaults applied when a volume is CREATED, so setting one now does
+      not retrofit volumes that already exist; the nodes have to be built after it.
+  loop: "{{ capn_bootstrap_pool_config | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}={{ item.value }}"
+  when: capn_bootstrap_pool_config | length > 0
+
+- name: Read the custom storage volumes the node shape depends on
+  ansible.builtin.command: >-
+    incus storage volume show {{ item.pool | default(capn_bootstrap_pool_name) }}
+    {{ item.name }} --project {{ item.project | default('default') }}
+    {{ ('--target ' ~ capn_bootstrap_cluster_member) if capn_bootstrap_cluster_member | length > 0 else '' }}
+  register: _capn_prep_volumes
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  loop: "{{ capn_bootstrap_volume_config }}"
+  loop_control:
+    label: "{{ item.project | default('default') }}/{{ item.name }}"
+
+# One assert per VOLUME rather than per key: `subelements` walks a dotted attribute path and
+# cannot expand a dict. The message lists every key that is wrong, so nothing is lost by it.
+#
+# Compared as normalised `key=value` strings and set-differenced, rather than by looking each key
+# up in the live dict. Lowercased on both sides for the same reason as the pool check above: an
+# unquoted YAML `true` parses to a boolean whose `| string` is "True", and a check that reads false
+# for a correctly-configured volume is worse than no check at all.
+- name: Assert each custom volume carries the configuration the node shape needs
+  ansible.builtin.assert:
+    that:
+      - item.rc == 0
+      - _missing_keys | length == 0
+    quiet: true
+    fail_msg: >-
+      {% if item.rc != 0 %}Custom volume
+      '{{ item.item.project | default('default') }}/{{ item.item.name }}' could not be read:
+      {{ item.stderr | default('') | trim }}.{% else %}Custom volume
+      '{{ item.item.project | default('default') }}/{{ item.item.name }}' does not carry the
+      configuration this cluster's node shape needs —
+      {% for k in _missing_keys %}{{ k }} is '{{ _live[k] | default('(unset)') }}', needs
+      '{{ item.item.config[k] }}'{{ "; " if not loop.last }}{% endfor %}.{% endif %}
+      It is declared in host_vars as incus_storage_volumes and applied by the ongres.linux.incus
+      role — run that against this host first. `security.shifted` CANNOT be changed while an
+      instance has the volume attached, so the window is now, between the teardown and the build.
+  vars:
+    _live: "{{ ((item.stdout | default('{}')) | from_yaml).config | default({}, true) }}"
+    _want: >-
+      {{ item.item.config | default({}) | dict2items
+         | map(attribute='key') | zip(item.item.config | default({}) | dict2items
+                                      | map(attribute='value') | map('string') | map('lower'))
+         | map('join', '=') | list }}
+    _have: >-
+      {{ _live | dict2items
+         | map(attribute='key') | zip(_live | dict2items
+                                      | map(attribute='value') | map('string') | map('lower'))
+         | map('join', '=') | list }}
+    # The COMPARISON is lowercased; the MESSAGE is not. Reporting a normalised value back at
+    # someone who wrote `128GiB` as `128gib` invites them to go looking for a second problem.
+    # Config keys never contain '=', so splitting on the first one is safe.
+    _missing_keys: >-
+      {{ _want | difference(_have) | map('regex_replace', '=.*$', '') | list }}
+  loop: "{{ _capn_prep_volumes.results }}"
+  loop_control:
+    label: "{{ item.item.project | default('default') }}/{{ item.item.name }}"
+
 - name: Ensure the work directory exists
   ansible.builtin.file:
     path: "{{ capn_bootstrap_workdir }}"
