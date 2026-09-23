@@ -64,7 +64,7 @@ are installed `latest`; with no channel they are `present` and apt owns the vers
 | `incus_cluster_join` | `false` | Join an **existing** cluster instead of bootstrapping a new one (set on every member except the seed; `incus_cluster_enabled` must also be true) |
 | `incus_cluster_join_address` | `""` | `address:port` of an existing cluster member to join; required when joining |
 | `incus_cluster_join_token` | `""` | One-time join token from `incus cluster add <name>`; required when joining (secret) |
-| `incus_profiles` | `[]` | Flavor profiles applied idempotently — list of `{name, description?, config?, devices?}` |
+| `incus_profiles` | `[]` | Flavor profiles applied idempotently — list of `{name, project?, description?, config?, devices?}`. `project` is part of a profile's identity; a profile can only name a network that lives in its own project |
 | `incus_projects` | `[]` | Projects applied idempotently — list of `{name, description?, config?}` (config mirrors `incus project show`) |
 | `incus_ovn_routes_monitor` | `true` | Install a systemd timer that re-checks the declared OVN routes between role runs, repairs a missing one, and publishes node_exporter textfile metrics (`incus_ovn_route_present`, `incus_ovn_route_repairs_total`, `incus_ovn_route_check_success`, `incus_ovn_route_check_timestamp_seconds`). Needs the textfile collector enabled |
 | `incus_ovn_routes_check_interval` | `10min` | How often that timer runs |
@@ -88,6 +88,7 @@ are installed `latest`; with no channel they are `present` and apt owns the vers
 | `incus_ovn_uplink_name` | `""` | Name of the physical uplink network to create |
 | `incus_ovn_uplink_members` | `[]` | Per-member uplink parent NICs — list of `{name, parent}` |
 | `incus_ovn_uplink_config` | `{}` | Cluster-wide uplink config (`ipv4.gateway`, `ipv4.ovn.ranges`, `dns.nameservers`, …) |
+| `incus_ovn_networks[].project` | `default` | Which project owns the network. Putting it outside `default` is how a restricted client certificate (scoped to projects, with no per-network grant) can manage that network's load balancer. The project's `features.networks` must be true, and Incus refuses to enable that on a non-empty project |
 | `incus_ovn_networks` | `[]` | OVN overlay networks to create — list of `{name, config?}` |
 | `incus_placement_enabled` | `false` | Load a Starlark instance-placement scriptlet (cluster scheduler) |
 | `incus_placement_scriptlet` | `""` | Inline scriptlet override; empty = render the role's `placement.star.j2` |

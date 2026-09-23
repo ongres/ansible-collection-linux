@@ -125,23 +125,30 @@
 - name: Manage OVN uplink and overlay networks
   when: incus_ovn_manage_networks and (incus_ovn_uplink_name | length > 0)
   block:
+    # --all-projects, and the maps are keyed "<project>/<name>". A network can live in a project
+    # other than `default` — which is how a restricted client certificate scoped to that project
+    # can manage the network's load balancer — and without this the listing simply would not see
+    # it, so every run would try to create a network that already exists.
     - name: List existing Incus networks
       ansible.builtin.command:
-        cmd: incus network list --format json
+        cmd: incus network list --all-projects --format json
       register: _incus_networks
       check_mode: false
       changed_when: false
 
-    # Map name -> status ("Pending" until finalized, then "Created") and name -> live config.
+    # Map "<project>/<name>" -> status ("Pending" until finalized, then "Created") and -> live
+    # config. Keyed by project as well as name because two projects may each hold a network of the
+    # same name, and collapsing them would let one project's state answer for the other's.
     - name: Compute network status and config maps
       ansible.builtin.set_fact:
-        _incus_net_status: >-
-          {{ dict(_incus_networks.stdout | from_json | map(attribute='name') | list
-             | zip(_incus_networks.stdout | from_json | map(attribute='status') | list)) }}
-        _incus_net_config: >-
-          {{ dict(_incus_networks.stdout | from_json | map(attribute='name') | list
-             | zip(_incus_networks.stdout | from_json
-                   | map(attribute='config', default={}) | list)) }}
+        _incus_net_status: "{{ dict(_keys | zip(_nets | map(attribute='status') | list)) }}"
+        _incus_net_config: "{{ dict(_keys | zip(_nets | map(attribute='config', default={}) | list)) }}"
+      vars:
+        _nets: "{{ _incus_networks.stdout | from_json }}"
+        _keys: >-
+          {{ _nets | map(attribute='project', default='default') | list
+             | zip(_nets | map(attribute='name') | list)
+             | map('join', '/') | list }}
 
     # Every create below is guarded on ABSENCE, so editing incus_ovn_uplink_config or a network's
     # config after the network exists would otherwise do nothing and still report success — the
@@ -151,14 +158,18 @@
       ansible.builtin.set_fact:
         _incus_net_declared: "{{ _declared_uplink + _declared_overlays }}"
       vars:
+        # `net` is the map key, i.e. "<project>/<name>". The uplink is always in `default` — it
+        # is a physical network shared into every project that names it as an uplink — while an
+        # overlay lives wherever it is declared.
         _declared_uplink: >-
           {{ incus_ovn_uplink_config | dict2items
-             | map('combine', {'net': incus_ovn_uplink_name}) | list }}
+             | map('combine', {'net': 'default/' ~ incus_ovn_uplink_name}) | list }}
         _declared_overlays: >-
           {%- set out = [] -%}
           {%- for n in incus_ovn_networks -%}
           {%- for k, v in (n.config | default({})).items() -%}
-          {{- out.append({'net': n.name, 'key': k, 'value': v}) or '' -}}
+          {{- out.append({'net': (n.project | default('default')) ~ '/' ~ n.name,
+                          'key': k, 'value': v}) or '' -}}
           {%- endfor -%}
           {%- endfor -%}
           {{ out }}
@@ -193,8 +204,8 @@
           affected networks and let this role re-create them (ON THE MEMBER THAT OWNS THEM, and
           note incusd caches its OVN client — restart incus there if a delete hangs):
 
-            incus network delete {{ incus_ovn_networks | map(attribute='name') | join(' ') }}
-            incus network delete {{ incus_ovn_uplink_name }}
+          {% for n in incus_ovn_networks %}  incus network delete {{ n.name }} --project {{ n.project | default('default') }}
+          {% endfor %}  incus network delete {{ incus_ovn_uplink_name }}
             # re-run this role, then restart ovn-controller on every member or no chassis registers
 
           Deleting an OVN network takes every instance on it with it. Check `incus network show`
@@ -209,7 +220,7 @@
       loop: "{{ incus_ovn_uplink_members }}"
       loop_control:
         label: "{{ item.name }}"
-      when: incus_ovn_uplink_name not in _incus_net_status
+      when: ('default/' ~ incus_ovn_uplink_name) not in _incus_net_status
       changed_when: true
 
     - name: Finalize uplink network cluster-wide
@@ -217,18 +228,23 @@
         cmd: >-
           incus network create {{ incus_ovn_uplink_name }} --type=physical
           {% for k, v in incus_ovn_uplink_config.items() %}{{ k }}={{ v }} {% endfor %}
-      when: _incus_net_status.get(incus_ovn_uplink_name, '') != 'Created'
+      when: _incus_net_status.get('default/' ~ incus_ovn_uplink_name, '') != 'Created'
       changed_when: true
 
+    # `--project` so an overlay can live outside `default`. That is not cosmetic: a restricted
+    # client certificate is scoped to PROJECTS, with no per-network grant, so a controller that
+    # must manage this network's load balancer can only be given permission by putting the network
+    # in the project that certificate already holds. The uplink stays in `default` and is shared in.
     - name: Create OVN overlay networks
       ansible.builtin.command:
         cmd: >-
           incus network create {{ item.name }} --type=ovn network={{ incus_ovn_uplink_name }}
+          --project {{ item.project | default('default') }}
           {% for k, v in (item.config | default({})).items() %}{{ k }}={{ v }} {% endfor %}
       loop: "{{ incus_ovn_networks }}"
       loop_control:
-        label: "{{ item.name }}"
-      when: item.name not in _incus_net_status
+        label: "{{ item.project | default('default') }}/{{ item.name }}"
+      when: ((item.project | default('default')) ~ '/' ~ item.name) not in _incus_net_status
       changed_when: true
 
     # Logical-router static routes, after the networks exist. Same one-member gate as the networks

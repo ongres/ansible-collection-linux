@@ -13,7 +13,12 @@
 # IT ASKS INCUS FOR EVERYTHING. Not one address is written down: `incus network list` supplies the
 # set of OVN networks, each one's subnet (`ipv4.address`) and each one's uplink address
 # (`volatile.network.ipv4.address`), which Incus allocates and reassigns when a network is
-# recreated. So the route follows an OVN rebuild instead of pointing at an address that used to be
+# recreated.
+#
+# --all-projects, and that word is load-bearing. Without it the listing returns only the `default`
+# project, so a network moved into another project becomes invisible: this script would find no
+# OVN networks at all, report check_success 0, and quietly stop maintaining a route the host needs
+# to reach its own instances. The host would keep working until its next reboot. So the route follows an OVN rebuild instead of pointing at an address that used to be
 # right, and — this is the part a first version got wrong — it works on EVERY cluster member,
 # including the ones that deliberately declare no cluster-wide state of their own.
 #
@@ -55,13 +60,13 @@ for n in json.load(sys.stdin):
     c = n.get("config") or {}
     a, v = c.get("ipv4.address"), c.get("volatile.network.ipv4.address")
     if a and v and a != "none":
-        print("%s\t%s\t%s" % (n["name"], a, v))'
+        print("%s\t%s\t%s\t%s" % (n["name"], a, v, n.get("project") or "default"))'
 
 # AT BOOT incusd may still be starting, and this unit is deliberately early. Retry briefly rather
 # than leave the routes missing until the timer first fires.
 nets=""
 for _ in 1 2 3 4 5; do
-  nets="$(incus network list --format json 2>/dev/null | python3 -c "$NETS_PY" 2>/dev/null)"
+  nets="$(incus network list --all-projects --format json 2>/dev/null | python3 -c "$NETS_PY" 2>/dev/null)"
   [ -n "$nets" ] && break
   sleep 3
 done
@@ -76,7 +81,7 @@ fi
 repairs="$(cat "$STATE" 2>/dev/null || echo 0)"
 ok=1
 
-while IFS=$'\t' read -r net addr nexthop; do
+while IFS=$'\t' read -r net addr nexthop project; do
   [ -n "${net:-}" ] || continue
 
   # The network's address is its own gateway (10.252.0.1/24); the route wants the subnet it
@@ -103,7 +108,7 @@ while IFS=$'\t' read -r net addr nexthop; do
       logger -t incus-host-route-check "FAILED to add host route $dest via $nexthop (network $net)"
     fi
   fi
-  emit "incus_ovn_host_route_present{network=\"$net\",destination=\"$dest\",nexthop=\"$nexthop\"} $present"
+  emit "incus_ovn_host_route_present{network=\"$net\",project=\"${project:-default}\",destination=\"$dest\",nexthop=\"$nexthop\"} $present"
 done <<< "$nets"
 
 printf '%s\n' "$repairs" > "$STATE"

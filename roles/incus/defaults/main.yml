@@ -124,6 +124,10 @@ incus_cluster_join_token: ""
 # "default" profile created at init). Each item: {name, description?, config?, devices?}.
 # config/devices mirror `incus profile show` (e.g. limits.cpu, limits.memory, a root
 # disk device with size). Profiles stack at launch: `--profile default --profile ct-small`.
+# Flavor profiles, applied idempotently. Each item: {name, project?, description?, config?,
+# devices?}. `project` defaults to `default` and is part of a profile's IDENTITY — the same name in
+# two projects is two profiles. It exists because a profile can only name a NETWORK that lives in
+# its own project, so a network moved into a project takes its profiles with it.
 incus_profiles: []
 
 # Incus projects, applied idempotently (in addition to the built-in "default" project).
@@ -236,6 +240,11 @@ incus_ovn_uplink_members: []
 # Cluster-wide uplink config (ipv4.gateway, ipv4.ovn.ranges, dns.nameservers, ...).
 incus_ovn_uplink_config: {}
 # OVN overlay networks attached to the uplink. Each: {name, config?, routes?}.
+#   project optional; which Incus project OWNS the network (default: `default`). A network in a
+#           project other than `default` is how a RESTRICTED client certificate — which is scoped
+#           to projects, with no per-network grant — can be allowed to manage that network's load
+#           balancer. Note a project's `features.networks` must be true, and Incus refuses to
+#           enable it on a project that is not empty.
 #   config  e.g. ipv4.address: 10.100.0.1/24, ipv4.nat: "true"
 #   routes  optional list of {destination, nexthop} static routes on the network's OVN LOGICAL
 #           ROUTER, for anything the instances must reach that the uplink's default gateway does

@@ -20,11 +20,11 @@ PROM="$TMPD/incus_ovn_host_routes.prom"
 COUNT="$TMPD/repairs.count"
 export CALLS="$TMPD/calls" LOGS="$TMPD/logs"
 
-# One managed OVN network, as `incus network list --format json` really returns it (verified
-# against a live non-seed member, 2026-09-22).
-net() {  # net <name> <ipv4.address> <uplink> [type] [managed]
-  printf '{"name":"%s","type":"%s","managed":%s,"config":{"ipv4.address":"%s","volatile.network.ipv4.address":"%s"}}' \
-    "$1" "${4:-ovn}" "${5:-true}" "$2" "$3"
+# One managed OVN network, as `incus network list --all-projects --format json` really returns it
+# (verified against a live non-seed member, 2026-09-22; the `project` field was confirmed present).
+net() {  # net <name> <ipv4.address> <uplink> [type] [managed] [project]
+  printf '{"name":"%s","type":"%s","managed":%s,"project":"%s","config":{"ipv4.address":"%s","volatile.network.ipv4.address":"%s"}}' \
+    "$1" "${4:-ovn}" "${5:-true}" "${6:-default}" "$2" "$3"
 }
 
 check() {  # check <description> <condition-as-string>
@@ -86,7 +86,7 @@ echo "== the kernel refuses the route =="
 reset
 NETS_JSON="[$(net ovn0 10.252.0.1/24 192.168.0.16)]" IP_ROUTE_SHOW='' IP_REPLACE_RC=2 "$SCRIPT"
 check "success=0"                  'metric "incus_ovn_host_route_check_success 0" >/dev/null'
-check "present is still reported 0" 'metric "incus_ovn_host_route_present{network=\"ovn0\",destination=\"10.252.0.0/24\",nexthop=\"192.168.0.16\"} 0" >/dev/null'
+check "present is still reported 0" 'metric "incus_ovn_host_route_present{network=\"ovn0\",project=\"default\",destination=\"10.252.0.0/24\",nexthop=\"192.168.0.16\"} 0" >/dev/null'
 check "a failed repair is NOT counted" 'metric "incus_ovn_host_route_repairs_total 0" >/dev/null'
 check "and it said so"             'grep -q "FAILED to add host route" "$LOGS"'
 
@@ -112,6 +112,15 @@ reset
 NETS_JSON="[$(net ovn0 none 192.168.0.16)]" IP_ROUTE_SHOW='' "$SCRIPT"
 check "skipped, not parsed as a subnet" '! grep -q "incus_ovn_host_route_present{" "$PROM"'
 check "the table was not touched"  '[ ! -s "$CALLS" ]'
+
+# The case this suite exists for since the network moved projects: a network in `capn` must be
+# routed exactly like one in `default`, and must be labelled with the project it is actually in.
+echo "== a network in a non-default project =="
+reset
+NETS_JSON="[$(net ovn0 10.252.0.1/24 192.168.0.16 ovn true capn)]" IP_ROUTE_SHOW='' "$SCRIPT"
+check "routed the same"            'grep -qF "replace 10.252.0.0/24 via 192.168.0.16" "$CALLS"'
+check "labelled with its project"  'metric "project=\"capn\"" >/dev/null'
+check "success=1"                  'metric "incus_ovn_host_route_check_success 1" >/dev/null'
 
 echo "== the repair counter survives across runs =="
 reset

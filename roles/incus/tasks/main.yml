@@ -137,10 +137,6 @@
   ansible.builtin.include_tasks: volumes.yml
   when: incus_storage_volumes | length > 0
 
-- name: Configure Incus flavor profiles
-  ansible.builtin.include_tasks: profiles.yml
-  when: incus_profiles | length > 0
-
 # After projects: a restricted trust certificate may be scoped to a project.
 - name: Configure Incus trusted certificates
   ansible.builtin.include_tasks: trust.yml
@@ -149,6 +145,16 @@
 - name: Set up OVN networking
   ansible.builtin.include_tasks: ovn.yml
   when: incus_ovn_enabled
+
+# AFTER ovn.yml, for the same reason volumes come before profiles: a profile `nic` device that
+# names a network is validated against that network when the profile is applied, and a profile can
+# only see networks in its OWN project. Profiles used to run first, which worked only because
+# every network they name already existed from an earlier run — a first run on a fresh host, or
+# any run that moves a network between projects, would have failed on a network this role was
+# about to create three tasks later.
+- name: Configure Incus flavor profiles
+  ansible.builtin.include_tasks: profiles.yml
+  when: incus_profiles | length > 0
 
 - name: Configure instance placement scriptlet
   ansible.builtin.include_tasks: placement.yml

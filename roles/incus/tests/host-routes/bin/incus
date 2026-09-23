@@ -1,8 +1,16 @@
 #!/bin/bash
-# Stub `incus`. NETS_JSON is what `incus network list --format json` returns; empty or invalid
-# means the daemon did not answer usefully, which the script must not read as "routes missing".
+# Stub `incus`. NETS_JSON is what `incus network list --all-projects --format json` returns; empty
+# or invalid means the daemon did not answer usefully.
+#
+# The --all-projects check is deliberate, not pedantry: without that flag Incus returns only the
+# `default` project, so a network living anywhere else is invisible and the checker silently stops
+# maintaining a route the host needs. Refusing the un-flagged call is what keeps that regression
+# from passing the suite.
 if [ "${1:-}" = "network" ] && [ "${2:-}" = "list" ]; then
-  printf '%s' "${NETS_JSON:-}"
-  exit 0
+  case " $* " in
+    *" --all-projects "*) printf '%s' "${NETS_JSON:-}"; exit 0 ;;
+    *) echo "stub incus: network list without --all-projects sees only the default project" >&2
+       exit 1 ;;
+  esac
 fi
 echo "stub incus: unexpected args: $*" >&2; exit 64
