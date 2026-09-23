@@ -1,0 +1,10 @@
+#!/bin/bash
+# Stub `cat` for the forwarding read ONLY. Anything that is not one of the two procfs paths this
+# role reads is handed to the real cat, so putting this on PATH cannot change anything else.
+#   FWD_V4 / FWD_V6 -> the values reported; unset FWD_V4 to make the read fail entirely
+case "$1" in
+  /proc/sys/net/ipv4/ip_forward)
+    [ -n "${FWD_V4:-}" ] || { echo "cat: $1: No such file or directory" >&2; exit 1; }
+    printf '%s\n%s\n' "$FWD_V4" "${FWD_V6:-0}" ;;
+  *) exec /bin/cat "$@" ;;
+esac

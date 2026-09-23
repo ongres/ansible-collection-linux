@@ -8,3 +8,10 @@
 
 - name: Install and configure Tailscale
   ansible.builtin.include_tasks: install.yml
+
+# After install.yml, which is what guarantees there is a joined daemon to set a preference on.
+# Skipped entirely unless this host declares `tailscale_advertise_routes` — see defaults/main.yml
+# for why the default is null rather than an empty list.
+- name: Reconcile advertised subnet routes (if this host declares any)
+  ansible.builtin.include_tasks: routes.yml
+  when: tailscale_manage_routes | bool

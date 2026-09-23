@@ -16,3 +16,26 @@ tailscale_require_exact_hostname: true
 # The Tailscale machine name this host must own. Defaults to the repo device name, which
 # by convention equals the OS hostname Tailscale registers under.
 tailscale_expected_hostname: "{{ inventory_hostname }}"
+
+# SUBNET ROUTES this host advertises to the tailnet, as a list of CIDRs — e.g.
+# ["192.168.0.28/32"] to reach one LAN address from anywhere on the tailnet.
+#
+# THE DEFAULT IS `null`, NOT `[]`, and the difference is the whole safety story:
+#
+#   null (undefined)  this role does not touch the advertised routes at all
+#   []                this role is AUTHORITATIVE and clears every advertised route
+#   [cidr, ...]       this role is AUTHORITATIVE and makes the set exactly this
+#
+# So a host that has never declared the variable keeps whatever it advertises today, and only a
+# host that opts in is reconciled. That matters because `--advertise-exit-node` is stored in the
+# very same pref (as 0.0.0.0/0 + ::/0): an authoritative empty list on an exit node would quietly
+# stop it being one. The reconcile refuses that case outright rather than relying on this comment.
+#
+# Routes are INERT UNTIL APPROVED in the admin console (https://login.tailscale.com/admin/machines)
+# — advertising is this host's half of the bargain, approval is the tailnet's.
+tailscale_advertise_routes: ~
+
+# `tailscale up` applies `tailscale_up_args` only on the JOIN, so a route added there after the
+# fact never takes effect. Routes are therefore reconciled separately, on every run, against what
+# the daemon actually holds. Set false to skip that reconcile entirely.
+tailscale_manage_routes: true

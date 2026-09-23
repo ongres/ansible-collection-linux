@@ -1,0 +1,11 @@
+---
+# The route reconcile only: no repository, no apt, no join — `tasks_from` enters the role at the
+# one file under test, and `tailscale` and `cat` are stubs on PATH.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Reconcile
+      ansible.builtin.include_role:
+        name: ongres.linux.tailscale
+        tasks_from: routes.yml

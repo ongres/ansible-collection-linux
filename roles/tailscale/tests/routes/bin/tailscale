@@ -1,0 +1,14 @@
+#!/bin/bash
+# Stub `tailscale` for the subnet-route reconcile.
+#   PREFS_JSON  -> what `tailscale debug prefs` prints
+#   PREFS_RC    -> make that read fail (e.g. 1), stderr from PREFS_ERR
+#   CALLS       -> file every `tailscale set` is appended to, one per line
+case "$1 $2" in
+  "debug prefs")
+    rc="${PREFS_RC:-0}"
+    [ "$rc" != "0" ] && { printf '%s\n' "${PREFS_ERR:-refused}" >&2; exit "$rc"; }
+    printf '%s\n' "${PREFS_JSON:-}" ;;
+  "set "*|"set")
+    shift; printf '%s\n' "$*" >> "$CALLS" ;;
+  *) echo "stub tailscale: unexpected args: $*" >&2; exit 64 ;;
+esac
