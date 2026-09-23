@@ -11,6 +11,11 @@
 # gateway is the logical router, which knows only the uplink. A controller that addresses anything
 # by tailnet name then fails with a DNS error that says nothing about routing.
 #
+# Also the `gateway_priority:` key: the HA chassis priorities that decide which member carries a
+# network's external traffic. Incus does describe those, but by rewriting its own stable-random
+# value every time the network starts on a member, so a declared value needs the same
+# restore-and-watch treatment as a route. Both need the network's logical router resolved first.
+#
 # ONE MEMBER ONLY, like the networks themselves: these live in the northbound database, which every
 # member shares. Gated on incus_ovn_manage_networks by the caller.
 #
@@ -45,12 +50,12 @@
 # Found by ADDRESS, not by name. Incus names the router `incus-net<id>-lr` from an internal id it
 # does not publish, so matching the internal port that carries the network's own gateway address is
 # the only derivation that does not guess at it.
-# item.0 is a [name, networks] port row; item.1 is the network declaring routes.
+# item.0 is a [name, networks] port row; item.1 is the network declaring routes or priorities.
 - name: Map each managed network to its logical router
   ansible.builtin.set_fact:
     _incus_ovn_lr_map: >-
       {{ _incus_ovn_lr_map | default({}) | combine({item.1.name: (item.0[0] | regex_replace('-lrp-int$', ''))}) }}
-  loop: "{{ (_incus_ovn_lrp.stdout | from_json).data | product(_incus_ovn_routed_networks) | list }}"
+  loop: "{{ (_incus_ovn_lrp.stdout | from_json).data | product(_incus_ovn_nb_networks) | list }}"
   loop_control:
     label: "{{ item.1.name }} -> {{ item.0[0] }}"
   when:
@@ -58,16 +63,16 @@
     - (item.1.config | default({}))['ipv4.address'] | default('', true) | length > 0
     - (item.0[1] | string) is search((item.1.config)['ipv4.address'] | regex_escape)
 
-- name: Assert every network wanting routes resolved to a logical router
+- name: Assert every network wanting routes or priorities resolved to a logical router
   ansible.builtin.assert:
     that: item.name in (_incus_ovn_lr_map | default({}))
     quiet: true
     fail_msg: >-
       No OVN logical router found for network '{{ item.name }}'. Its internal router port should
       carry {{ (item.config | default({}))['ipv4.address'] | default('(no ipv4.address set)') }};
-      a network declaring `routes:` must also declare `ipv4.address`, which is how its router is
-      identified.
-  loop: "{{ _incus_ovn_routed_networks }}"
+      a network declaring `routes:` or `gateway_priority:` must also declare `ipv4.address`, which
+      is how its router is identified.
+  loop: "{{ _incus_ovn_nb_networks }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -101,6 +106,115 @@
       | map(attribute='stdout') | first | default('')) | regex_replace('[ \t]+', ' '))
   changed_when: true
 
+# ---- gateway-chassis priorities --------------------------------------------------------------
+# The HA chassis group is named after the router (`incus-net<id>-lr` -> `incus-net<id>`), and its
+# entries are keyed by OVN CHASSIS name, the OVS system-id, not by member. A member maps to its
+# chassis through the southbound Chassis table's hostname, compared on the SHORT name because the
+# FQDN is whatever the host's resolver produced (`eros.localdomain` next to
+# `yang.tail44b5a.ts.net` on the same rack).
+
+# One row per declared (network, member, priority), so every later step loops over the same list.
+- name: Flatten the declared gateway priorities
+  ansible.builtin.set_fact:
+    _incus_ovn_gw_rows: >-
+      {%- set rows = [] -%}
+      {%- for n in _incus_ovn_gateway_networks -%}
+      {%- for member, prio in n.gateway_priority.items() -%}
+      {%- set _ = rows.append({'network': n.name,
+                               'group': _incus_ovn_lr_map[n.name] | regex_replace('-lr$', ''),
+                               'member': member, 'priority': prio | string}) -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ rows }}
+
+- name: Assert the declared gateway priorities are in OVN's range
+  ansible.builtin.assert:
+    that:
+      - item.priority is match('^[0-9]+$')
+      - (item.priority | int) <= 32767
+    quiet: true
+    fail_msg: >-
+      gateway_priority for member '{{ item.member }}' on network '{{ item.network }}' is
+      {{ item.priority }}; OVN accepts 0-32767 and rejects anything higher outright.
+  loop: "{{ _incus_ovn_gw_rows }}"
+  loop_control:
+    label: "{{ item.network }}: {{ item.member }}={{ item.priority }}"
+
+# Not an Incus setting: every chassis already carries it as its ovn-controller remote.
+- name: Resolve the southbound database connection for ovn-sbctl
+  ansible.builtin.command:
+    cmd: ovs-vsctl get open_vswitch . external_ids:ovn-remote
+  register: _incus_ovn_sb_live
+  changed_when: false
+  check_mode: false
+  when: _incus_ovn_gw_rows | length > 0
+
+- name: List the OVN chassis and their hosts
+  ansible.builtin.command:
+    cmd: >-
+      ovn-sbctl --db={{ _incus_ovn_sb_live.stdout | trim | replace('"', '') }}
+      --format=csv --data=bare --no-headings --columns=name,hostname list chassis
+  register: _incus_ovn_chassis
+  changed_when: false
+  check_mode: false
+  when: _incus_ovn_gw_rows | length > 0
+
+- name: Map each member to its OVN chassis
+  ansible.builtin.set_fact:
+    _incus_ovn_chassis_map: >-
+      {{ _incus_ovn_chassis_map | default({})
+         | combine({(item.split(',')[1] | split('.') | first): item.split(',')[0]}) }}
+  loop: "{{ _incus_ovn_chassis.stdout_lines | default([]) }}"
+
+- name: Assert every member with a declared priority is an OVN chassis
+  ansible.builtin.assert:
+    that: item.member in (_incus_ovn_chassis_map | default({}))
+    quiet: true
+    fail_msg: >-
+      Member '{{ item.member }}' (gateway_priority on network '{{ item.network }}') has no chassis
+      in the southbound database, whose hosts are
+      {{ (_incus_ovn_chassis_map | default({})).keys() | list }}. Check the member name, or that
+      ovn-controller runs there.
+  loop: "{{ _incus_ovn_gw_rows }}"
+  loop_control:
+    label: "{{ item.network }}: {{ item.member }}"
+
+- name: Read each network's HA chassis group
+  ansible.builtin.command:
+    cmd: >-
+      ovn-nbctl --db={{ _incus_ovn_nb_live.stdout | trim }}
+      ha-chassis-group-list {{ item }}
+  loop: "{{ _incus_ovn_gw_rows | map(attribute='group') | unique | list }}"
+  register: _incus_ovn_ha_groups
+  changed_when: false
+  check_mode: false
+
+# Only entries Incus already made are corrected. Incus deletes a member's entry when the network
+# stops there, and `add-chassis` would otherwise recreate one for a member that is not serving it.
+# The listing prints each entry as "<uuid> (<chassis>)" followed by "priority <n>".
+- name: Apply the declared gateway priorities
+  ansible.builtin.command:
+    cmd: >-
+      ovn-nbctl --db={{ _incus_ovn_nb_live.stdout | trim }}
+      ha-chassis-group-add-chassis {{ item.group }}
+      {{ _incus_ovn_chassis_map[item.member] }} {{ item.priority }}
+  loop: "{{ _incus_ovn_gw_rows }}"
+  loop_control:
+    label: "{{ item.network }}: {{ item.member }}={{ item.priority }}"
+  vars:
+    _listing: >-
+      {{ _incus_ovn_ha_groups.results | selectattr('item', 'equalto', item.group)
+         | map(attribute='stdout') | first }}
+    # Character classes rather than backslash escapes, which do not survive YAML plus Jinja intact.
+    _now: >-
+      {{ _listing
+         | regex_findall('[(]' ~ _incus_ovn_chassis_map[item.member] ~ '[)][^0-9]*priority ([0-9]+)')
+         | first | default('') }}
+  when:
+    - _now | length > 0
+    - _now != item.priority
+  changed_when: true
+
 # ---- between-run detection -----------------------------------------------------------------
 # Everything above runs only when the role runs. These routes are undeclared state as far as Incus
 # is concerned, so the interesting failure is losing one BETWEEN runs — and its symptom is a name
@@ -117,6 +231,20 @@
       {% for r in n.routes %}
       {{ n.name }}	{{ _incus_ovn_lr_map[n.name] }}	{{ r.destination }}	{{ r.nexthop }}
       {% endfor %}
+      {% endfor %}
+  when: incus_ovn_routes_monitor | bool
+
+# The priorities go wrong between runs by DESIGN, not by accident: Incus rewrites its own value for
+# a member whenever the network starts there, so every member restart undoes the declaration.
+# network<TAB>group<TAB>member<TAB>priority — the MEMBER, not its chassis: the checker resolves
+# that at check time, so a reinstalled host with a new system-id is still found.
+- name: Record the declared gateway priorities for the checker
+  ansible.builtin.copy:
+    dest: "{{ incus_ovn_gateway_priority_state_file }}"
+    mode: "0644"
+    content: |
+      {% for r in _incus_ovn_gw_rows %}
+      {{ r.network }}	{{ r.group }}	{{ r.member }}	{{ r.priority }}
       {% endfor %}
   when: incus_ovn_routes_monitor | bool
 

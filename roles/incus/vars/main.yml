@@ -4,3 +4,12 @@
 # Networks that declare static routes, so ovn_routes.yml reads the list once and stays legible.
 _incus_ovn_routed_networks: "{{ incus_ovn_networks | selectattr('routes', 'defined') | list }}"
 
+# Networks that declare gateway-chassis priorities.
+_incus_ovn_gateway_networks: "{{ incus_ovn_networks | selectattr('gateway_priority', 'defined') | list }}"
+
+# Everything ovn_routes.yml writes to the northbound database for: both of the above, each network
+# once, because both need the network's logical router resolved first.
+_incus_ovn_nb_networks: >-
+  {{ incus_ovn_networks | selectattr('routes', 'defined') | list
+     | union(incus_ovn_networks | selectattr('gateway_priority', 'defined') | list) }}
+

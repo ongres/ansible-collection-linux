@@ -239,7 +239,7 @@ incus_ovn_uplink_name: ""          # e.g. "UPLINK"; empty = don't manage network
 incus_ovn_uplink_members: []
 # Cluster-wide uplink config (ipv4.gateway, ipv4.ovn.ranges, dns.nameservers, ...).
 incus_ovn_uplink_config: {}
-# OVN overlay networks attached to the uplink. Each: {name, config?, routes?}.
+# OVN overlay networks attached to the uplink. Each: {name, config?, routes?, gateway_priority?}.
 #   project optional; which Incus project OWNS the network (default: `default`). A network in a
 #           project other than `default` is how a RESTRICTED client certificate — which is scoped
 #           to projects, with no per-network grant — can be allowed to manage that network's load
@@ -252,11 +252,23 @@ incus_ovn_uplink_config: {}
 #           `ovn-nbctl` and would otherwise be undeclared state that nothing restores. A network
 #           declaring `routes` MUST also declare `ipv4.address`: that address is how its logical
 #           router is identified (Incus names the router from an internal id it does not publish).
+#   gateway_priority
+#           optional map of Incus member name -> HA chassis priority (0-32767; OVN rejects anything
+#           higher) for the network's gateway chassis group, i.e. WHICH MEMBER carries the
+#           network's external traffic. Incus writes a stable-random priority per member every
+#           time the network starts on it, so a value set by hand lasts until that member's next
+#           Incus restart or reboot. Same `ipv4.address` requirement as `routes`. Equal values are
+#           honest HA, but not a tie: OVN then picks the chassis whose NAME (the OVS system-id)
+#           sorts highest.
 incus_ovn_networks: []
 
 # Watch the declared OVN routes between role runs. They live in the northbound database, which no
 # Incus config key describes: the role restores one on its next run, but nothing notices in
 # between, and a missing route surfaces as a NAME RESOLUTION failure somewhere else entirely.
+#
+# The same timer re-applies the declared gateway_priority values, which Incus itself overwrites
+# whenever a member restarts: metrics incus_ovn_gateway_priority_match and
+# incus_ovn_gateway_priority_repairs_total.
 #
 # The timer re-adds a missing route and COUNTS the repair — a route can take out cluster
 # management, so waiting for a human is worse than fixing it, and the counter is what keeps the fix
@@ -269,6 +281,7 @@ incus_ovn_routes_monitor: true
 incus_ovn_routes_check_interval: 10min
 incus_ovn_routes_textfile_dir: /var/lib/prometheus/node-exporter
 incus_ovn_routes_state_file: /var/lib/incus-ovn-routes.tsv
+incus_ovn_gateway_priority_state_file: /var/lib/incus-ovn-gateway-priority.tsv
 
 # THE ROUTE IN THE OTHER DIRECTION: the HOST's own kernel route into each OVN network's subnet.
 #

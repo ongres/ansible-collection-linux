@@ -89,7 +89,9 @@ are installed `latest`; with no channel they are `present` and apt owns the vers
 | `incus_ovn_uplink_members` | `[]` | Per-member uplink parent NICs — list of `{name, parent}` |
 | `incus_ovn_uplink_config` | `{}` | Cluster-wide uplink config (`ipv4.gateway`, `ipv4.ovn.ranges`, `dns.nameservers`, …) |
 | `incus_ovn_networks[].project` | `default` | Which project owns the network. Putting it outside `default` is how a restricted client certificate (scoped to projects, with no per-network grant) can manage that network's load balancer. The project's `features.networks` must be true, and Incus refuses to enable that on a non-empty project |
-| `incus_ovn_networks` | `[]` | OVN overlay networks to create — list of `{name, config?}` |
+| `incus_ovn_networks` | `[]` | OVN overlay networks to create — list of `{name, config?, routes?, gateway_priority?}` |
+| `incus_ovn_networks[].gateway_priority` | *(unset)* | Map of member name → HA chassis priority (0–32767) for the network's gateway chassis group — see [Gateway chassis priority](#gateway-chassis-priority) |
+| `incus_ovn_gateway_priority_state_file` | `/var/lib/incus-ovn-gateway-priority.tsv` | The declared priorities as the route checker reads them |
 | `incus_placement_enabled` | `false` | Load a Starlark instance-placement scriptlet (cluster scheduler) |
 | `incus_placement_scriptlet` | `""` | Inline scriptlet override; empty = render the role's `placement.star.j2` |
 | `incus_placement_min_free_ram_mb` | `1024` | Threshold used by the bundled scriptlet: skip members with less free RAM |
@@ -407,6 +409,40 @@ host with one cable: Incus enslaves a bare NIC to an OVS bridge and refuses it o
 address (*"Cannot start network as uplink network interface … has one or more IP addresses
 configured on it"*), whereas a native bridge gets a **veth pair** into Incus's OVS bridge and keeps
 its own addressing. So `parent: br0` lets the uplink share the host's existing port.
+
+### Gateway chassis priority
+
+Each OVN network's external traffic (SNAT egress, and its uplink address) goes through **one**
+member at a time: the highest-priority entry in the network's HA chassis group. Incus picks the
+priorities itself, a stable-random value per member seeded by the network, and **writes it again
+every time the network starts on that member**. So a priority set by hand with `ovn-nbctl` lasts
+only until that member's next Incus restart or reboot.
+
+`gateway_priority` declares them:
+
+```yaml
+incus_ovn_networks:
+  - name: ovn0
+    config:
+      ipv4.address: 10.252.0.1/24
+    gateway_priority: { eros: 20000, thanatos: 20000, yang: 20000 }
+```
+
+The role applies them on the managing member. The route checker timer (`incus_ovn_routes_monitor`)
+puts them back after Incus overwrites one, logs it, and counts it in
+`incus_ovn_gateway_priority_repairs_total`. `incus_ovn_gateway_priority_match` and
+`incus_ovn_gateway_priority_observed` show the state before each repair. Between an Incus restart
+and the next check (`incus_ovn_routes_check_interval`) the gateway can sit where Incus's draw put it.
+
+- Members map to OVN chassis by the short hostname in the southbound `Chassis` table, resolved on
+  every check, so a reinstalled host with a new OVS system-id is still found.
+- Only entries Incus already made are corrected. A member whose network is stopped has no entry and
+  is reported (`observed` = `-1`), not re-added.
+- **Equal priorities are not a tie.** OVN then orders the chassis by name (the OVS system-id), and
+  the one that sorts highest is active. Equal values are still the honest HA declaration, meaning
+  no member is preferred, but which member is active follows from the system-ids.
+- Same `ipv4.address` requirement as `routes`: that address is how the network's router, and so its
+  chassis group (`incus-net<id>-lr` → `incus-net<id>`), is found.
 
 
 ## Instance placement scriptlet

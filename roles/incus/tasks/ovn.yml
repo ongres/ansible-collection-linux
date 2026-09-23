@@ -247,11 +247,11 @@
       when: ((item.project | default('default')) ~ '/' ~ item.name) not in _incus_net_status
       changed_when: true
 
-    # Logical-router static routes, after the networks exist. Same one-member gate as the networks
-    # themselves: these live in the shared northbound database.
-    - name: Apply OVN logical router static routes
+    # Logical-router static routes and gateway-chassis priorities, after the networks exist. Same
+    # one-member gate as the networks themselves: these live in the shared northbound database.
+    - name: Apply OVN logical router static routes and gateway priorities
       ansible.builtin.include_tasks: ovn_routes.yml
-      when: _incus_ovn_routed_networks | length > 0
+      when: _incus_ovn_nb_networks | length > 0
 
 # --- The host's own routes into the OVN subnets (EVERY member) --------------------------------
 # Deliberately OUTSIDE the `incus_ovn_manage_networks` block above. Everything in that block writes
