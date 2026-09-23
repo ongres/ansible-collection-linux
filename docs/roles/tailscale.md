@@ -51,7 +51,7 @@ Three things are refused rather than done quietly:
 
 A route is **inert until approved** in the [admin console](https://login.tailscale.com/admin/machines)
 — advertising is the host's half of it, approval is the tailnet's — and clients need
-`tailscale up --accept-routes` before they will use it. The role prints a reminder whenever it
+`tailscale set --accept-routes=true` before they will use it. The role prints a reminder whenever it
 changes an advertisement.
 
 Tested offline in [`roles/tailscale/tests/routes`](../../roles/tailscale/tests/routes) against a

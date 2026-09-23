@@ -117,7 +117,7 @@
           Now advertising {{ _tailscale_routes_want | join(', ') }}
           (was {{ (_tailscale_routes_have | join(', ')) | default('nothing', true) }}).
           APPROVE IT at https://login.tailscale.com/admin/machines — an unapproved route is inert,
-          and clients need `tailscale up --accept-routes` to use it.
+          and clients need `tailscale set --accept-routes=true` to use it.
       when:
         - _tailscale_routes_set is changed
         - _tailscale_routes_want | length > 0
