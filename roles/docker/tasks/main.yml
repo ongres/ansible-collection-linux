@@ -14,6 +14,23 @@
     apt_repos_enable:
       - docker-ce
 
+# Written BEFORE the packages, so the daemon's very first start already honours it. No restart
+# follows a change: `ip-forward-no-drop` only acts when dockerd starts, and restarting the daemon
+# on a CI host kills the jobs it runs. The live policy is corrected further down instead.
+- name: Ensure the Docker configuration directory exists
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    mode: "0755"
+
+- name: Configure the Docker daemon
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    content: |
+      {{ ({'ip-forward-no-drop': true} if docker_ip_forward_no_drop | bool else {})
+         | combine(docker_daemon_config) | to_nice_json(indent=2) }}
+    mode: "0644"
+
 - name: Install Docker Engine, CLI, containerd, and plugins
   ansible.builtin.apt:
     name: "{{ docker_packages }}"
@@ -26,6 +43,16 @@
     name: docker
     state: started
     enabled: true
+
+# After the service is up, since the policy is what dockerd changes when it starts: a DROP left
+# by an earlier start (or by the packages' own first start) is put back here.
+- name: Stop the FORWARD policy from dropping forwarded traffic
+  ansible.builtin.iptables:
+    chain: FORWARD
+    policy: ACCEPT
+    ip_version: "{{ item }}"
+  loop: [ipv4, ipv6]
+  when: docker_ip_forward_no_drop | bool
 
 - name: Add users to the docker group
   ansible.builtin.user:

@@ -13,6 +13,8 @@ source is architecture- and release-pinned (`arch=…`, the host's `distribution
 |----------|---------|-------------|
 | `docker_packages` | `["docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"]` | Packages installed from Docker's repo |
 | `docker_users` | `[]` | Users added to the `docker` group. **Root-equivalent** access to the daemon — keep minimal; empty means manage Docker via `sudo` only |
+| `docker_ip_forward_no_drop` | `true` | Set `ip-forward-no-drop` and keep the live iptables/ip6tables `FORWARD` policy at `ACCEPT` — see [Forwarded traffic](#forwarded-traffic) |
+| `docker_daemon_config` | `{}` | Extra `/etc/docker/daemon.json` settings, merged over the derived ones |
 | `docker_multiarch` | `false` | Install QEMU user-mode emulation and a multi-platform buildx builder, so this host can build and run images for other architectures |
 | `docker_multiarch_packages` | `["qemu-user", "qemu-user-binfmt"]` | The emulators and their binfmt registration *(see [defaults](../../roles/docker/defaults/main.yml))* |
 | `docker_multiarch_platforms` | `["linux/amd64"]` | Platforms that must work when the role finishes. Asserted, not assumed |
@@ -20,6 +22,31 @@ source is architecture- and release-pinned (`arch=…`, the host's `distribution
 | `docker_native_platform` | *(derived)* | This host's own platform, dropped from the checks — it needs no emulator |
 | `docker_buildx_builder` | `multiarch` | Name of the `docker-container` buildx builder created when multiarch is enabled |
 | `docker_buildx_builder_default` | `false` | Make that builder the default. Off, so existing single-arch builds keep using `default` |
+
+
+## Forwarded traffic
+
+When dockerd starts and finds `net.ipv4.ip_forward` off, it turns forwarding on **and sets the
+iptables and ip6tables `FORWARD` policy to `DROP`**. If forwarding was already on, it leaves the
+policy alone. So two hosts built from the same playbook can differ: one whose Docker started at boot
+before anything else enabled forwarding gets `DROP`, and one whose Docker was restarted later keeps
+`ACCEPT`.
+
+That matters on a host with a Linux bridge carrying other traffic once `br_netfilter` is loaded
+(Incus loads it on the host for instances whose `linux.kernel_modules` names it, such as Kubernetes
+nodes). Bridged frames then traverse `FORWARD`, and Docker's chains accept only its own bridges.
+On an Incus OVN uplink bridge this drops every IP frame between the OVN router and the LAN, while
+ARP, which is not IP, still gets through. The router claims its gateway port, sends its gratuitous
+ARPs, and answers nothing.
+
+With `docker_ip_forward_no_drop: true` (the default) the role:
+
+- writes `"ip-forward-no-drop": true` to `/etc/docker/daemon.json`, so no later start sets `DROP`;
+- sets the live `FORWARD` policy back to `ACCEPT` for both families, because the daemon option only
+  acts at start and cannot undo a `DROP` that an earlier start already set.
+
+It does **not** restart Docker when `daemon.json` changes: the option has nothing to do until the
+next start, and a restart kills whatever containers (CI jobs) the host is running.
 
 
 ## Cross-architecture builds and runs

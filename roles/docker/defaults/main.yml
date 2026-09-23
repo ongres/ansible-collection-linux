@@ -12,6 +12,19 @@ docker_packages:
 # daemon, so keep this list minimal (empty = manage Docker via sudo only).
 docker_users: []
 
+# ---- Forwarded traffic ----------------------------------------------------------------------
+# Keep Docker from dropping traffic the host forwards for OTHER things. When dockerd finds
+# ip_forward off at start it turns it on AND sets the iptables/ip6tables FORWARD policy to DROP,
+# so whether a host drops depends on boot ordering. With br_netfilter loaded (Incus loads it for
+# Kubernetes node instances), frames crossing a host bridge such as the OVN uplink's br0 traverse
+# that chain: every bridged IP frame is dropped while ARP still passes. On, this sets
+# `ip-forward-no-drop` and puts the live policy back to ACCEPT, because the daemon option cannot
+# undo a DROP that an earlier start already set.
+docker_ip_forward_no_drop: true
+
+# Extra /etc/docker/daemon.json settings, merged over the ones the role derives.
+docker_daemon_config: {}
+
 # ---- Cross-architecture builds and runs -----------------------------------------------------
 # Registers QEMU as the kernel's interpreter for foreign ELF binaries, so `docker run --platform`
 # and `docker buildx build --platform` work for architectures this host is not. Off by default:
