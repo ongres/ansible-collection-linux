@@ -314,6 +314,32 @@ incus_ovn_host_routes: true
 # Holds only the repair counter, so it survives a reboot and the counter does not reset to zero.
 incus_ovn_host_routes_state_file: /var/lib/incus-ovn-host-routes.count
 
+# PER-UID INOTIFY USAGE, which is a limit shared by every instance on a member and watched by
+# nobody. `fs.inotify.max_user_instances` is charged per HOST uid, and unprivileged instances share
+# one idmap base (1000000, absent security.idmap.isolated) — so a member's Kubernetes nodes and CI
+# job pods all draw on the same pool.
+#
+# Exhausting it names itself nowhere: containerd's CRI plugin fails with "failed to create fsnotify
+# watcher: too many open files", no containerd.sock appears, and `kubeadm join` dies in preflight
+# complaining about the container runtime. The machine sits in Provisioned. That is 2026-09-24,
+# found by dissecting a node rather than by looking at a graph.
+#
+# A MONITOR ONLY. There is no safe automatic response — raising the ceiling from a timer would
+# conceal the growth that caused it — so this publishes and stops. Alert on
+# incus_inotify_instances_used_max / incus_inotify_instances_max, and on
+# incus_inotify_check_timestamp_seconds going stale, which is how a dead checker shows up.
+#
+# Shares incus_ovn_routes_textfile_dir, so it needs the same node_exporter flag:
+#   node_exporter_extra_args: ["--collector.textfile.directory=/var/lib/prometheus/node-exporter"]
+incus_inotify_monitor: true
+incus_inotify_check_interval: 10min
+# Only the busiest few uids get a series each: the uid set on a container host churns as instances
+# come and go, and an unbounded label is how a 10k series budget disappears. The scalar
+# incus_inotify_instances_used_max exists so an alert does not depend on this number.
+incus_inotify_top_uids: 5
+# A variable so the offline tests can point it at a fixture rather than the running kernel.
+incus_inotify_max_file: /proc/sys/fs/inotify/max_user_instances
+
 # Resource-aware instance placement via a Starlark scriptlet (cluster scheduler).
 # Only meaningful in a cluster, but harmless to set on a single member.
 incus_placement_enabled: false

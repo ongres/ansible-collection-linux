@@ -1,0 +1,14 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Periodic publication of per-uid inotify instance usage
+
+[Timer]
+# Nothing here repairs anything, so there is no reason to race the boot: wait until the instances
+# that will hold the instances have actually started.
+OnBootSec=3min
+OnUnitActiveSec={{ incus_inotify_check_interval }}
+AccuracySec=30s
+Unit=incus-inotify-check.service
+
+[Install]
+WantedBy=timers.target

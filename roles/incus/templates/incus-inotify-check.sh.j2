@@ -1,0 +1,88 @@
+#!/bin/bash
+# {{ ansible_managed }}
+#
+# Publishes how close this host is to the per-uid inotify instance ceiling, as node_exporter
+# textfile metrics.
+#
+# WHY THIS EXISTS. `fs.inotify.max_user_instances` is charged per HOST uid, and every unprivileged
+# Incus instance on a member shares one idmap base (1000000, unless security.idmap.isolated is on).
+# So every Kubernetes node and every CI job pod on a member draws on the SAME pool, and the pool is
+# a number nobody looks at.
+#
+# WHAT RUNNING OUT COSTS, and why it needs a metric rather than a runbook: nothing in the failure
+# mentions inotify. containerd starts, its CRI plugin fails to load with "failed to create cni conf
+# monitor: failed to create fsnotify watcher: too many open files", no containerd.sock appears, and
+# `kubeadm join` dies in preflight complaining about the container runtime. The machine sits in
+# Provisioned and the node never joins. That was 2026-09-24, diagnosed from the node backwards.
+#
+# COUNTED FROM THE KERNEL, not from a model of what should be running: every /proc/PID/fd entry
+# whose link target is an anon_inode inotify, grouped by the owner of that entry — which is the uid
+# /proc/PID belongs to, i.e. the process's real uid, which is what the kernel charges. Measured at
+# ~0.1s on a member with 185 instances held by the shared base uid.
+#
+# ONLY THE TOP FEW UIDS get a series. The uid set on a container host is unbounded and churns as
+# instances come and go, and the remote-write budget is 10 000 active series; the scalar
+# incus_inotify_instances_used_max is there so an alert does not depend on which uids made the cut.
+#
+# ALERT on incus_inotify_instances_used_max / incus_inotify_instances_max, and on
+# incus_inotify_check_timestamp_seconds going stale, which is how a dead checker shows up.
+set -uo pipefail
+
+OUT='{{ incus_ovn_routes_textfile_dir }}/incus_inotify.prom'
+TOP='{{ incus_inotify_top_uids }}'
+MAXFILE='{{ incus_inotify_max_file }}'
+TMP="$(mktemp)"; trap 'rm -f "$TMP"' EXIT
+
+emit() { printf '%s\n' "$*" >> "$TMP"; }
+
+emit '# HELP incus_inotify_instances_max Per-uid ceiling on inotify instances (fs.inotify.max_user_instances).'
+emit '# TYPE incus_inotify_instances_max gauge'
+emit '# HELP incus_inotify_instances_used inotify instances held by one uid, for the uids holding the most.'
+emit '# TYPE incus_inotify_instances_used gauge'
+emit '# HELP incus_inotify_instances_used_max Instances held by the busiest single uid, whichever it is.'
+emit '# TYPE incus_inotify_instances_used_max gauge'
+emit '# HELP incus_inotify_uids Number of uids holding at least one inotify instance.'
+emit '# TYPE incus_inotify_uids gauge'
+emit '# HELP incus_inotify_check_success Whether the last check ran to completion (1) or could not read what it needed (0).'
+emit '# TYPE incus_inotify_check_success gauge'
+emit '# HELP incus_inotify_check_timestamp_seconds Unix time of the last completed check; alert if this goes stale.'
+emit '# TYPE incus_inotify_check_timestamp_seconds gauge'
+
+finish() {
+  emit "incus_inotify_check_success $1"
+  emit "incus_inotify_check_timestamp_seconds $(date +%s)"
+  mv "$TMP" "$OUT"; chmod 0644 "$OUT"
+  exit 0
+}
+
+max="$(cat "$MAXFILE" 2>/dev/null)"
+case "${max:-}" in
+  ''|*[!0-9]*)
+    # No ceiling means no ratio, and a fabricated one would be worse than none.
+    logger -t incus-inotify-check "cannot read $MAXFILE; nothing published about the limit"
+    finish 0
+    ;;
+esac
+emit "incus_inotify_instances_max $max"
+
+# "<count> <uid>" per uid, busiest first.
+counts="$(find /proc/[0-9]*/fd -maxdepth 1 -lname 'anon_inode:*inotify*' -printf '%U\n' 2>/dev/null \
+          | sort | uniq -c | sort -rn)"
+
+if [ -z "$counts" ]; then
+  # A running Linux host always holds some — systemd alone does. Empty means the walk was blocked,
+  # not that the host is idle, and publishing 0 would read as "plenty of room".
+  logger -t incus-inotify-check "found no inotify instances at all; /proc walk blocked?"
+  emit "incus_inotify_instances_used_max 0"
+  emit "incus_inotify_uids 0"
+  finish 0
+fi
+
+emit "incus_inotify_instances_used_max $(printf '%s\n' "$counts" | head -1 | awk '{print $1}')"
+emit "incus_inotify_uids $(printf '%s\n' "$counts" | grep -c .)"
+
+printf '%s\n' "$counts" | head -n "$TOP" | while read -r n uid; do
+  emit "incus_inotify_instances_used{uid=\"$uid\"} $n"
+done
+
+finish 1

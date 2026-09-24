@@ -159,3 +159,10 @@
 - name: Configure instance placement scriptlet
   ansible.builtin.include_tasks: placement.yml
   when: incus_placement_enabled
+
+# Deliberately outside the OVN block: the inotify pool is shared by every unprivileged instance on
+# a member whether or not the host runs OVN, and exhausting it presents as a node that will not
+# join, with nothing anywhere naming the cause.
+- name: Publish per-uid inotify instance usage
+  ansible.builtin.include_tasks: inotify.yml
+  when: incus_inotify_monitor | bool
