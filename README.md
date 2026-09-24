@@ -90,7 +90,7 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | `firmware_upgrade` | Update firmware via fwupdmgr (LVFS) | [firmware_upgrade.yml](playbooks/firmware_upgrade.yml) | [docs](docs/roles/firmware_upgrade.md) |
 | `bare_metal` | Install hardware tooling (SMART, sensors, NVMe, memtest) on physical hosts, auto-skipping VMs | [bare_metal.yml](playbooks/bare_metal.yml) | [docs](docs/roles/bare_metal.md) |
 | `o11y` | Ship host metrics (and temperatures on physical hosts) to any Prometheus remote_write provider via Grafana Alloy | [o11y.yml](playbooks/o11y.yml) | [docs](docs/roles/o11y.md) |
-| `sysctl` | Apply sysctl tunables with opinionated defaults | [sysctl.yml](playbooks/sysctl.yml) | [docs](docs/roles/sysctl.md) |
+| `sysctl` | Apply sysctl tunables, refusing to silently override another package | [sysctl.yml](playbooks/sysctl.yml) | [docs](docs/roles/sysctl.md) |
 | `desktop_settings` | GNOME settings and shortcuts, keyboard layout, default editor, snap removal, XDG cleanup and unit disabling | [desktop_settings.yml](playbooks/desktop_settings.yml) | [docs](docs/roles/desktop_settings.md) |
 | `power_profile` | Switch the power profile automatically between mains and battery | [power_profile.yml](playbooks/power_profile.yml) | [docs](docs/roles/power_profile.md) |
 | `mozilla_prefs` | Manage Firefox and Thunderbird preferences through a generated user.js | [mozilla_prefs.yml](playbooks/mozilla_prefs.yml) | [docs](docs/roles/mozilla_prefs.md) |

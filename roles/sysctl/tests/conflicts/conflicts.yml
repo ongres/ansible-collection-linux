@@ -1,0 +1,10 @@
+---
+# Runs the real role against a fixture sysctl.d tree. Everything that decides the outcome —
+# the declared tunables, the directories scanned, where the file is written — arrives from
+# run.sh as extra-vars, so nothing here is a second implementation of the thing under test.
+- name: sysctl conflict detection
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - ongres.linux.sysctl

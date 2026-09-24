@@ -1,0 +1,174 @@
+---
+# Refuse to write a tunable that silently disagrees with a file this role does not own.
+#
+# `99-ongres-linux.conf` sorts after almost everything, so every value declared here wins by
+# accident of filename rather than by anyone deciding it should. Two failures follow from that and
+# neither produces an error anywhere — they produce a limit that is too low, or a setting that
+# never applied, and something unrelated breaks days later. Both become refusals below.
+#
+# The scan deliberately mirrors systemd-sysctl's own rules rather than approximating them: files
+# are ordered by BASENAME across all the directories (not directory by directory), a basename found
+# in a higher-precedence directory shadows the same basename lower down, `-key` means "ignore
+# errors" and is the same key, `/` is an accepted separator for `.`, and /etc/sysctl.conf is
+# applied last of all. Getting that ordering wrong would make this check confidently wrong, which
+# is worse than not having it.
+
+- name: Read what every other sysctl file already asks for
+  ansible.builtin.shell:
+    # The declared set arrives on stdin in sysctl.conf format, so one parser serves both it and
+    # the files on disk — the comparison cannot drift from the thing being compared.
+    stdin: |-
+      {% for _k, _v in _sysctl_declared.items() %}
+      {{ _k }} = {{ _v }}
+      {% endfor %}
+    cmd: |
+      set -u
+      export LC_ALL=C
+      ourbase="{{ sysctl_conf_path | basename }}"
+      declared=$(mktemp)
+      list=$(mktemp)
+      trap 'rm -f "$declared" "$list"' EXIT
+      cat > "$declared"
+
+      # Every candidate file as "basename<TAB>path", in directory-precedence order; the first awk
+      # keeps the first occurrence of each basename (so /etc shadows /usr/lib), and `sort` then
+      # puts them in the order the kernel will see them. LC_ALL=C so this agrees with awk's `<`.
+      for d in {{ sysctl_conf_dirs | map('quote') | join(' ') }}; do
+        [ -d "$d" ] || continue
+        for f in "$d"/*.conf; do
+          [ -f "$f" ] || continue
+          printf '%s\t%s\n' "${f##*/}" "$f"
+        done
+      done | awk -F'\t' '!seen[$1]++' | sort > "$list"
+
+      awk -F'\t' -v ourbase="$ourbase" -v declared="$declared" \
+          -v allow="{{ sysctl_allow_conflict | join(',') }}" \
+          -v lastfile="{{ sysctl_conf_final_file }}" '
+      function esc(s) {
+        gsub(/\\/, "\\\\", s)
+        gsub(/"/, "\\\"", s)
+        return s
+      }
+      function parse(line, kv,   i, k, v) {
+        sub(/^[ \t]+/, "", line)
+        sub(/[ \t]+$/, "", line)
+        if (line == "") return 0
+        if (line ~ /^[#;]/) return 0
+        i = index(line, "=")
+        if (i == 0) return 0
+        k = substr(line, 1, i - 1)
+        v = substr(line, i + 1)
+        sub(/^[ \t]+/, "", k); sub(/[ \t]+$/, "", k)
+        sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v)
+        sub(/^-/, "", k)
+        gsub(/\//, ".", k)
+        if (k == "") return 0
+        kv[1] = k
+        kv[2] = v
+        return 1
+      }
+      function absorb(path, grp,   line) {
+        while ((getline line < path) > 0) {
+          if (parse(line, kv)) {
+            val[grp, kv[1]] = kv[2]
+            src[grp, kv[1]] = path
+          }
+        }
+        close(path)
+      }
+      function entry(k, ours, theirs, path, sep) {
+        return sep "{\"key\":\"" esc(k) "\",\"ours\":\"" esc(ours) "\"" \
+               ",\"theirs\":\"" esc(theirs) "\",\"file\":\"" esc(path) "\"}"
+      }
+      BEGIN {
+        n = split(allow, a, ",")
+        for (i = 1; i <= n; i++) if (a[i] != "") allowed[a[i]] = 1
+        while ((getline line < declared) > 0) {
+          if (parse(line, kv)) {
+            if (!(kv[1] in ours)) order[++nd] = kv[1]
+            ours[kv[1]] = kv[2]
+          }
+        }
+        close(declared)
+      }
+      {
+        if ($1 == ourbase) next
+        absorb($2, ($1 < ourbase) ? "before" : "after")
+      }
+      END {
+        # Applied after every sysctl.d file, so it lands in "after" whatever its name sorts like.
+        if (lastfile != "") absorb(lastfile, "after")
+
+        printf "{\"lowered\":["
+        m = 0
+        for (i = 1; i <= nd; i++) {
+          k = order[i]
+          if (k in allowed) continue
+          if (!(("before", k) in val)) continue
+          o = ours[k]
+          t = val["before", k]
+          if (o ~ /^[0-9]+$/ && t ~ /^[0-9]+$/) {
+            if (o + 0 < t + 0) printf "%s", entry(k, o, t, src["before", k], (m++ ? "," : ""))
+          } else if (o != t) {
+            printf "%s", entry(k, o, t, src["before", k], (m++ ? "," : ""))
+          }
+        }
+        printf "],\"defeated\":["
+        m = 0
+        for (i = 1; i <= nd; i++) {
+          k = order[i]
+          if (k in allowed) continue
+          if (!(("after", k) in val)) continue
+          printf "%s", entry(k, ours[k], val["after", k], src["after", k], (m++ ? "," : ""))
+        }
+        printf "]}\n"
+      }
+      ' "$list"
+  register: _sysctl_scan
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: Require the other sysctl files to be readable before writing over them
+  ansible.builtin.assert:
+    that:
+      - _sysctl_scan.rc == 0
+      - (_sysctl_scan.stdout | default('') | trim) != ""
+    fail_msg: >-
+      Could not read the sysctl configuration already on this host, so there is no way to tell
+      whether {{ sysctl_conf_path }} would silently override it. rc={{ _sysctl_scan.rc }}
+      stderr={{ _sysctl_scan.stderr | default('') | trim }}
+
+- name: Sort what this host declares into the two ways it can disagree
+  vars:
+    _scan: "{{ _sysctl_scan.stdout | from_json }}"
+  ansible.builtin.set_fact:
+    _sysctl_lowered: "{{ _scan.lowered }}"
+    _sysctl_defeated: "{{ _scan.defeated }}"
+
+- name: Refuse to weaken a value another package already asked for
+  ansible.builtin.assert:
+    that: _sysctl_lowered | length == 0
+    fail_msg: >-
+      {{ sysctl_conf_path }} sorts after the files below, so writing it would overrule them
+      without a word. Raise the declared value to at least what they ask for, drop the declaration
+      and let theirs stand, or — if the weaker value is deliberate — name the key in
+      `sysctl_allow_conflict` with the reason:
+      {% for c in _sysctl_lowered %}
+
+        {{ c.key }}: this host declares {{ c.ours }}, {{ c.file }} asks for {{ c.theirs }}
+      {% endfor %}
+    success_msg: "Nothing declared here weakens a value another sysctl file asks for"
+
+- name: Refuse to declare a value a later file will defeat
+  ansible.builtin.assert:
+    that: _sysctl_defeated | length == 0
+    fail_msg: >-
+      The files below are applied AFTER {{ sysctl_conf_path }}, so these declarations could never
+      take effect — the role would report `changed` for a setting with no consequence. Remove the
+      declaration, change the file that wins, or name the key in `sysctl_allow_conflict`:
+      {% for c in _sysctl_defeated %}
+
+        {{ c.key }}: this host declares {{ c.ours }}, but {{ c.file }} sets {{ c.theirs }} later
+      {% endfor %}
+    success_msg: "Every value declared here is the last word on its key"

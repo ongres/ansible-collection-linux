@@ -1,4 +1,8 @@
 # Managed by Ansible - DO NOT EDIT MANUALLY
-{% for item in sysctl_default + sysctl_extra %}
-{{ item.name }} = {{ item.value }}
+#
+# This file sorts after almost everything else in /etc/sysctl.d and /usr/lib/sysctl.d, so every
+# line below overrules whatever a package asked for. The role refuses to write a line that weakens
+# another file's value, or one a later file would defeat; see `sysctl_allow_conflict`.
+{% for name, value in _sysctl_declared.items() %}
+{{ name }} = {{ value }}
 {% endfor %}
