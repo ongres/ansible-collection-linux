@@ -60,7 +60,7 @@ are installed `latest`; with no channel they are `present` and apt owns the vers
 | `incus_service_dns_wait_timeout` | `60` | Upper bound (seconds) on the resolve-wait before incusd starts anyway |
 | `incus_cluster_enabled` | `false` | Bootstrap this host as the **first member** of a new Incus cluster |
 | `incus_cluster_server_name` | `"{{ inventory_hostname }}"` | This member's name in the cluster |
-| `incus_cluster_address` | `""` | `address:port` the member listens on for cluster + API traffic (must be reachable by other members); required when clustering |
+| `incus_cluster_address` | `""` | `address:port` the member listens on for cluster + API traffic (must be reachable by other members); required when clustering. Read only by the preseed, so it is **inert on an initialised daemon** — which is why the role now compares it against the live `core.https_address` and refuses to run when they disagree. Prefer stating it literally over deriving it from `ansible_host`: that makes the value depend on which inventories the run was given, and a degraded value errors nowhere while still feeding `incus_service_dns_wait_name` and the next member's join |
 | `incus_cluster_join` | `false` | Join an **existing** cluster instead of bootstrapping a new one (set on every member except the seed; `incus_cluster_enabled` must also be true) |
 | `incus_cluster_join_address` | `""` | `address:port` of an existing cluster member to join; required when joining |
 | `incus_cluster_join_token` | `""` | One-time join token from `incus cluster add <name>`; required when joining (secret) |

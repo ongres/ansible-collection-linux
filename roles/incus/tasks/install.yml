@@ -69,6 +69,53 @@
           Incus storage pool '{{ incus_storage_pool_name }}' is correctly backed by
           '{{ incus_storage_source }}'.
 
+# THE SAME ARGUMENT FOR THE CLUSTER ADDRESS, and it is not hypothetical.
+#
+# `incus_cluster_address` is read ONLY by the preseed, so on an initialized daemon it is inert —
+# which means a wrong value produces no error, changes nothing, and waits. Two things use it
+# anyway: `incus_service_dns_wait_name` derives from it (so the boot-order helper would wait on
+# the wrong name), and the next member to JOIN takes it as its own address in the cluster database.
+#
+# What made this worth a check: on the rack it is written as `"{{ ansible_host }}:8443"`, and
+# `ansible_host` comes from a SECOND, dynamic inventory that only some invocations pass. Run with
+# both inventories it is the MagicDNS name; run with the static one alone it silently degrades to
+# the short hostname, and the role would have rewritten the DNS-wait helper to match. A value that
+# depends on which `-i` flags were typed, with no error either way, is exactly the kind of drift
+# that stays invisible until a join does the wrong thing.
+#
+# Compared against the LIVE member address rather than against a convention, so this stays true
+# whatever that address happens to be.
+- name: Verify this member's declared cluster address matches the running daemon
+  when:
+    - _incus_storage_check.stdout != ""
+    - incus_cluster_enabled | bool
+    - incus_cluster_address | length > 0
+  block:
+    - name: Read the address this member is bound to
+      ansible.builtin.command:
+        cmd: incus config get core.https_address
+      register: _incus_live_address
+      check_mode: false
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the declared cluster address is the one in use
+      ansible.builtin.assert:
+        that:
+          - (_incus_live_address.stdout | trim) == incus_cluster_address
+        fail_msg: >-
+          This member is bound to
+          '{{ (_incus_live_address.stdout | trim) | default('<empty>', true) }}', but
+          incus_cluster_address says '{{ incus_cluster_address }}'. The daemon is already
+          initialized, so nothing here will correct it — but incus_service_dns_wait_name derives
+          from this value, and the next member to join takes it as its own address in the cluster
+          database. If the declared value renders from `ansible_host`, check whether this run was
+          given the inventory that sets it. Refusing to continue so the wrong address is not
+          written into a boot-order helper or into a join.
+        success_msg: >-
+          This member's declared cluster address matches the running daemon
+          ('{{ incus_cluster_address }}').
+
 - name: Add users to incus-admin group
   ansible.builtin.user:
     name: "{{ item }}"
