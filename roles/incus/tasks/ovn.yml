@@ -267,3 +267,20 @@
   # gating on it skipped this silently on every joining member — the hosts it most needed to run
   # on. The checker asks the daemon instead, which every member can do.
   when: incus_ovn_host_routes | bool
+
+# --- Watching the OVN logical-router routes (EVERY member) ------------------------------------
+# Also outside the block, and for the same reason one level up: a checker installed only on the
+# managing member shares its fate with the thing it watches, so the one failure it can never report
+# is "that member is gone" — which is both the likeliest way to lose a route and the moment the
+# rack most needs someone told. WRITING stays single-member above; watching does not.
+#
+# This one IS gated on the declaration, unlike host_routes.yml, because the declaration is the only
+# thing that says what the routes are meant to be — Incus exposes no config key for them, so there
+# is nothing to ask the daemon. Declare incus_ovn_networks in a GROUP rather than on the managing
+# host and every member can check; declare it on one host and the others will be skipped here, which
+# is visible in the play rather than silently green.
+- name: Watch the declared OVN logical router routes and gateway priorities
+  ansible.builtin.include_tasks: ovn_route_monitor.yml
+  when:
+    - incus_ovn_routes_monitor | bool
+    - _incus_ovn_nb_networks | length > 0

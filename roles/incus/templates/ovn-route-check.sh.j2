@@ -20,6 +20,11 @@ set -uo pipefail
 
 ROUTES_FILE='{{ incus_ovn_routes_state_file }}'
 GW_FILE='{{ incus_ovn_gateway_priority_state_file }}'
+# 1 on the member that manages the networks, 0 everywhere else. Route repair is idempotent so any
+# member may do it; a gateway priority is a SET that rewrites entries for every member, and the
+# rule that a member with no entry must not have one recreated only holds if one writer owns it.
+# A member that cannot repair still REPORTS drift, which is the half worth having everywhere.
+GW_REPAIR={{ incus_ovn_gateway_priority_repair | bool | ternary(1, 0) }}
 OUT='{{ incus_ovn_routes_textfile_dir }}/incus_ovn_routes.prom'
 STATE='{{ incus_ovn_routes_state_file }}.repairs'
 GW_STATE='{{ incus_ovn_gateway_priority_state_file }}.repairs'
@@ -42,8 +47,16 @@ emit '# TYPE incus_ovn_route_check_success gauge'
 emit '# HELP incus_ovn_route_check_timestamp_seconds Unix time of the last completed check; alert if this goes stale.'
 emit '# TYPE incus_ovn_route_check_timestamp_seconds gauge'
 
+# WHETHER THERE IS ANYTHING TO CHECK AT ALL, and `-s` rather than `-r` on purpose. An EMPTY routes
+# file used to sail through a readability test: the loop below read zero lines, emitted no
+# `incus_ovn_route_present` series, and the tail reported check_success 1 — perfectly green,
+# perfectly uninformative, and indistinguishable from a rack whose routes are all fine. Nothing to
+# check is not success, and this is the shape of failure that hid 322 phantom repairs and a
+# half-blind inotify limit before it. Same contract as incus-host-route-check.
 NB="$(incus config get network.ovn.northbound_connection 2>/dev/null || true)"
-if [ -z "$NB" ] || [ ! -r "$ROUTES_FILE" ]; then
+if [ -z "$NB" ] || [ ! -s "$ROUTES_FILE" ]; then
+  logger -t incus-ovn-route-check \
+    "nothing to check: northbound connection '${NB:-}' / routes file '$ROUTES_FILE' empty or unreadable"
   # Cannot check. Say so explicitly rather than emitting a reassuring 1, and leave any previous
   # repair counter untouched.
   emit 'incus_ovn_route_check_success 0'
@@ -113,7 +126,11 @@ if [ -s "$GW_FILE" ]; then
       match=1; observed="$now"
     else
       match=0; observed="$now"
-      if ovn-nbctl --db="$NB" ha-chassis-group-add-chassis "$grp" "$ch" "$prio" 2>/dev/null; then
+      if [ "$GW_REPAIR" -eq 0 ]; then
+        # Report-only member. Say so once per drift rather than silently, so the difference between
+        # "nobody noticed" and "noticed, not mine to fix" is visible in the journal.
+        logger -t incus-ovn-route-check "gateway priority of $member on $grp is $now, declared $prio — not repairing here"
+      elif ovn-nbctl --db="$NB" ha-chassis-group-add-chassis "$grp" "$ch" "$prio" 2>/dev/null; then
         gw_repairs=$((gw_repairs + 1))
         logger -t incus-ovn-route-check "reset gateway priority of $member on $grp from $now to $prio (network $net)"
       else

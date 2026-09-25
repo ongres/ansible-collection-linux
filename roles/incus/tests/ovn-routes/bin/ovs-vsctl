@@ -1,0 +1,3 @@
+#!/bin/bash
+# Only `get open_vswitch . external_ids:ovn-remote` is asked for.
+printf '"%s"\n' "${SB_CONN-tcp:10.0.0.1:6642}"

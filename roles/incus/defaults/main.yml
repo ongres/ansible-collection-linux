@@ -282,6 +282,13 @@ incus_ovn_routes_check_interval: 10min
 incus_ovn_routes_textfile_dir: /var/lib/prometheus/node-exporter
 incus_ovn_routes_state_file: /var/lib/incus-ovn-routes.tsv
 incus_ovn_gateway_priority_state_file: /var/lib/incus-ovn-gateway-priority.tsv
+# WHICH MEMBER MAY REPAIR A GATEWAY PRIORITY. Routes are repaired from anywhere — `lr-route-add
+# --may-exist` is idempotent, members racing is harmless, and the case that matters is the managing
+# member being the thing that is missing. A gateway priority is different: it is a SET, each member
+# rewrites entries for all members, and the rule that a member with no entry must not have one
+# recreated only holds while one writer owns it. So repair follows the writer by default, and every
+# other member still REPORTS drift — which is the half worth having everywhere.
+incus_ovn_gateway_priority_repair: "{{ incus_ovn_manage_networks }}"
 
 # THE ROUTE IN THE OTHER DIRECTION: the HOST's own kernel route into each OVN network's subnet.
 #

@@ -24,7 +24,10 @@ ansible-playbook -i localhost, "$S/render.yml" -e out_dir="$TMPD" >"$TMPD/render
 SCRIPT="$TMPD/ovn-route-check"
 PROM="$TMPD/incus_ovn_routes.prom"
 ROUTES="$TMPD/routes.tsv"
-export CALLS="$TMPD/calls" LOGS="$TMPD/logs" LISTING="$TMPD/listing"
+RO_SCRIPT="$TMPD/ovn-route-check-readonly"
+GW="$TMPD/gateways.tsv"
+export CALLS="$TMPD/calls" LOGS="$TMPD/logs" LISTING="$TMPD/listing" \
+       GW_LISTING="$TMPD/gw_listing" CHASSIS=""
 
 check() {  # check <description> <condition-as-string>
   if eval "$2"; then pass=$((pass + 1)); printf '  ok   %s\n' "$1"
@@ -33,7 +36,8 @@ check() {  # check <description> <condition-as-string>
 
 reset() {
   rm -f "$PROM" "$CALLS" "$LOGS" "$TMPD/routes.tsv.repairs" "$TMPD/gateways.tsv.repairs"
-  : > "$CALLS"; : > "$LOGS"; : > "$TMPD/gateways.tsv"
+  : > "$CALLS"; : > "$LOGS"; : > "$TMPD/gateways.tsv"; : > "$GW_LISTING"
+  export CHASSIS=""
 }
 metric() { grep -F "$1" "$PROM"; }
 
@@ -110,6 +114,65 @@ check "no northbound connection reports failure, not a reassuring 1" \
   'metric "incus_ovn_route_check_success 0" >/dev/null'
 check "and publishes no present series to be read as healthy" \
   '! grep -q "incus_ovn_route_present{" "$PROM"'
+
+echo
+echo "== nothing to check is NOT success =="
+reset
+printf 'ovn0\tincus-net11-lr\t100.87.24.48/32\t192.168.0.155\n' > "$ROUTES"
+: > "$ROUTES"                       # declared, then emptied: a zero-byte state file
+"$SCRIPT"
+check "an EMPTY routes file reports failure, not a reassuring 1" \
+  'metric "incus_ovn_route_check_success 0" >/dev/null'
+check "and publishes no present series to be read as healthy" \
+  '! grep -q "incus_ovn_route_present{" "$PROM"'
+check "and says why, so it is not just a silent 0" 'grep -q "nothing to check" "$LOGS"'
+check "and touches no route" '! grep -q "lr-route-add" "$CALLS"'
+
+reset
+rm -f "$ROUTES"
+"$SCRIPT"
+check "a MISSING routes file reports failure too" \
+  'metric "incus_ovn_route_check_success 0" >/dev/null'
+
+echo
+echo "== gateway priority: every member reports, one member repairs =="
+# One declared priority that does NOT match what OVN holds, so there is drift to react to.
+gw_drift() {
+  printf 'ovn0\tincus-net11\teros\t20000\n' > "$GW"
+  printf '%s\n' "sys-eros,eros.localdomain" > "$TMPD/chassis_csv"
+  export CHASSIS="sys-eros,eros.localdomain"
+  printf '%s\n' "abc-uuid (sys-eros)" "    priority 12345" > "$GW_LISTING"
+}
+
+reset
+printf 'ovn0\tincus-net11-lr\t100.64.0.0/10\t192.168.0.155\n' > "$ROUTES"
+listing '            100.64.0.0/10             192.168.0.155 dst-ip'
+gw_drift
+"$SCRIPT"
+check "the repairing member resets the priority" \
+  'grep -q "ha-chassis-group-add-chassis incus-net11 sys-eros 20000" "$CALLS"'
+check "and counts it" 'metric "incus_ovn_gateway_priority_repairs_total 1" >/dev/null'
+check "and reports the mismatch it found" \
+  'metric "incus_ovn_gateway_priority_match{network=\"ovn0\",member=\"eros\"} 0" >/dev/null'
+check "and what it observed" \
+  'metric "incus_ovn_gateway_priority_observed{network=\"ovn0\",member=\"eros\"} 12345" >/dev/null'
+
+reset
+printf 'ovn0\tincus-net11-lr\t100.64.0.0/10\t192.168.0.155\n' > "$ROUTES"
+listing '            100.64.0.0/10             192.168.0.155 dst-ip'
+gw_drift
+"$RO_SCRIPT"
+check "the report-only member does NOT write the priority" \
+  '! grep -q "ha-chassis-group-add-chassis" "$CALLS"'
+check "and does not count a repair it did not make" \
+  'metric "incus_ovn_gateway_priority_repairs_total 0" >/dev/null'
+check "but still reports the mismatch — the half worth having everywhere" \
+  'metric "incus_ovn_gateway_priority_match{network=\"ovn0\",member=\"eros\"} 0" >/dev/null'
+check "and still observes the wrong value" \
+  'metric "incus_ovn_gateway_priority_observed{network=\"ovn0\",member=\"eros\"} 12345" >/dev/null'
+check "and says it saw drift it is not fixing" 'grep -q "not repairing here" "$LOGS"'
+check "and the route half still works on it" \
+  'metric "destination=\"100.64.0.0/10\",nexthop=\"192.168.0.155\"} 1" >/dev/null'
 
 echo; echo "== $pass passed, $fail failed =="
 [ $fail -eq 0 ]

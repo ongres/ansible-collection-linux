@@ -8,8 +8,21 @@
     incus_ovn_gateway_priority_state_file: "{{ out_dir }}/gateways.tsv"
     incus_ovn_routes_textfile_dir: "{{ out_dir }}"
   tasks:
-    - name: Render the OVN route checker
+    - name: Render the OVN route checker (repairing member)
       ansible.builtin.template:
         src: "../../templates/ovn-route-check.sh.j2"
         dest: "{{ out_dir }}/ovn-route-check"
         mode: "0755"
+      vars:
+        incus_ovn_gateway_priority_repair: true
+
+    # The same template as a member that watches but must not write gateway priorities. Rendered
+    # rather than toggled at run time, because the flag is baked in by Ansible and the suite has to
+    # test what actually ships to a non-managing member.
+    - name: Render the OVN route checker (report-only member)
+      ansible.builtin.template:
+        src: "../../templates/ovn-route-check.sh.j2"
+        dest: "{{ out_dir }}/ovn-route-check-readonly"
+        mode: "0755"
+      vars:
+        incus_ovn_gateway_priority_repair: false

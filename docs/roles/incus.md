@@ -76,6 +76,27 @@ are installed `latest`; with no channel they are `present` and apt owns the vers
 > `incus_ovn_route_present` pinned at 0 for routes that were present throughout. Alert on the
 > repair counter increasing and this is exactly the shape of fault that pages forever.
 > Covered by `roles/incus/tests/ovn-routes/`.
+
+> **The route checker runs on EVERY member from 2.23.0**, while the reconciliation still runs on
+> one. Those are different verbs: the routes live in the shared northbound database so exactly one
+> member may write them, but a checker installed only on that member shares its fate with what it
+> watches — the one failure it can never report is "that member is gone". The task file split into
+> `ovn_routes.yml` (write, gated on `incus_ovn_manage_networks`) and `ovn_route_monitor.yml`
+> (watch, gated on `incus_ovn_routes_monitor` and a non-empty declaration), with the shared
+> read-only lookup in `ovn_lr_map.yml`.
+>
+> **The declaration has to reach every member**: `incus_ovn_networks` must be declared in a GROUP,
+> not on the managing host, or the others are skipped here. It cannot be derived — Incus exposes no
+> config key for logical-router static routes, and reading them back out of the database being
+> checked would make the comparison tautological.
+>
+> `incus_ovn_gateway_priority_repair` defaults to `incus_ovn_manage_networks`: every member reports
+> priority drift, one member fixes it. A priority is a set rather than an add, and the rule that a
+> member with no entry must not have one recreated only holds while one writer owns it.
+>
+> An **empty** routes state file now reports `incus_ovn_route_check_success 0` with a syslog line.
+> It used to pass a readability test and report 1 over zero routes — green, uninformative, and
+> indistinguishable from a healthy rack.
 | `incus_ovn_routes_check_interval` | `10min` | How often that timer runs |
 | `incus_ovn_routes_textfile_dir` | `/var/lib/prometheus/node-exporter` | Where the metrics are written; must match `--collector.textfile.directory` |
 | `incus_ovn_host_routes` | `true` | Install a systemd service (at boot) and timer that give **this host** a kernel route into each OVN network's subnet. Runs on EVERY member, unlike `incus_ovn_networks[].routes`, because a kernel route is per-host. Declares nothing: the checker asks `incus network list` for the OVN networks, their subnets and their uplink addresses, so it works on a joining member (which declares no cluster-wide state) and the route follows an OVN rebuild. Metrics: `incus_ovn_host_route_present`, `..._repairs_total`, `..._check_success`, `..._check_timestamp_seconds` |
