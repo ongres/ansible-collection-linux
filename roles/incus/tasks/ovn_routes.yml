@@ -91,6 +91,12 @@
 # Matched on destination AND next hop together, whitespace normalised: a destination present with
 # the WRONG next hop is the interesting failure, and checking the prefix alone would call it
 # correct. --may-exist keeps a racing re-run from erroring.
+#
+# BOTH SPELLINGS OF A HOST ROUTE. `lr-route-list` prints a /32 (or /128) as a bare address, so a
+# route declared 100.87.24.48/32 is listed as `100.87.24.48` and the declared string never matched.
+# The add is idempotent, so nothing broke — but the task reported `changed` on every single run,
+# which is how "changed" stops meaning anything. The matching leading space is what keeps
+# 100.87.24.48 from being found inside 200.87.24.48.
 - name: Add the missing static routes
   ansible.builtin.command:
     cmd: >-
@@ -100,10 +106,14 @@
   loop: "{{ _incus_ovn_routed_networks | subelements('routes') }}"
   loop_control:
     label: "{{ item.0.name }}: {{ item.1.destination }} via {{ item.1.nexthop }}"
-  when: >-
-    (item.1.destination ~ ' ' ~ item.1.nexthop) not in
-    ((_incus_ovn_routes_now.results | selectattr('item.name', 'equalto', item.0.name)
-      | map(attribute='stdout') | first | default('')) | regex_replace('[ \t]+', ' '))
+  vars:
+    _incus_ovn_listing: >-
+      {{ (_incus_ovn_routes_now.results | selectattr('item.name', 'equalto', item.0.name)
+          | map(attribute='stdout') | first | default('')) | regex_replace('[ \t]+', ' ') }}
+    _incus_ovn_dest_bare: "{{ item.1.destination | regex_replace('/(32|128)$', '') }}"
+  when:
+    - (' ' ~ item.1.destination ~ ' ' ~ item.1.nexthop) not in _incus_ovn_listing
+    - (' ' ~ _incus_ovn_dest_bare ~ ' ' ~ item.1.nexthop) not in _incus_ovn_listing
   changed_when: true
 
 # ---- gateway-chassis priorities --------------------------------------------------------------
