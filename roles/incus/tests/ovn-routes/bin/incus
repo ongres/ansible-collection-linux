@@ -1,0 +1,4 @@
+#!/bin/bash
+# Only `incus config get network.ovn.northbound_connection` is asked for.
+[ "${1:-}" = "config" ] && [ "${2:-}" = "get" ] && { printf '%s\n' "${NB_CONN-tcp:10.0.0.1:6641}"; exit 0; }
+exit 1

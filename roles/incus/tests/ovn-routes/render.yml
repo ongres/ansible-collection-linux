@@ -1,0 +1,15 @@
+---
+# Renders the real template, so the suite tests what ships rather than a hand-substituted copy.
+- hosts: localhost
+  gather_facts: false
+  connection: local
+  vars:
+    incus_ovn_routes_state_file: "{{ out_dir }}/routes.tsv"
+    incus_ovn_gateway_priority_state_file: "{{ out_dir }}/gateways.tsv"
+    incus_ovn_routes_textfile_dir: "{{ out_dir }}"
+  tasks:
+    - name: Render the OVN route checker
+      ansible.builtin.template:
+        src: "../../templates/ovn-route-check.sh.j2"
+        dest: "{{ out_dir }}/ovn-route-check"
+        mode: "0755"

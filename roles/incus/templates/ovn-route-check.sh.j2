@@ -57,7 +57,19 @@ ok=1
 while IFS=$'\t' read -r net lr dest nexthop; do
   [ -n "${net:-}" ] || continue
   listing="$(ovn-nbctl --db="$NB" lr-route-list "$lr" 2>/dev/null)" || { ok=0; continue; }
-  if printf '%s' "$listing" | tr -s ' \t' ' ' | grep -qF "$dest $nexthop"; then
+  # OVN PRINTS A HOST ROUTE WITHOUT ITS PREFIX LENGTH: a route declared 100.87.24.48/32 is listed
+  # as plain `100.87.24.48`. Comparing the declared string against the listing therefore never
+  # matched for a /32, so every run decided the route was missing, ran an idempotent
+  # `--may-exist lr-route-add` that changed nothing, and counted a repair — 322 of them on eros
+  # between 2026-09-24 and 2026-09-25, with incus_ovn_route_present pinned at 0 for three routes
+  # that were present the whole time. Nothing was broken; the checker was.
+  #
+  # Matching both spellings rather than rewriting the declaration, because the declaration is what
+  # a person reads and `/32` is how a host route is written everywhere else in this repo.
+  dest_alt="${dest%/32}"; dest_alt="${dest_alt%/128}"
+  norm="$(printf '%s' "$listing" | tr -s ' \t' ' ')"
+  if printf '%s' "$norm" | grep -qF " $dest $nexthop" \
+     || printf '%s' "$norm" | grep -qF " $dest_alt $nexthop"; then
     present=1
   else
     present=0

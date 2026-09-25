@@ -67,6 +67,15 @@ are installed `latest`; with no channel they are `present` and apt owns the vers
 | `incus_profiles` | `[]` | Flavor profiles applied idempotently — list of `{name, project?, description?, config?, devices?}`. `project` is part of a profile's identity; a profile can only name a network that lives in its own project |
 | `incus_projects` | `[]` | Projects applied idempotently — list of `{name, description?, config?}` (config mirrors `incus project show`) |
 | `incus_ovn_routes_monitor` | `true` | Install a systemd timer that re-checks the declared OVN routes between role runs, repairs a missing one, and publishes node_exporter textfile metrics (`incus_ovn_route_present`, `incus_ovn_route_repairs_total`, `incus_ovn_route_check_success`, `incus_ovn_route_check_timestamp_seconds`). Needs the textfile collector enabled |
+
+> **A host route is declared with its prefix and listed without it.** `ovn-nbctl lr-route-list`
+> prints a `/32` (or `/128`) route as a bare address, so the presence test matches both
+> spellings. Before 2.22.0 it matched only the declared one, which meant a declared `/32` was
+> found "missing" on every run, "repaired" by an idempotent `--may-exist` add that changed
+> nothing, and counted — 322 phantom repairs on one host in a day, with
+> `incus_ovn_route_present` pinned at 0 for routes that were present throughout. Alert on the
+> repair counter increasing and this is exactly the shape of fault that pages forever.
+> Covered by `roles/incus/tests/ovn-routes/`.
 | `incus_ovn_routes_check_interval` | `10min` | How often that timer runs |
 | `incus_ovn_routes_textfile_dir` | `/var/lib/prometheus/node-exporter` | Where the metrics are written; must match `--collector.textfile.directory` |
 | `incus_ovn_host_routes` | `true` | Install a systemd service (at boot) and timer that give **this host** a kernel route into each OVN network's subnet. Runs on EVERY member, unlike `incus_ovn_networks[].routes`, because a kernel route is per-host. Declares nothing: the checker asks `incus network list` for the OVN networks, their subnets and their uplink addresses, so it works on a joining member (which declares no cluster-wide state) and the route follows an OVN rebuild. Metrics: `incus_ovn_host_route_present`, `..._repairs_total`, `..._check_success`, `..._check_timestamp_seconds` |
