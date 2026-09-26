@@ -94,6 +94,11 @@ are installed `latest`; with no channel they are `present` and apt owns the vers
 > priority drift, one member fixes it. A priority is a set rather than an add, and the rule that a
 > member with no entry must not have one recreated only holds while one writer owns it.
 >
+> Both checkers report with `logger`, so their messages are found with **`journalctl -t
+> incus-ovn-route-check`** (by tag), not `journalctl -u incus-ovn-route-check.service` — the lines
+> are attributed to the logger process rather than the unit, and filtering by unit can miss them
+> entirely. Easy to read as "the code never ran".
+>
 > An **empty** routes state file now reports `incus_ovn_route_check_success 0` with a syslog line.
 > It used to pass a readability test and report 1 over zero routes — green, uninformative, and
 > indistinguishable from a healthy rack.
