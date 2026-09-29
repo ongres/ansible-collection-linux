@@ -1,0 +1,92 @@
+---
+# LINSTOR + DRBD 9: replicated block storage under a hypervisor, not inside Kubernetes.
+#
+# WHAT THIS IS FOR. Incus's `linstor` storage driver (6.11+) reports Remote: true, so a volume on
+# such a pool is reachable from ANY cluster member — which is the property that lets a stateful
+# workload survive losing the host it was on. The mount happens on the HOST, in the init namespace,
+# so none of the user-namespace restrictions that rule out every in-cluster CSI apply.
+#
+# WHY LINSTOR RATHER THAN CEPH, on a rack with one disk per host: LINSTOR's ZFS provider carves
+# zvols out of an EXISTING zpool. A Ceph OSD wants a raw device, and a zpool cannot be shrunk to
+# make one, so Ceph costs a reinstall per host and this costs none.
+
+# --- Roles this host plays -------------------------------------------------------------------
+# Every storage node runs a satellite; exactly one node runs the controller. `Combined` is the
+# LINSTOR term for a node that is both, which is what a controller that also holds replicas is.
+linstor_satellite: true
+linstor_controller: false
+
+# --- Packages --------------------------------------------------------------------------------
+# NOT from the distribution. The kernel's in-tree DRBD is 8.4 and DRBD 9 was never merged
+# upstream, so the module, the utils and the LINSTOR services all come from LINBIT's PPA
+# (`apt_repos_enable: [linbit-drbd9]` via ongres.linux.apt_repo). The utils must match the module
+# version, so do not mix one from the archive with the other from the PPA.
+# DRBD itself, on every node that stores or serves a replica — i.e. both roles. Separate from the
+# LINSTOR packages because it is the kernel half: drbd-dkms compiles against the running kernel at
+# install time, so this is the one that can FAIL on a host whose headers are missing or whose
+# Secure Boot has no enrolled key.
+linstor_drbd_packages:
+  - drbd-dkms
+  - drbd-utils
+
+linstor_satellite_packages:
+  - linstor-satellite
+linstor_controller_packages:
+  - linstor-controller
+  - linstor-client
+  - python-linstor
+
+# --- The DRBD kernel module, which is the whole contract with Incus ---------------------------
+# Incus's driver reads /sys/module/drbd/version at load time and refuses below 9.0:
+#
+#     internal/server/storage/drivers/driver_linstor.go -> drbdVersion()
+#
+# The distro ships 8.4.11 in-tree and DKMS installs 9.x under /lib/modules/<k>/updates/dkms/,
+# which outranks it. Both exist on disk at once, so "is DRBD installed" is not the question — the
+# question is which one modprobe picks, and this role asserts the answer rather than assuming it.
+linstor_drbd_module: drbd
+linstor_drbd_min_version: "9.0"
+# Load it at boot. Without this the module is present but absent after a reboot, and Incus fails
+# to initialise the pool with an error about DRBD's version rather than about its absence.
+linstor_drbd_module_persist: true
+linstor_drbd_modules_load_file: /etc/modules-load.d/drbd.conf
+
+# --- Services ----------------------------------------------------------------------------------
+linstor_satellite_service: linstor-satellite
+linstor_controller_service: linstor-controller
+
+# Where satellites and clients reach the controller, as host:port. Plain TCP on 3370 by default,
+# which is why this belongs on a trusted transport (this rack puts it on the tailnet, the same
+# choice the Incus cluster address and the OVN databases already make).
+#
+# Required when linstor_controller is false and any entity management is requested, because the
+# client has to be told where to look; `linstor` otherwise defaults to localhost and fails on a
+# satellite with a connection refused that names nothing useful.
+linstor_controller_address: ""
+
+# The `linstor` CLI's controller flag, derived. Empty on the controller itself, where the default
+# localhost is right.
+linstor_client_args: "{{ ('--controllers=' ~ linstor_controller_address) if linstor_controller_address | length > 0 else '' }}"
+
+# --- Declarative controller-side state, applied on the controller only -------------------------
+# Nothing here is created unless it is declared, and all three are compared by NAME against what
+# the controller already has, so a run that changes nothing reports nothing.
+#
+# linstor_nodes          [{name, address, type}]   type: Satellite (default), Combined, Auxiliary.
+#                        A node running the controller AND holding replicas is `Combined`.
+# linstor_storage_pools  [{node, name, provider, source}]  provider defaults to zfsthin; `source`
+#                        is the EXISTING zpool or volume group to carve from — LINSTOR makes zvols
+#                        inside it and does not want a disk of its own.
+# linstor_resource_groups [{name, storage_pool, place_count}]  place_count is how many members hold
+#                        a diskful replica. On three nodes, 3 means every member has the data and
+#                        DRBD quorum is 2 of 3; the default of 2 relies on a diskless tiebreaker.
+linstor_nodes: []
+linstor_storage_pools: []
+linstor_resource_groups: []
+
+# The satellite may still be starting when the controller is first asked for a node list.
+# Shortest identifier LINSTOR accepts, measured rather than read: `ab` refused, `abc` accepted.
+linstor_min_name_length: 3
+
+linstor_api_retries: 30
+linstor_api_delay: 2

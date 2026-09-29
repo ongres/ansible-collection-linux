@@ -1,0 +1,153 @@
+---
+# Controller-side declarative state: the nodes LINSTOR knows about, the storage pools each of them
+# carves from a zpool or volume group, and the resource groups that decide replica placement.
+#
+# WHY THE OUTPUT FORMAT IS PINNED DOWN IN COMMENTS. `linstor -m --output-version v1` returns a
+# LIST CONTAINING A LIST — an outer batch of API replies, an inner list of entities — not the
+# keyed object the shape of the plain-text table suggests:
+#
+#     $ linstor -m --output-version v1 resource-group list
+#     [ [ { "name": "DfltRscGrp", "select_filter": { "place_count": 2 }, "uuid": "…" } ] ]
+#
+# and an empty result is `[ [] ]`, not `[]`. The field names are the REST ones — `name`/`type` for
+# a node, `storage_pool_name`/`node_name`/`provider_kind` for a storage pool. Note that
+# python-linstor ALSO carries a legacy `data_v0` shape using `stor_pool_name`, which is what a
+# reasonable guess produces and is not what v1 emits. All of this was read off a running controller
+# and out of /usr/lib/python3/dist-packages/linstor/responses.py rather than inferred.
+
+# LINSTOR IDENTIFIERS HAVE A MINIMUM LENGTH, and the API's complaint does not say so: a two-letter
+# storage pool name is refused with a bare "The given storage pool name 'pv' is invalid." Measured
+# on a live controller 2026-09-29 — `ab` rejected, `abc` accepted — so the floor is 3. Asserted
+# here because the alternative is discovering it halfway through a loop, with some entities created
+# and some not.
+- name: Assert every declared name is long enough for LINSTOR to accept
+  ansible.builtin.assert:
+    that: _too_short | length == 0
+    quiet: true
+    fail_msg: >-
+      LINSTOR rejects identifiers shorter than {{ linstor_min_name_length }} characters, and these
+      are shorter: {{ _too_short | join(', ') }}. The API's own error only says the name "is
+      invalid", so this is worth catching before anything is created.
+  vars:
+    _too_short: >-
+      {{ (linstor_storage_pools | map(attribute='name') | list
+          + linstor_resource_groups | map(attribute='name') | list
+          + linstor_nodes | map(attribute='name') | list)
+         | reject('match', '^.{' ~ linstor_min_name_length ~ ',}$') | list }}
+
+- name: Wait for the controller API to answer
+  ansible.builtin.command:
+    cmd: "linstor {{ linstor_client_args }} node list"
+  register: _linstor_api
+  until: _linstor_api.rc == 0
+  retries: "{{ linstor_api_retries }}"
+  delay: "{{ linstor_api_delay }}"
+  changed_when: false
+
+# --- Nodes -------------------------------------------------------------------------------------
+- name: Read the registered nodes
+  ansible.builtin.command:
+    cmd: "linstor {{ linstor_client_args }} -m --output-version v1 node list"
+  register: _linstor_node_list
+  changed_when: false
+
+- name: Collect the node names LINSTOR already knows
+  ansible.builtin.set_fact:
+    _linstor_known_nodes: "{{ (_linstor_node_list.stdout | from_json | first | default([], true)) | map(attribute='name') | list }}"
+
+- name: Register the nodes that are missing
+  ansible.builtin.command:
+    cmd: >-
+      linstor {{ linstor_client_args }} node create
+      {{ item.name }} {{ item.address }}
+      --node-type {{ item.type | default('Satellite') }}
+  loop: "{{ linstor_nodes }}"
+  loop_control:
+    label: "{{ item.name }} ({{ item.type | default('Satellite') }})"
+  when: item.name not in _linstor_known_nodes
+  changed_when: true
+
+# --- Storage pools -----------------------------------------------------------------------------
+# A storage pool is created ON a satellite: the controller asks that node to make the dataset, so
+# the node has to be reachable. A declared node that is OFFLINE is therefore DEFERRED rather than
+# attempted — attempting produces a failure that reads like a configuration error when it is only
+# a host being down — but it is REPORTED, because a silently skipped storage pool is a replica
+# that will never be placed and nothing else would say so.
+- name: Re-read the nodes, with their connection status
+  ansible.builtin.command:
+    cmd: "linstor {{ linstor_client_args }} -m --output-version v1 node list"
+  register: _linstor_node_list2
+  changed_when: false
+
+- name: Work out which declared nodes are online
+  ansible.builtin.set_fact:
+    _linstor_online_nodes: >-
+      {{ (_linstor_node_list2.stdout | from_json | first | default([], true))
+         | selectattr('connection_status', 'defined')
+         | selectattr('connection_status', 'equalto', 'ONLINE')
+         | map(attribute='name') | list }}
+
+- name: Read the storage pools that exist
+  ansible.builtin.command:
+    cmd: "linstor {{ linstor_client_args }} -m --output-version v1 storage-pool list"
+  register: _linstor_sp_list
+  changed_when: false
+
+# Keyed on node + name together: a pool name is unique per node, not cluster-wide, so comparing on
+# the name alone would call `pv` on eros "already present" because `pv` on thanatos exists.
+- name: Collect the storage pools that already exist, as node/name pairs
+  ansible.builtin.set_fact:
+    _linstor_known_pools: >-
+      {{ (_linstor_sp_list.stdout | from_json | first | default([], true))
+         | map(attribute='node_name') | zip((_linstor_sp_list.stdout | from_json | first | default([], true))
+         | map(attribute='storage_pool_name')) | map('join', '/') | list }}
+
+- name: Create the storage pools that are missing, on nodes that can make them
+  ansible.builtin.command:
+    cmd: >-
+      linstor {{ linstor_client_args }} storage-pool create
+      {{ item.provider | default('zfsthin') }} {{ item.node }} {{ item.name }} {{ item.source }}
+  loop: "{{ linstor_storage_pools }}"
+  loop_control:
+    label: "{{ item.node }}/{{ item.name }} <- {{ item.source }}"
+  when:
+    - (item.node ~ '/' ~ item.name) not in _linstor_known_pools
+    - item.node in _linstor_online_nodes
+  changed_when: true
+
+- name: Report the storage pools deferred because their node is offline
+  ansible.builtin.debug:
+    msg: >-
+      DEFERRED, not skipped: {{ _deferred | join(', ') }} — the node is registered but its
+      satellite is not ONLINE, so the controller cannot ask it to create the dataset. Re-run this
+      play once the host is back; until then those members hold no replicas, which is a smaller
+      cluster than the placement count assumes.
+  vars:
+    _deferred: >-
+      {{ linstor_storage_pools
+         | rejectattr('node', 'in', _linstor_online_nodes)
+         | map(attribute='node') | list }}
+  when: _deferred | length > 0
+
+# --- Resource groups ---------------------------------------------------------------------------
+- name: Read the resource groups that exist
+  ansible.builtin.command:
+    cmd: "linstor {{ linstor_client_args }} -m --output-version v1 resource-group list"
+  register: _linstor_rg_list
+  changed_when: false
+
+- name: Collect the resource group names
+  ansible.builtin.set_fact:
+    _linstor_known_rgs: "{{ (_linstor_rg_list.stdout | from_json | first | default([], true)) | map(attribute='name') | list }}"
+
+- name: Create the resource groups that are missing
+  ansible.builtin.command:
+    cmd: >-
+      linstor {{ linstor_client_args }} resource-group create {{ item.name }}
+      --storage-pool {{ item.storage_pool }}
+      --place-count {{ item.place_count | default(2) }}
+  loop: "{{ linstor_resource_groups }}"
+  loop_control:
+    label: "{{ item.name }} (place-count {{ item.place_count | default(2) }})"
+  when: item.name not in _linstor_known_rgs
+  changed_when: true

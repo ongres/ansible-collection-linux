@@ -1,0 +1,129 @@
+---
+- name: Assert this node has a role to play
+  ansible.builtin.assert:
+    that: linstor_satellite or linstor_controller
+    quiet: true
+    fail_msg: >-
+      Neither linstor_satellite nor linstor_controller is true, so this role has nothing to do on
+      {{ inventory_hostname }}. That is almost certainly a mistake rather than a no-op: every
+      storage node runs a satellite.
+
+# A satellite that cannot be reached by a controller is a daemon burning a port. Asserted here
+# rather than discovered at `linstor node create` time, which happens on a different host.
+- name: Assert a satellite knows where its controller is
+  ansible.builtin.assert:
+    that: linstor_controller_address | length > 0
+    quiet: true
+    fail_msg: >-
+      linstor_controller_address is empty on a satellite-only node. Satellites do not find the
+      controller by themselves — the controller connects OUT to them — but the `linstor` CLI on
+      this host defaults to localhost, so every command run here would fail with a connection
+      refused that names nothing. Set it to <controller>:3370.
+  when:
+    - linstor_satellite
+    - not linstor_controller
+
+# BEFORE the LINSTOR packages, because the version assert below is about this one and a satellite
+# that starts against an 8.4 module is a slower way to learn the same thing.
+- name: Install DRBD 9 (kernel module via DKMS, plus matching utils)
+  ansible.builtin.apt:
+    name: "{{ linstor_drbd_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install the LINSTOR satellite
+  ansible.builtin.apt:
+    name: "{{ linstor_satellite_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: linstor_satellite
+
+- name: Install the LINSTOR controller and client
+  ansible.builtin.apt:
+    name: "{{ linstor_controller_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: linstor_controller
+
+# --- The DRBD module ---------------------------------------------------------------------------
+- name: Load the DRBD module at boot
+  ansible.builtin.copy:
+    dest: "{{ linstor_drbd_modules_load_file }}"
+    content: |
+      # Managed by Ansible (ongres.linux.linstor). DRBD 9 from LINBIT's DKMS package, which
+      # outranks the kernel's in-tree 8.4 under /lib/modules/<kernel>/updates/dkms/.
+      {{ linstor_drbd_module }}
+    owner: root
+    group: root
+    mode: "0644"
+  when: linstor_drbd_module_persist
+
+- name: Is the DRBD module loaded?
+  ansible.builtin.stat:
+    path: "/sys/module/{{ linstor_drbd_module }}"
+  register: _linstor_drbd_loaded
+  changed_when: false
+
+- name: Load the DRBD module now
+  ansible.builtin.command:
+    cmd: "modprobe {{ linstor_drbd_module }}"
+  when: not _linstor_drbd_loaded.stat.exists
+  changed_when: true
+
+# THE VERSION GATE. Read from /sys/module rather than from `modinfo`, because they can disagree:
+# modinfo reports the module FILE that would be loaded next, /sys reports what IS loaded. On a host
+# where DKMS has just replaced the in-tree module but nothing has reloaded it, the file says 9.x
+# and the kernel is still running 8.4 — and it is the running one Incus reads.
+- name: Read the running DRBD version
+  ansible.builtin.slurp:
+    src: "/sys/module/{{ linstor_drbd_module }}/version"
+  register: _linstor_drbd_version
+
+- name: Assert DRBD 9 or newer is what is actually running
+  ansible.builtin.assert:
+    that: _running is version(linstor_drbd_min_version, '>=')
+    quiet: true
+    fail_msg: >-
+      The running DRBD is {{ _running }}, below the required {{ linstor_drbd_min_version }}.
+      Incus's linstor driver reads /sys/module/drbd/version and refuses to load the pool below 9.0,
+      so this would surface later as a storage pool that cannot be created. The kernel's in-tree
+      module is 8.4.x; DRBD 9 comes from LINBIT's drbd-dkms and installs under
+      /lib/modules/{{ ansible_kernel | default('<kernel>') }}/updates/dkms/. If that package is
+      installed and this still reports 8.4, the old module is still resident — `rmmod drbd` and
+      reload it, or reboot.
+    success_msg: "DRBD {{ _running }} is running (>= {{ linstor_drbd_min_version }})."
+  vars:
+    _running: "{{ _linstor_drbd_version.content | b64decode | trim }}"
+
+# --- Services -----------------------------------------------------------------------------------
+# Controller first where a node is both: a satellite that starts with no controller to answer
+# simply retries, but the reverse ordering makes the first `linstor node create` race the
+# satellite's startup.
+- name: Enable and start the LINSTOR controller
+  ansible.builtin.systemd_service:
+    name: "{{ linstor_controller_service }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: linstor_controller
+
+- name: Enable and start the LINSTOR satellite
+  ansible.builtin.systemd_service:
+    name: "{{ linstor_satellite_service }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: linstor_satellite
+
+# --- Declarative state, from the controller only ------------------------------------------------
+# Only the controller talks to the API. Running this from every member would have each of them
+# racing to create the same entities — the same mistake that cluster-wide Incus keys have already
+# made on this rack once.
+- name: Apply the declared nodes, storage pools and resource groups
+  ansible.builtin.include_tasks: entities.yml
+  when:
+    - linstor_controller
+    - (linstor_nodes | length + linstor_storage_pools | length + linstor_resource_groups | length) > 0
