@@ -111,6 +111,8 @@ are installed `latest`; with no channel they are `present` and apt owns the vers
 | `incus_inotify_top_uids` | `5` | How many uids get a `..._used{uid}` series. The uid set on a container host churns as instances come and go, so it is capped; alert on `..._used_max`, which does not depend on this |
 | `incus_inotify_max_file` | `/proc/sys/fs/inotify/max_user_instances` | Where the ceiling is read from; a variable so the offline tests can point it at a fixture |
 | `incus_storage_pool_config` | `{}` | **Cluster-wide** configuration keys on the pool, e.g. `volume.zfs.delegate: "true"`. Declare on ONE member. `volume.*` keys are defaults for NEW volumes and do not retrofit existing ones; member-local keys (`source`, `size`) are refused |
+| `incus_storage_pools` | `[]` | **Additional** pools beyond the preseed's one — list of `{name, driver, config?}`. Applied idempotently against the live daemon, because the preseed only ever runs on a storage-less one. Intended for REMOTE drivers (`linstor`, `ceph`), which have no member-local `source`; those keys are refused |
+| `incus_storage_pools_manage` | `false` | Whether THIS member applies them. Cluster-wide, so exactly one should |
 | `incus_storage_volumes` | `[]` | Custom storage volumes applied idempotently — list of `{name, pool?, project?, type?, description?, config?}` (see [Shared volumes](#shared-volumes)) |
 | `incus_trusted_certificates` | `[]` | Client certs added to the trust store idempotently — list of `{name, certificate, projects?, restricted?, type?}` |
 | `incus_ovn_enabled` | `false` | Install OVN/OVS, point Incus at the OVN northbound DB, and (optionally) create OVN networks |
@@ -231,6 +233,37 @@ cannot map guest RAM and every virtiofs mount hangs. The instance needs `raw.qem
 one — see the `raw.qemu.conf` note in `incus_profiles` usage and upstream commit `d416f3c62`,
 which fixes this after the 6.0 LTS series.
 
+
+### A second pool, and the startup trap that hides its driver
+
+`incus_storage_pool_name` and friends describe the **one** pool the preseed creates at init.
+Anything added to the preseed later never reaches an existing host: `install.yml` runs it only
+inside `when: _incus_storage_check.stdout == ""`, a daemon with no storage pool. So additional
+pools are declared separately and reconciled against the live daemon on every run:
+
+```yaml
+incus_storage_pools_manage: true          # on ONE member
+incus_storage_pools:
+  - name: pv
+    driver: linstor
+    config:
+      linstor.resource_group: rackpv
+```
+
+In a cluster each pool is created **pending on every member** and then finalised cluster-wide; the
+role does both steps. Member-local keys (`source`, `size`) are refused, as in
+`incus_storage_pool_config` — a remote driver's backing store belongs to the external system.
+
+**The trap, and it costs an afternoon if you meet it cold.** Incus evaluates each driver's
+preconditions **once, at daemon start**, and advertises only those that pass — the `linstor` driver
+looks for the `linstor` client and reads `/sys/module/drbd/version`; the `ceph` driver looks for
+`ceph` and `rbd`. Install those tools while incusd is already running and `incus info` keeps
+omitting the driver, so a pool create fails as though the build did not support it. It does: the
+driver is compiled in (631 occurrences of `linstor` in the 7.0.1 binary) and simply has not been
+re-evaluated.
+
+The role asserts this before creating anything and says so, naming the restart. In a cluster,
+restart one member at a time and keep a dqlite majority online while doing it.
 
 ## Clustering
 

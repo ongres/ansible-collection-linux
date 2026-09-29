@@ -1,0 +1,118 @@
+---
+# ADDITIONAL storage pools, beyond the one the preseed creates.
+#
+# WHY THIS CANNOT BE THE PRESEED'S JOB. `install.yml` runs the preseed only inside
+# `when: _incus_storage_check.stdout == ""` — a daemon with no storage pool, i.e. a fresh one — so
+# anything added to preseed.yml.j2 reaches a host exactly once, at init, and never again. A second
+# pool declared later would silently never appear. These are therefore applied idempotently, on
+# every run, against the live daemon.
+#
+# CLUSTER-WIDE, so exactly one member applies them (incus_storage_pools_manage). A cluster-wide
+# write issued from several members at once is what broke network.ovn.northbound_connection.
+
+- name: Read the storage pools that exist
+  ansible.builtin.command:
+    cmd: incus storage list --format json
+  register: _incus_pools_now
+  changed_when: false
+
+- name: Read the drivers this daemon actually offers
+  ansible.builtin.command:
+    cmd: incus info
+  register: _incus_info
+  changed_when: false
+
+- name: Collect the existing pool names and the supported drivers
+  ansible.builtin.set_fact:
+    _incus_pool_names: "{{ (_incus_pools_now.stdout | from_json) | map(attribute='name') | list }}"
+    _incus_supported_drivers: >-
+      {{ ((_incus_info.stdout | from_yaml).environment | default({}, true)).storage_supported_drivers
+         | default([], true) | map(attribute='name') | list }}
+
+# THE TRAP THIS ASSERT EXISTS FOR, measured on this rack 2026-09-29.
+#
+# Incus evaluates each storage driver's preconditions ONCE, AT DAEMON START, and advertises only
+# the ones that pass — the linstor driver looks for the `linstor` client and reads
+# /sys/module/drbd/version, the ceph driver looks for `ceph` and `rbd`. A host that gains those
+# tools while incusd is already running keeps reporting the driver as unsupported, and
+# `incus storage create … linstor` fails with a message about an unknown driver.
+#
+# That reads exactly like "this Incus build does not support LINSTOR" and is not that: the driver
+# is compiled in (631 occurrences of `linstor` in the 7.0.1 incusd binary) and simply has not been
+# re-evaluated. The fix is a daemon restart, which nothing about the error suggests.
+- name: Assert the daemon offers every driver the declared pools ask for
+  ansible.builtin.assert:
+    that: _unsupported | length == 0
+    quiet: true
+    fail_msg: >-
+      This daemon does not offer {{ _unsupported | join(', ') }} — it offers
+      {{ _incus_supported_drivers | join(', ') }}. Incus decides that ONCE AT STARTUP from each
+      driver's preconditions (the linstor driver wants the `linstor` client and DRBD >= 9 in
+      /sys/module/drbd/version; the ceph driver wants `ceph` and `rbd`), so if those tools were
+      installed after incusd started, the driver is present in the binary and simply not
+      re-evaluated. Restart incus.service on this member and run again. In a cluster, restart one
+      member at a time and keep a dqlite majority online while doing it.
+  vars:
+    _unsupported: >-
+      {{ incus_storage_pools | map(attribute='driver') | unique
+         | reject('in', _incus_supported_drivers) | list }}
+
+# The members a pending pool has to be created on. A pool in a cluster is created PENDING on each
+# member and then finalised cluster-wide; outside a cluster there is one step and no --target.
+- name: List the cluster members
+  ansible.builtin.command:
+    cmd: incus cluster list --format json
+  register: _incus_members
+  changed_when: false
+  when: incus_cluster_enabled
+
+- name: Collect the member names
+  ansible.builtin.set_fact:
+    _incus_member_names: >-
+      {{ ((_incus_members.stdout | default('[]', true)) | from_json) | map(attribute='server_name') | list
+         if incus_cluster_enabled else [] }}
+
+- name: Create each missing pool, pending on every member first
+  ansible.builtin.command:
+    cmd: "incus storage create {{ item.0.name }} {{ item.0.driver }} --target {{ item.1 }}"
+  loop: "{{ incus_storage_pools | rejectattr('name', 'in', _incus_pool_names) | list | product(_incus_member_names) | list }}"
+  loop_control:
+    label: "{{ item.0.name }} pending on {{ item.1 }}"
+  changed_when: true
+
+# The finalising create carries the CLUSTER-WIDE config. Member-local keys (`source`, `size`) are
+# refused here for the same reason storage_pool.yml refuses them: they belong to a member and need
+# --target, and sending them cluster-wide writes them to the wrong scope.
+- name: Assert no member-local keys were given to a cluster-wide pool create
+  ansible.builtin.assert:
+    that: _local_keys | length == 0
+    quiet: true
+    fail_msg: >-
+      These declared pools carry member-local key(s) {{ _local_keys | join(', ') }}, which cannot go
+      in a cluster-wide create. A remote driver (linstor, ceph) needs none of them — the backing
+      store is the external system's, not a path on this host.
+  vars:
+    _local_keys: >-
+      {{ incus_storage_pools | map(attribute='config') | select('defined')
+         | map('dict2items') | flatten | map(attribute='key')
+         | select('in', _incus_pool_member_local_keys) | list }}
+
+- name: Finalise each missing pool, cluster-wide
+  ansible.builtin.command:
+    cmd: >-
+      incus storage create {{ item.name }} {{ item.driver }}
+      {{ (item.config | default({}, true)) | dict2items | map(attribute='key') | zip((item.config | default({}, true)) | dict2items | map(attribute='value')) | map('join', '=') | join(' ') }}
+  loop: "{{ incus_storage_pools | rejectattr('name', 'in', _incus_pool_names) | list }}"
+  loop_control:
+    label: "{{ item.name }} ({{ item.driver }})"
+  changed_when: true
+
+- name: Report the pools now present
+  ansible.builtin.command:
+    cmd: incus storage list --format csv --columns nd
+  register: _incus_pools_after
+  changed_when: false
+
+- name: Show them
+  ansible.builtin.debug:
+    msg: "storage pools: {{ _incus_pools_after.stdout_lines | join('; ') }}"

@@ -164,6 +164,28 @@ _incus_pool_member_local_keys:
   - source
   - size
 
+# ADDITIONAL storage pools, beyond the single one the preseed creates. Each item:
+# {name, driver, config?}.
+#
+# The preseed cannot do this job: install.yml runs it only on a daemon with no storage pool, so
+# anything added there reaches a host once, at init, and never again — a second pool declared later
+# would silently never appear. These are applied idempotently against the live daemon instead.
+#
+# Cluster-wide, so exactly one member should apply them; see incus_storage_pools_manage. Intended
+# for REMOTE drivers (linstor, ceph), where the backing store belongs to an external system and
+# there is no member-local `source` to supply — those keys are refused here, as in
+# incus_storage_pool_config.
+#
+#   incus_storage_pools:
+#     - name: pv
+#       driver: linstor
+#       config:
+#         linstor.resource_group: rackpv
+incus_storage_pools: []
+# Whether THIS member applies them. Same rule as every other cluster-wide entity in this role:
+# exactly one member, or two of them race.
+incus_storage_pools_manage: false
+
 incus_storage_volumes: []
 
 # Client certificates to add to the daemon trust store, applied idempotently (matched

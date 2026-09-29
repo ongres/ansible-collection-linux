@@ -131,6 +131,15 @@
   ansible.builtin.include_tasks: storage_pool.yml
   when: incus_storage_pool_config | length > 0
 
+# ADDITIONAL pools, after the preseed's one is configured and BEFORE volumes.yml, which may want to
+# put a volume on one of them. Idempotent against the live daemon, because the preseed only ever
+# runs on a storage-less one.
+- name: Create the additional storage pools
+  ansible.builtin.include_tasks: storage_pools_extra.yml
+  when:
+    - incus_storage_pools | length > 0
+    - incus_storage_pools_manage
+
 # After projects (a custom volume lives in one) and BEFORE profiles: a profile `disk` device
 # that names a custom volume is validated against that volume when the profile is applied.
 - name: Configure Incus custom storage volumes
