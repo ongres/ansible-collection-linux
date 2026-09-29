@@ -3,7 +3,11 @@
 # `ip -br link show X` reports UP unless X is in BRIDGE_DOWN.
 case "$*" in
   *"route show default"*)
-    [ -n "$DEFAULT_ROUTE_DEV" ] && echo "default via 10.0.0.1 dev $DEFAULT_ROUTE_DEV proto dhcp"
+    # DEFAULT_ROUTE_DEV may name SEVERAL devices, space separated: a freshly installed host with a
+    # cabled spare has a default route on each NIC, which is the case the last-route guard is about.
+    for _d in $DEFAULT_ROUTE_DEV; do
+      echo "default via 10.0.0.1 dev $_d proto dhcp"
+    done
     exit 0 ;;
   *"-br link show"*)
     name="${*##* }"

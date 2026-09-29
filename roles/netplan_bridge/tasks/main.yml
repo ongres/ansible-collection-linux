@@ -28,25 +28,38 @@
 
 # Enslaving the default-route NIC is exactly how a single-cabled host gets an OVN uplink — but the
 # bridge has to take the addressing over, or the host loses its network the instant netplan applies.
-- name: Refuse to enslave the default-route interface into an unaddressed bridge
+#
+# WHAT "THE DEFAULT ROUTE" MEANS WHEN THERE IS MORE THAN ONE. A freshly installed host can easily
+# have two: subiquity writes `dhcp4: true` for EVERY ethernet it finds, so a machine with a cabled
+# spare comes up with a default route on both NICs at equal metric. Enslaving the spare into an
+# unaddressed bridge is then perfectly safe — the other NIC keeps its address and its default — and
+# it is exactly the state every rack host passes through between install and first configuration.
+#
+# So the test is not "does this bridge take A default-route interface" but "would it take the LAST
+# one". Refuse only when no default route survives OUTSIDE the bridge. Measured on eros 2026-09-29,
+# where the old form refused a change that thanatos and yang had already made safely.
+- name: Refuse to enslave the last default-route interface into an unaddressed bridge
   ansible.builtin.assert:
     that: >-
       netplan_bridge_allow_unaddressed_primary
-      or (item.interfaces | default([])
-          | intersect(_netplan_bridge_default_route.stdout | regex_findall('dev (\S+)'))
-          | length == 0)
       or (item.dhcp4 | default(false))
       or (item.addresses | default([]) | length > 0)
+      or (_devs | intersect(item.interfaces | default([])) | length == 0)
+      or (_devs | difference(item.interfaces | default([])) | length > 0)
     fail_msg: >-
-      Bridge {{ item.name }} enslaves an interface that carries this host's default route
-      ({{ item.interfaces | default([]) | join(', ') }}), but the bridge has neither dhcp4 nor
-      static addresses — applying it would strand the host. Give the bridge the addressing
-      (dhcp4: true, or addresses:), or set netplan_bridge_allow_unaddressed_primary if something
-      else provides it.
+      Bridge {{ item.name }} enslaves {{ item.interfaces | default([]) | join(', ') }}, which
+      carries this host's ONLY default route ({{ _devs | join(', ') }}), and the bridge has neither
+      dhcp4 nor static addresses — applying it would strand the host. Give the bridge the
+      addressing (dhcp4: true, or addresses:), or set netplan_bridge_allow_unaddressed_primary if
+      something else provides it.
     quiet: true
   loop: "{{ netplan_bridges }}"
   loop_control:
     label: "{{ item.name }}"
+  vars:
+    # A block scalar, not a quoted one: YAML rejects `\S` as an unknown escape inside double quotes.
+    _devs: >-
+      {{ _netplan_bridge_default_route.stdout | regex_findall('dev (\S+)') }}
 
 - name: Declare the bridges
   ansible.builtin.template:

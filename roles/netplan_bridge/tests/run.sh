@@ -61,6 +61,16 @@ DEFAULT_ROUTE_DEV=enp1s0 run "override lets an unaddressed primary through" \
 DEFAULT_ROUTE_DEV=enp49s0 run "a bridge over a NIC that is NOT the default route is fine" \
     ok "" -e "$B_PRIMARY_BAD"
 
+# A FRESHLY INSTALLED HOST HAS TWO. subiquity writes `dhcp4: true` for every ethernet it finds, so
+# a machine with a cabled spare comes up with a default route on both NICs at equal metric.
+# Enslaving the spare is safe — the other NIC keeps its address and its default — and the guard
+# used to refuse it, which is what stopped eros on 2026-09-29 after its reinstall.
+DEFAULT_ROUTE_DEV="enp1s0 enp49s0" run "enslaving one of two default-route NICs is allowed" \
+    ok "" -e "$B_PRIMARY_BAD"
+# ...but taking BOTH of them is still the stranding case, and must still be refused.
+DEFAULT_ROUTE_DEV="enp1s0 enp49s0" run "enslaving every default-route NIC is still refused" \
+    fail "ONLY default route" -e '{"netplan_bridges":[{"name":"br0","interfaces":["enp1s0","enp49s0"]}]}'
+
 echo "--- validation ---"
 run "a bridge with no name is refused" fail "need a \`name\`" -e "$B_NONAME"
 NETPLAN_GENERATE_FAILS=1 run "a configuration that does not parse aborts before apply" \

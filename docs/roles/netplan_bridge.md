@@ -49,7 +49,7 @@ address an interface that is now a bridge port.
 
 ## The default-route guard
 
-Enslaving the NIC that currently carries the default route is exactly how a single-cabled host gets
+Enslaving the NIC that currently carries the host's LAST default route is exactly how a single-cabled host gets
 its uplink, and it only works if the **bridge** takes the addressing over. The role refuses the
 combination "enslave the default-route NIC into a bridge with neither `dhcp4` nor `addresses`",
 because applying that strands the host with certainty. Override with
