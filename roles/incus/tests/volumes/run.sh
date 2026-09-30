@@ -88,6 +88,11 @@ check "  ... and NO --target anywhere, since there is no per-member row" \
 POOLS_JSON="$POOLS" VOLS_JSON="$VOLS_NONE" run "a remote volume that is absent is created once" ok -e "incus_storage_volumes=$VOL_REMOTE"
 check "  ... the create is unscoped" \
       "grep -q 'storage volume create rackpv prometheus' '$TMPD/calls' && ! grep -q 'target' '$TMPD/calls'"
+# A DRBD volume cannot be shrunk — "Shrinking volumes is not supported by layer 'DRBD'" — so a
+# size given only to the PUT afterwards can never be applied if it is below the pool default. It
+# has to be on the create.
+check "  ... and carries the declared size, because DRBD cannot shrink later" \
+      "grep -q 'storage volume create rackpv prometheus .*size=25GiB' '$TMPD/calls'"
 
 echo "--- keys Incus adds of its own accord ---"
 POOLS_JSON="$POOLS" VOLS_JSON="$VOLS_REMOTE" run "a remote volume whose config already matches is left alone" ok -e "incus_storage_volumes=$VOL_REMOTE"

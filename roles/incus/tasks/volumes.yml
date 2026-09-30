@@ -81,6 +81,9 @@
       --project {{ item.item.project | default('default') }}
       {{ ('--target ' ~ incus_cluster_server_name) if _scoped else '' }}
       --type {{ item.item.type | default('filesystem') }}
+      {{ (item.item.config | default({})) | dict2items | map(attribute='key')
+         | zip((item.item.config | default({})) | dict2items | map(attribute='value'))
+         | map('join', '=') | join(' ') }}
   loop: "{{ _incus_volume_list.results }}"
   loop_control:
     label: >-
@@ -89,6 +92,16 @@
   # directory (shared over virtiofs to VMs, bind-mounted into containers) and can be attached to
   # several instances at once; `block` gets a raw block device and cannot. Changing it later means
   # deleting the volume, so it is deliberately not reconciled below.
+  #
+  # THE CONFIG IS PASSED AT CREATION TOO, not left to the PUT below, and on a remote driver that is
+  # the difference between working and not. Incus creates a volume at the pool's default size when
+  # none is given, and a DRBD-backed volume CANNOT BE SHRUNK — "Shrinking volumes is not supported
+  # by layer 'DRBD'. Volumes can only grow in size." So a declaration smaller than the default
+  # could never be applied afterwards: the volume is born too big and stays that way. Measured on
+  # this rack 2026-09-30, declaring a 2GiB volume on a linstor pool.
+  #
+  # It is harmless on a local driver — the PUT that follows is then simply a no-op — so this is not
+  # conditional on the pool's kind.
   when:
     - item.item.name not in _existing
     # A cluster-wide volume is written by ONE member; a member-local one by every member, for
