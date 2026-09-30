@@ -234,6 +234,25 @@ incus_ovn_local_address: ""
 # A single-central setup is just one address. Used to template /etc/default/ovn-central
 # and to derive the northbound/southbound connection strings.
 incus_ovn_central_addresses: []
+
+# WHICH MEMBER BOOTSTRAPS THE RAFT CLUSTER, as opposed to joining it.
+#
+# It used to be positional — whoever held the first address in incus_ovn_central_addresses got no
+# --db-*-cluster-remote-addr and therefore bootstrapped. That is right exactly once, when the
+# cluster is first formed, and wrong every time afterwards: a REBUILT member that happens to be
+# first bootstraps a BRAND NEW cluster of one instead of rejoining the one that still exists, and
+# nothing complains. It comes up healthy, reports itself leader, and serves an EMPTY northbound
+# database — so every consumer on that host sees no networks and no logical routers, while the
+# other members carry on with the real one.
+#
+# Measured on this rack 2026-09-29, when eros was reinstalled: `cluster/status OVN_Northbound` on
+# it showed Role: leader, Term: 2, its own address, and `ovn-nbctl lr-list` returned nothing while
+# thanatos listed the real router.
+#
+# So set it FALSE on a member that is rejoining, whatever its position in the list. The default
+# preserves the historical behaviour for a cluster being formed for the first time.
+incus_ovn_central_bootstrap: >-
+  {{ incus_ovn_local_address == (incus_ovn_central_addresses[0] | default('')) }}
 # SINGLE-CENTRAL ONLY. Keep the OVN databases off the network: bind only their local unix
 # sockets, so nothing listens on 6641/6642 at all. Without this, ovn-central is started
 # with --db-{nb,sb}-create-insecure-remote=yes, which opens those ports in PLAINTEXT on
