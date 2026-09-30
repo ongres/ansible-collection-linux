@@ -113,6 +113,8 @@ are installed `latest`; with no channel they are `present` and apt owns the vers
 | `incus_storage_pool_config` | `{}` | **Cluster-wide** configuration keys on the pool, e.g. `volume.zfs.delegate: "true"`. Declare on ONE member. `volume.*` keys are defaults for NEW volumes and do not retrofit existing ones; member-local keys (`source`, `size`) are refused |
 | `incus_storage_pools` | `[]` | **Additional** pools beyond the preseed's one — list of `{name, driver, config?}`. Applied idempotently against the live daemon, because the preseed only ever runs on a storage-less one. Intended for REMOTE drivers (`linstor`, `ceph`), which have no member-local `source`; those keys are refused |
 | `incus_storage_pools_manage` | `false` | Whether THIS member applies them. Cluster-wide, so exactly one should |
+| `incus_remote_storage_drivers` | *(see [defaults](../../roles/incus/defaults/main.yml))* | Drivers whose volumes are CLUSTER-WIDE rather than member-local. Decides, per volume, whether `--target` is used at all |
+| `incus_storage_volumes_manage` | follows `incus_storage_pools_manage` | Whether this member writes volumes on a REMOTE pool. Member-local volumes are unaffected — every member manages its own |
 | `incus_storage_volumes` | `[]` | Custom storage volumes applied idempotently — list of `{name, pool?, project?, type?, description?, config?}` (see [Shared volumes](#shared-volumes)) |
 | `incus_trusted_certificates` | `[]` | Client certs added to the trust store idempotently — list of `{name, certificate, projects?, restricted?, type?}` |
 | `incus_ovn_enabled` | `false` | Install OVN/OVS, point Incus at the OVN northbound DB, and (optionally) create OVN networks |
@@ -233,6 +235,29 @@ cannot map guest RAM and every virtiofs mount hangs. The instance needs `raw.qem
 one — see the `raw.qemu.conf` note in `incus_profiles` usage and upstream commit `d416f3c62`,
 which fixes this after the 6.0 LTS series.
 
+
+### A volume on a remote pool is a different object
+
+A custom volume on `zfs`/`lvm`/`dir`/`btrfs` belongs to ONE member — `ci-cache` on two members is
+two volumes on two pools — so every create and every config write is scoped with `--target`. On a
+remote driver the same declaration means something else entirely: the volume exists **once for the
+whole cluster**, and `incus storage volume list` reports it with an **empty** `location`.
+
+The role decides which it is **per volume**, from its pool's driver read off the daemon. It is not
+something a volume declaration should have to repeat, and getting it wrong is not subtle in its
+effects but is invisible in its cause: with member scoping applied to a cluster-wide volume, the
+existence check matches nothing and every member races to create one — two failing the first run
+and all three failing afterwards — while the comparison falls through to `{}` and the config PUT
+fires for ever.
+
+`incus_storage_volumes_manage` then designates the single writer for those, defaulting to whichever
+member already writes cluster-wide pools.
+
+**Config is merged, not replaced, and compared as a subset.** Incus puts keys into a volume's
+config that no declaration mentions — `volatile.idmap.*` once an instance has attached a local
+volume, `block.filesystem` and `block.mount_options` on a remote one. What this role owns is the
+keys the declaration names; sending only those would strip the rest on every run, and comparing for
+equality against them would report drift for ever.
 
 ### A second pool, and the startup trap that hides its driver
 

@@ -198,6 +198,29 @@ incus_storage_pools: []
 # exactly one member, or two of them race.
 incus_storage_pools_manage: false
 
+# DRIVERS WHOSE VOLUMES ARE CLUSTER-WIDE rather than member-local. On these a custom volume exists
+# once for the whole cluster and its `location` comes back EMPTY, so `--target` is meaningless and
+# every member-scoped filter in volumes.yml has to be switched off — see the header there for what
+# happens if it is not (all three members racing to create, and a config PUT that never converges).
+#
+# Taken from the drivers Incus itself reports `Remote: true` for.
+incus_remote_storage_drivers:
+  - ceph
+  - cephfs
+  - cephobject
+  - linstor
+  - truenas
+  - powerflex
+  - pure
+
+# WHETHER THIS MEMBER WRITES CLUSTER-WIDE VOLUMES. Applies ONLY to volumes on a remote driver: a
+# member-local volume must be created by every member, for itself, and is unaffected by this.
+#
+# Defaults to following incus_storage_pools_manage, so the one member that writes cluster-wide
+# pools also writes the volumes on them — two designated writers for the same class of object would
+# be one too many.
+incus_storage_volumes_manage: "{{ incus_storage_pools_manage }}"
+
 incus_storage_volumes: []
 
 # Client certificates to add to the daemon trust store, applied idempotently (matched

@@ -13,15 +13,27 @@
 # volumes, which belong to instances and images and are Incus's to create and destroy — the type
 # filter below is what keeps those from ever being mistaken for a missing custom volume.
 #
-# MEMBER-LOCAL IN A CLUSTER, and that is the whole reason for `--target` below. A custom volume
-# on a clustered pool belongs to ONE member: `ci-cache` on two members is two volumes on two
-# pools. But `incus storage volume list` reports EVERY member's volumes and takes no --target at
-# all (Incus 7.0), while `create`/`edit` without one act on whichever member Incus resolves the
-# name to. Left as it was,
-# this role would see another member's volume, decide nothing is missing, and then push this
-# host's definition onto THAT volume — which is exactly what happened on 2026-09-10, when a run
-# limited to `thanatos` rewrote eros's `ci-cache` description and left thanatos without a volume
-# at all. Both the listing and the writes are now scoped to the member this play is running on.
+# MEMBER-LOCAL ON A LOCAL DRIVER, CLUSTER-WIDE ON A REMOTE ONE — and which of the two decides
+# every `--target` below.
+#
+# On zfs/lvm/dir/btrfs a custom volume belongs to ONE member: `ci-cache` on two members is two
+# volumes on two pools. But `incus storage volume list` reports EVERY member's volumes and takes no
+# --target at all (Incus 7.0), while `create`/`edit` without one act on whichever member Incus
+# resolves the name to. Left unscoped, this role would see another member's volume, decide nothing
+# is missing, and push this host's definition onto THAT volume — which is what happened on
+# 2026-09-10, when a run limited to `thanatos` rewrote eros's `ci-cache` description and left
+# thanatos with no volume at all.
+#
+# On a REMOTE driver (linstor, ceph, …) none of that holds. The volume exists ONCE for the whole
+# cluster and its `location` comes back EMPTY, so every member-scoped filter below matches nothing:
+# the existence check would find no volume and all three members would race to create one (two
+# failing the first run, all three failing every run after), and the comparison would fall through
+# to `{}` and PUT the definition forever, always reporting `changed`. `--target` is meaningless for
+# an object with no per-member row, and three members writing one cluster-wide object is the thing
+# every other cluster-wide entity in this role has a single-writer gate for.
+#
+# So the scope is decided PER VOLUME, from its pool's driver, read from the daemon rather than
+# declared — a pool's driver is not something a volume declaration should have to repeat.
 #
 # ONE `list --format json` supplies BOTH the existence check and the current definition, rather
 # than following up with `incus storage volume show`. That is not just to save a round trip:
@@ -32,16 +44,20 @@
 # the dict stays a dict. (`incus profile show` has no such field, which is why profiles.yml can
 # safely parse YAML.)
 
-- name: Decide whether volume operations name a cluster member
+- name: Read the storage pools and their drivers
+  ansible.builtin.command:
+    cmd: incus storage list --format json
+  register: _incus_volume_pools
+  check_mode: false
+  changed_when: false
+
+# name -> driver, so each volume below can ask what kind of pool it is on. `storage_pools_extra.yml`
+# reads the same listing for the same reason; this is that idea carried down to volumes.
+- name: Map each pool to its driver
   ansible.builtin.set_fact:
-    # Clustered: `create` and `edit` are scoped to THIS member (both take --target; `list` does
-    # NOT in Incus 7.0, so the listing is filtered by each volume's `location` below).
-    # Standalone: there is no target to name and passing one is an error, so the flag is empty.
-    _incus_volume_target: >-
-      {{ ('--target ' ~ incus_cluster_server_name) if incus_cluster_enabled else '' }}
-    # The same choice as a URL query parameter, for the API call that writes the definition.
-    _incus_volume_query_target: >-
-      {{ ('&target=' ~ incus_cluster_server_name) if incus_cluster_enabled else '' }}
+    _incus_pool_driver: >-
+      {{ dict((_incus_volume_pools.stdout | from_json) | map(attribute='name')
+              | zip((_incus_volume_pools.stdout | from_json) | map(attribute='driver'))) }}
 
 - name: List existing Incus custom storage volumes
   ansible.builtin.command:
@@ -63,24 +79,32 @@
       {{ item.item.pool | default(incus_storage_pool_name) }}
       {{ item.item.name }}
       --project {{ item.item.project | default('default') }}
-      {{ _incus_volume_target }}
+      {{ ('--target ' ~ incus_cluster_server_name) if _scoped else '' }}
       --type {{ item.item.type | default('filesystem') }}
   loop: "{{ _incus_volume_list.results }}"
   loop_control:
     label: >-
-      {{ item.item.project | default('default') }}/{{ item.item.pool | default(incus_storage_pool_name) }}/{{ item.item.name }}
+      {{ item.item.project | default('default') }}/{{ item.item.pool | default(incus_storage_pool_name) }}/{{ item.item.name }}{{ ' [remote]' if _remote else '' }}
   # `type` here is the volume's CONTENT type and is fixed at creation: `filesystem` gets a
   # directory (shared over virtiofs to VMs, bind-mounted into containers) and can be attached to
   # several instances at once; `block` gets a raw block device and cannot. Changing it later means
   # deleting the volume, so it is deliberately not reconciled below.
-  when: item.item.name not in _existing
+  when:
+    - item.item.name not in _existing
+    # A cluster-wide volume is written by ONE member; a member-local one by every member, for
+    # itself. The gate therefore applies only to the remote case.
+    - (not _remote) or (incus_storage_volumes_manage | bool)
   vars:
-    # ON THIS MEMBER ONLY. The listing is cluster-wide, so without the location filter another
-    # member's volume of the same name reads as "already there" and nothing is ever created here.
+    _remote: "{{ _incus_pool_driver[item.item.pool | default(incus_storage_pool_name)] | default('') in incus_remote_storage_drivers }}"
+    _scoped: "{{ incus_cluster_enabled and not _remote }}"
+    # ON THIS MEMBER ONLY, for a local driver: the listing is cluster-wide, so without the location
+    # filter another member's volume of the same name reads as "already there" and nothing is ever
+    # created here. On a REMOTE driver there is one row with an empty `location`, and that same
+    # filter would match nothing and create for ever — so it is not applied.
     _existing: >-
       {{ (_all | selectattr('location', 'defined')
                | selectattr('location', 'eq', incus_cluster_server_name) | list
-          if incus_cluster_enabled else _all)
+          if _scoped else _all)
          | map(attribute='name') | list }}
     _all: >-
       {{ item.stdout | from_json | selectattr('type', 'eq', 'custom') | list }}
@@ -105,7 +129,7 @@
       - >-
         /1.0/storage-pools/{{ item.item.pool | default(incus_storage_pool_name) }}/volumes/custom/{{
         item.item.name }}?project={{ item.item.project | default('default')
-        }}{{ _incus_volume_query_target }}
+        }}{{ ('&target=' ~ incus_cluster_server_name) if _scoped else '' }}
       - --data
       - "{{ _desired | to_json }}"
   loop: "{{ _incus_volume_list.results }}"
@@ -113,20 +137,58 @@
     label: >-
       {{ item.item.project | default('default') }}/{{ item.item.pool | default(incus_storage_pool_name) }}/{{ item.item.name }}
   vars:
+    _remote: "{{ _incus_pool_driver[item.item.pool | default(incus_storage_pool_name)] | default('') in incus_remote_storage_drivers }}"
+    _scoped: "{{ incus_cluster_enabled and not _remote }}"
     # Empty for a volume this run just created (it post-dates the listing above), so its
-    # definition is pushed now and matches on the next run.
-    _current: >-
+    # definition is pushed now and matches on the next run. The location filter is applied only
+    # for a member-local volume — on a remote pool it would reject the one real row, leave
+    # `_current` as `{}`, and make this PUT fire on every run for ever.
+    _matching: >-
       {{ item.stdout | from_json | selectattr('type', 'eq', 'custom')
-         | selectattr('name', 'eq', item.item.name)
-         | rejectattr('location', 'ne', incus_cluster_server_name)
-         | list | first | default({}, true)
-         if incus_cluster_enabled
-         else item.stdout | from_json | selectattr('type', 'eq', 'custom')
-         | selectattr('name', 'eq', item.item.name) | list | first | default({}, true) }}
+         | selectattr('name', 'eq', item.item.name) | list }}
+    _current: >-
+      {{ (_matching | rejectattr('location', 'ne', incus_cluster_server_name) | list
+          if _scoped else _matching) | first | default({}, true) }}
     _desired:
-      config: "{{ item.item.config | default({}) }}"
+      # MERGED OVER WHAT IS THERE, not replacing it. The PUT has replace semantics, and Incus puts
+      # keys of its own into a volume's config that no declaration mentions: `volatile.idmap.last`
+      # and `volatile.idmap.next` appear on a local volume once an instance has attached it, and a
+      # volume on a remote driver comes back carrying `block.filesystem` and `block.mount_options`.
+      # Sending only the declared keys would strip those on every run.
+      config: "{{ (_current.config | default({})) | combine(item.item.config | default({})) }}"
       description: "{{ item.item.description | default('') }}"
-  when: >-
-    (_current.config | default({})) != _desired.config or
-    (_current.description | default('')) != _desired.description
+    # COMPARED AS A SUBSET, and as STRINGS on both sides.
+    #
+    # Subset, because of the keys above: an equality test against a config Incus has added to can
+    # never match, so the volume would be reported `changed` on every run for ever. What this task
+    # owns is the keys the declaration names; what Incus adds is Incus's.
+    #
+    # Normalised, because Incus returns every value as a string ("true", "25GiB") while YAML hands
+    # us a real bool for `true` and a real int for `size: 10`.
+    #
+    # `| string` is NOT enough and the difference is easy to miss: Jinja renders a Python bool as
+    # "True", with a capital T, which never equals Incus's "true" — so an unquoted `security.shifted:
+    # true` would report drift on every single run. `to_json` renders it lowercase, leaves an int
+    # bare, and quotes a string; stripping the surrounding quotes then makes "true" (declared as a
+    # string) and true (declared as a bool) land on the same value, which is correct — they mean
+    # the same thing to Incus.
+    _norm: "^\"(.*)\"$"
+    _current_cfg: >-
+      {{ dict((_current.config | default({})).keys()
+              | zip((_current.config | default({})).values()
+                    | map('to_json') | map('regex_replace', _norm, '\1'))) }}
+    _declared_cfg: >-
+      {{ dict((item.item.config | default({})).keys()
+              | zip((item.item.config | default({})).values()
+                    | map('to_json') | map('regex_replace', _norm, '\1'))) }}
+  when:
+    # "Every declared key already matches" expressed as: merging the declaration into what is there
+    # changes nothing. A missing key gets added by the merge and the dicts differ; a key with a
+    # different value gets overwritten and they differ; when all of them agree the merge is a no-op
+    # and this is skipped. Keys Incus added of its own accord are on both sides and cannot trigger
+    # it, which is the whole point.
+    - >-
+      (_current_cfg | combine(_declared_cfg)) != _current_cfg
+      or (_current.description | default('')) != _desired.description
+    - (not _remote) or (incus_storage_volumes_manage | bool)
   changed_when: true
