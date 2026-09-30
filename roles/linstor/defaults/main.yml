@@ -88,5 +88,9 @@ linstor_resource_groups: []
 # Shortest identifier LINSTOR accepts, measured rather than read: `ab` refused, `abc` accepted.
 linstor_min_name_length: 3
 
+# The network interface LINSTOR creates for a node when it is registered. Named `default` by the
+# CLI; this is the one whose --ip is corrected when a host comes back on a new address.
+linstor_default_interface: default
+
 linstor_api_retries: 30
 linstor_api_delay: 2

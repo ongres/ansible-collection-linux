@@ -67,6 +67,33 @@
   when: item.name not in _linstor_known_nodes
   changed_when: true
 
+# A NODE THAT HAS MOVED. Creating is not enough: a node keeps the address it was registered with,
+# so a host that comes back on a different one stays registered at the old address and reports
+# OFFLINE forever. Nothing says so usefully — the symptom surfaces two layers away, as
+# `Error: Node <name> is offline` from an Incus storage-pool create.
+#
+# Measured on this rack 2026-09-29: eros was reinstalled, re-registered with Tailscale and came
+# back on 100.74.148.36 while its LINSTOR node still pointed at 100.87.24.48.
+- name: Collect each registered node's current address
+  ansible.builtin.set_fact:
+    _linstor_node_addrs: >-
+      {{ dict((_linstor_node_list.stdout | from_json | first | default([], true)) | map(attribute='name')
+         | zip((_linstor_node_list.stdout | from_json | first | default([], true))
+               | map(attribute='net_interfaces') | map('first') | map(attribute='address'))) }}
+
+- name: Correct the address of any node that has moved
+  ansible.builtin.command:
+    cmd: >-
+      linstor {{ linstor_client_args }} node interface modify
+      {{ item.name }} {{ linstor_default_interface }} --ip {{ item.address }}
+  loop: "{{ linstor_nodes }}"
+  loop_control:
+    label: "{{ item.name }}: {{ _linstor_node_addrs[item.name] | default('?') }} -> {{ item.address }}"
+  when:
+    - item.name in _linstor_known_nodes
+    - (_linstor_node_addrs[item.name] | default('')) != item.address
+  changed_when: true
+
 # --- Storage pools -----------------------------------------------------------------------------
 # A storage pool is created ON a satellite: the controller asks that node to make the dataset, so
 # the node has to be reachable. A declared node that is OFFLINE is therefore DEFERRED rather than

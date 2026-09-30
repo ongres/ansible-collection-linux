@@ -22,9 +22,18 @@
   register: _incus_info
   changed_when: false
 
+# ONLY a pool in state `Created` counts as existing. A failed create leaves the pool RECORD behind
+# in `Errored`, with its config and its per-member locations intact — so a name-only check calls it
+# present and skips it on every subsequent run, for ever. The pool never works and nothing ever
+# says so again, which is the worst of both.
 - name: Collect the existing pool names and the supported drivers
   ansible.builtin.set_fact:
-    _incus_pool_names: "{{ (_incus_pools_now.stdout | from_json) | map(attribute='name') | list }}"
+    _incus_pool_names: >-
+      {{ (_incus_pools_now.stdout | from_json) | selectattr('status', 'equalto', 'Created')
+         | map(attribute='name') | list }}
+    _incus_pools_broken: >-
+      {{ (_incus_pools_now.stdout | from_json) | rejectattr('status', 'equalto', 'Created')
+         | map(attribute='name') | list }}
     _incus_supported_drivers: >-
       {{ ((_incus_info.stdout | from_yaml).environment | default({}, true)).storage_supported_drivers
          | default([], true) | map(attribute='name') | list }}
@@ -56,6 +65,23 @@
     _unsupported: >-
       {{ incus_storage_pools | map(attribute='driver') | unique
          | reject('in', _incus_supported_drivers) | list }}
+
+# A DECLARED pool that exists but is not `Created` has to be dealt with by a human: deleting a
+# storage pool is destructive and this role will not do it unattended. Say exactly what is wrong
+# and what the one command is.
+- name: Refuse to leave a declared pool sitting in a failed state
+  ansible.builtin.assert:
+    that: _broken_declared | length == 0
+    quiet: true
+    fail_msg: >-
+      {{ _broken_declared | join(', ') }} already exist(s) but not in state `Created` — a create
+      that failed leaves the pool RECORD behind, config and per-member locations and all, so this
+      run would otherwise treat it as done and skip it for ever. Find out why it failed
+      (`incus storage show <name>`, and the daemon log on each member), fix that, then
+      `incus storage delete <name>` and run again.
+  vars:
+    _broken_declared: >-
+      {{ incus_storage_pools | map(attribute='name') | select('in', _incus_pools_broken) | list }}
 
 # The members a pending pool has to be created on. A pool in a cluster is created PENDING on each
 # member and then finalised cluster-wide; outside a cluster there is one step and no --target.

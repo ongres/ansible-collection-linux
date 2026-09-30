@@ -53,14 +53,39 @@ cluster:
   cluster_address: {{ incus_cluster_join_address }}
   cluster_token: {{ incus_cluster_join_token }}
 {% endif %}
-{# member_config carries the member-specific `source` for THIS member. Required for the
-   bootstrap member AND joiners alike: `source` (like size/zfs.pool_name) is member-specific
-   and cannot live in the cluster-wide storage_pools config above — do not move it there. #}
+{# member_config carries every MEMBER-SPECIFIC value for a cluster-wide entity. Required for the
+   bootstrap member AND joiners alike, and NOT optional for a joiner: `incus admin init` creates
+   the cluster's entities locally as it joins, and refuses any whose per-member half it was not
+   given.
+
+   `source` for the storage pool (like size/zfs.pool_name) is one. `parent` for a PHYSICAL network
+   is the other, and it only bites a member joining a cluster that ALREADY has one — which is why
+   it went unnoticed until eros rejoined on 2026-09-29, long after the uplink was created and long
+   after the other members had joined without it:
+
+     Failed to join cluster: ... Failed to create local member network "UPLINK" in project
+     "default": Invalid value for network "UPLINK" option "parent": Required value
+
+   The uplink entry is derived from incus_ovn_uplink_members, which already maps member -> parent;
+   incus_cluster_member_config is the explicit escape hatch for anything else. #}
+{% set _uplink_me = incus_ovn_uplink_members | selectattr('name', 'equalto', incus_cluster_server_name) | list %}
+{% set _member_config = [] %}
 {% if incus_storage_source %}
+{%   set _ = _member_config.append({'entity': 'storage-pool', 'name': incus_storage_pool_name, 'key': 'source', 'value': incus_storage_source}) %}
+{% endif %}
+{% if incus_ovn_uplink_name and _uplink_me %}
+{%   set _ = _member_config.append({'entity': 'network', 'name': incus_ovn_uplink_name, 'key': 'parent', 'value': _uplink_me[0].parent}) %}
+{% endif %}
+{% for _mc in incus_cluster_member_config %}
+{%   set _ = _member_config.append(_mc) %}
+{% endfor %}
+{% if _member_config %}
   member_config:
-    - entity: storage-pool
-      name: {{ incus_storage_pool_name }}
-      key: source
-      value: {{ incus_storage_source }}
+{% for _mc in _member_config %}
+    - entity: {{ _mc.entity }}
+      name: {{ _mc.name }}
+      key: {{ _mc.key }}
+      value: {{ _mc.value }}
+{% endfor %}
 {% endif %}
 {% endif %}
