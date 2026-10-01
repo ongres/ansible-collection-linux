@@ -1,0 +1,15 @@
+# Managed by Ansible (ongres.linux.linstor). The promoter: drbd-reactor starts these services, in
+# order, on whichever node holds {{ linstor_controller_ha_resource }} Primary, and stops them on demotion.
+{% if linstor_controller_vip | length > 0 %}
+# The VIP sits BETWEEN the mount and the controller on purpose — the address must be up before the
+# daemon binds, and must go down before the database is unmounted.
+{% endif %}
+[[promoter]]
+[promoter.resources.{{ linstor_controller_ha_resource }}]
+start = [
+  "var-lib-linstor.mount",
+{% if linstor_controller_vip | length > 0 %}
+  "ocf:heartbeat:IPaddr2 service_ip ip={{ linstor_controller_vip | regex_replace('/.*$', '') }} cidr_netmask={{ linstor_controller_vip | regex_replace('^.*/', '') }}",
+{% endif %}
+  "{{ linstor_controller_service }}.service",
+]

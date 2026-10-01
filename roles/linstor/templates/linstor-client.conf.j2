@@ -1,0 +1,12 @@
+# Managed by Ansible (ongres.linux.linstor). Where the `linstor` CLI looks on this host.
+{% if linstor_controller_vip | length > 0 %}
+# One address, because it floats: drbd-reactor brings it up on whichever node it promotes. The
+# alternative LINBIT documents is listing every candidate, which works for the CLI but not for
+# Incus, whose storage.linstor.controller_connection is a single connection string.
+[global]
+controllers={{ linstor_controller_vip | regex_replace('/.*$', '') }}
+{% else %}
+# No VIP declared, so the client is given every candidate and finds whichever is up.
+[global]
+controllers={{ linstor_controller_candidates_addresses | default([linstor_controller_address | regex_replace(':.*$', '')]) | join(',') }}
+{% endif %}

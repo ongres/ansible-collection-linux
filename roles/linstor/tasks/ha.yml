@@ -1,0 +1,109 @@
+---
+# Controller HA: the REPRODUCIBLE half of LINBIT's drbd-reactor promoter setup.
+#
+# WHAT THIS FILE DOES NOT DO, and must not: create the DRBD resource, format it, or move
+# /var/lib/linstor onto it. That is a one-time, stateful migration — it reads a live database,
+# makes a filesystem and swaps a directory — and `linstor-controller-ha-setup` (ships with
+# linstor-controller, LINSTOR 1.35.0+) is LINBIT's supported way to do it. Reimplementing it here
+# would mean owning migration logic that runs exactly once and can never be tested again.
+#
+# What this file owns is everything a REINSTALLED host needs to come back as a working standby:
+# the packages (installed in main.yml), the mount unit, the promoter snippet, the client config and
+# the fact that linstor-controller must not be enabled. Those are state, not migration, and a host
+# that is missing them is a candidate that can never be promoted.
+#
+# THE GATE: every task below is skipped until the DRBD resource exists. That is what lets ONE
+# inventory describe both sides of the migration — before it, this file reports what to run next;
+# after it, the role owns the files. It also makes the role safe on a freshly rebuilt host, where
+# the device appears only once the satellite has connected to a controller.
+
+- name: Does the controller database resource exist on this host yet?
+  ansible.builtin.stat:
+    path: "{{ linstor_controller_ha_device }}"
+  register: _linstor_ha_device
+  changed_when: false
+
+# Not an assert. A candidate that does not have the resource yet is the NORMAL state before the
+# migration and on a host that is still catching up, so this reports rather than fails — but it
+# reports loudly enough to be actionable, because the alternative is a silent skip that reads as
+# "HA is configured" when nothing has been done.
+- name: Report that the HA conversion has not been run yet
+  ansible.builtin.debug:
+    msg: >-
+      linstor_controller_ha is set but {{ linstor_controller_ha_resource }} does not exist on
+      {{ inventory_hostname }}, so the promoter configuration is not being written. If the
+      conversion has never been run, run it ONCE on the node that currently holds the controller:
+      linstor-controller-ha-setup --storage-pool <pool> --nodes <candidates>
+      {{ ('--vip ' ~ linstor_controller_vip) if linstor_controller_vip | length > 0 else '' }}
+      — then run the script it generates on every other candidate. If the conversion HAS been run,
+      this host is a standby whose satellite has not yet been handed the resource; re-run after it
+      connects.
+  when: not _linstor_ha_device.stat.exists
+
+- name: Configure the drbd-reactor promoter
+  when: _linstor_ha_device.stat.exists
+  block:
+    # The mount the promoter performs before starting the controller. NOT enabled: enabling it
+    # would have systemd mount the resource at boot on every candidate, which is exactly the
+    # double-mount the promoter exists to prevent. drbd-reactor starts it on the node it promotes.
+    - name: Install the controller database mount unit
+      ansible.builtin.template:
+        src: var-lib-linstor.mount.j2
+        dest: "{{ linstor_controller_ha_mount_unit }}"
+        # No owner/group: the role runs under become, so these land root-owned already, and
+        # restating it is what would stop the test suite exercising this file without root.
+        mode: "0644"
+      register: _linstor_ha_mount_unit
+
+    - name: Reload systemd for the mount unit
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: _linstor_ha_mount_unit is changed
+
+    - name: Ensure the drbd-reactor drop-in directory exists
+      ansible.builtin.file:
+        path: "{{ linstor_controller_ha_reactor_conf | dirname }}"
+        state: directory
+        mode: "0755"
+
+    - name: Install the drbd-reactor promoter snippet
+      ansible.builtin.template:
+        src: drbd-reactor-promoter.toml.j2
+        dest: "{{ linstor_controller_ha_reactor_conf }}"
+        # No owner/group: the role runs under become, so these land root-owned already, and
+        # restating it is what would stop the test suite exercising this file without root.
+        mode: "0644"
+      register: _linstor_ha_reactor_conf
+
+    # Where the client looks. With a VIP this is one address that always points at whoever is
+    # active; the alternative LINBIT documents is listing every candidate, which Incus cannot use
+    # because storage.linstor.controller_connection is a single connection string.
+    - name: Install the LINSTOR client configuration
+      ansible.builtin.template:
+        src: linstor-client.conf.j2
+        dest: "{{ linstor_controller_ha_client_conf }}"
+        # No owner/group: the role runs under become, so these land root-owned already, and
+        # restating it is what would stop the test suite exercising this file without root.
+        mode: "0644"
+
+    # THE CHANGE THIS WHOLE FILE IS FOR. `enabled: false` and deliberately NO `state:` — drbd-reactor
+    # owns start and stop, so declaring a state here would fight it on every run, and which one won
+    # would depend on task order.
+    - name: Leave the LINSTOR controller for drbd-reactor to start
+      ansible.builtin.systemd_service:
+        name: "{{ linstor_controller_service }}"
+        enabled: false
+
+    - name: Enable drbd-reactor
+      ansible.builtin.systemd_service:
+        name: "{{ linstor_controller_ha_service }}"
+        enabled: true
+
+    # reload-or-restart, not restart: this node may already be supervising other promoters, and the
+    # unit's ExecReload is a HUP, so a reload picks up the new snippet without dropping them. Only
+    # on change, so a converged run does not touch the thing currently holding the controller.
+    - name: Reload drbd-reactor to pick up the promoter snippet
+      ansible.builtin.systemd_service:
+        name: "{{ linstor_controller_ha_service }}"
+        state: reloaded
+      when: _linstor_ha_reactor_conf is changed

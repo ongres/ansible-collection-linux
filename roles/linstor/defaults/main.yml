@@ -11,10 +11,67 @@
 # make one, so Ceph costs a reinstall per host and this costs none.
 
 # --- Roles this host plays -------------------------------------------------------------------
-# Every storage node runs a satellite; exactly one node runs the controller. `Combined` is the
-# LINSTOR term for a node that is both, which is what a controller that also holds replicas is.
+# Every storage node runs a satellite; exactly one CONTROLLER is active at a time. `Combined` is
+# the LINSTOR term for a node that is both, which is what a controller that also holds replicas is.
+#
+# LINSTOR has no multi-active controller mode and the k8s CRD backend does not add one — there is
+# no leader election inside LINSTOR at all. So "HA" here means active/PASSIVE: the database on a
+# replicated DRBD resource, the service installed everywhere and enabled nowhere, and drbd-reactor
+# promoting exactly one. That is LINBIT's documented design, not a limitation of this role.
 linstor_satellite: true
+# Run the controller HERE as a plain enabled service. This is the single-controller shape; under
+# HA it is false on every node, because no node runs it as a plain service — drbd-reactor does.
 linstor_controller: false
+
+# --- The three meanings that used to be one ----------------------------------------------------
+# `linstor_controller` was doing three jobs at once, which is fine with one controller and wrong
+# the moment there are candidates. They are separate now, and each defaults to the old behaviour
+# so a single-controller inventory needs no edit.
+#
+# 1. INSTALL the controller packages here. Every HA candidate needs them present and the service
+#    left alone; drbd-reactor starts whichever node it promotes.
+linstor_controller_candidate: "{{ linstor_controller }}"
+# 2. WRITE the declared entities from here. Exactly one host may do this: three members racing
+#    `linstor node create` is the mistake cluster-wide Incus keys already made on this rack once.
+#    Same single-writer idiom as incus_storage_pools_manage.
+linstor_entities_manage: "{{ linstor_controller }}"
+# 3. HAND the service to drbd-reactor. See the HA block below.
+linstor_controller_ha: false
+
+# --- Controller HA (LINBIT's drbd-reactor promoter) --------------------------------------------
+# Turning this on does NOT perform the conversion: moving /var/lib/linstor onto a DRBD resource is
+# a one-time, stateful migration and belongs to `linstor-controller-ha-setup` (ships with
+# linstor-controller, LINSTOR 1.35.0+). What this role owns is the state that has to be
+# REPRODUCIBLE, so a reinstalled host comes back as a working standby with no manual steps.
+#
+# Every HA task is therefore gated on the DRBD resource already existing. Before the migration the
+# role installs packages and reports what to run next; after it, the role owns the files. That
+# ordering is what lets one inventory describe both sides of the migration.
+linstor_controller_ha_resource: linstor_db
+# A floating address for the controller, as ADDR/PREFIX (e.g. 192.168.0.29/24). drbd-reactor brings
+# it up with ocf:heartbeat:IPaddr2 on whichever node holds the resource, so clients get ONE address
+# instead of a list — which matters because Incus's storage.linstor.controller_connection takes a
+# single connection string and would otherwise need repointing on every failover.
+#
+# It cannot be a tailnet address: IPaddr2 adds an address to an interface, and 100.64.0.0/10 is
+# issued per-node by the coordination server and cannot be floated by ARP.
+linstor_controller_vip: ""
+linstor_controller_ha_packages:
+  - drbd-reactor
+# Carries ocf:heartbeat:IPaddr2. From the distribution, not the PPA, and the name is split on
+# modern Ubuntu — `resource-agents` has no candidate, `resource-agents-base` does.
+linstor_controller_vip_packages:
+  - resource-agents-base
+linstor_controller_ha_service: drbd-reactor
+# Paths, named so the tests can assert against them rather than against literals. These three must
+# reproduce what linstor-controller-ha-setup writes BYTE FOR BYTE, or the first role run after the
+# migration rewrites them and every run after that flaps.
+# The resource's device node. Named rather than inlined because every HA task is gated on it
+# existing, so the tests have to be able to point it somewhere they control.
+linstor_controller_ha_device: "/dev/drbd/by-res/{{ linstor_controller_ha_resource }}/0"
+linstor_controller_ha_mount_unit: /etc/systemd/system/var-lib-linstor.mount
+linstor_controller_ha_reactor_conf: /etc/drbd-reactor.d/linstor_db.toml
+linstor_controller_ha_client_conf: /etc/linstor/linstor-client.conf
 
 # --- Packages --------------------------------------------------------------------------------
 # NOT from the distribution. The kernel's in-tree DRBD is 8.4 and DRBD 9 was never merged
@@ -31,6 +88,9 @@ linstor_drbd_packages:
 
 linstor_satellite_packages:
   - linstor-satellite
+# Installed on every CANDIDATE, not just on the active controller: linstor-controller is the
+# daemon drbd-reactor starts, and the ha-setup script imports python-linstor and writes a CLI
+# config, so a standby that lacks them cannot be promoted.
 linstor_controller_packages:
   - linstor-controller
   - linstor-client

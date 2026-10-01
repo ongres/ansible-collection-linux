@@ -43,8 +43,12 @@ time. A host needs its kernel headers present, and Secure Boot either disabled o
 | Variable | Default | Purpose |
 |---|---|---|
 | `linstor_satellite` | `true` | Run a satellite here. Every storage node does. |
-| `linstor_controller` | `false` | Run the controller here. **Exactly one** node should. |
-| `linstor_controller_address` | `""` | `host:port` satellites and clients reach the controller at. Required on a satellite-only node. |
+| `linstor_controller` | `false` | Run the controller here as a plain enabled service. **Exactly one** node should — and **none** under HA, where drbd-reactor starts it. |
+| `linstor_controller_candidate` | `linstor_controller` | Install the controller packages here. Every HA candidate needs them; the service is left alone. |
+| `linstor_entities_manage` | `linstor_controller` | Write the declared entities from here. **Exactly one** host, or members race `linstor node create`. |
+| `linstor_controller_ha` | `false` | Hand the controller to drbd-reactor. Gated on the DRBD resource existing — see [Controller HA](#controller-ha). |
+| `linstor_controller_vip` | `""` | `ADDR/PREFIX` for `ocf:heartbeat:IPaddr2`, so clients get one address instead of a list. Cannot be a Tailscale address. |
+| `linstor_controller_address` | `""` | `host:port` clients reach the controller at — the VIP under HA. Required on a node that does not run the controller itself. |
 | `linstor_drbd_packages` | *(see [defaults](../../roles/linstor/defaults/main.yml))* | The kernel half: DKMS module plus matching utils. |
 | `linstor_satellite_packages` | *(see [defaults](../../roles/linstor/defaults/main.yml))* | |
 | `linstor_controller_packages` | *(see [defaults](../../roles/linstor/defaults/main.yml))* | Controller, client and the Python API. |
@@ -54,6 +58,12 @@ time. A host needs its kernel headers present, and Secure Boot either disabled o
 | `linstor_drbd_modules_load_file` | `/etc/modules-load.d/drbd.conf` | |
 | `linstor_satellite_service` | `linstor-satellite` | |
 | `linstor_controller_service` | `linstor-controller` | |
+| `linstor_controller_ha_service` | `drbd-reactor` | |
+| `linstor_controller_ha_resource` | `linstor_db` | The DRBD resource holding the controller database. |
+| `linstor_controller_ha_device` | derived | Its device node. Every HA task is gated on this existing. |
+| `linstor_controller_ha_packages` | `[drbd-reactor]` | Declared rather than left to the setup script, which installs what it finds missing. |
+| `linstor_controller_vip_packages` | `[resource-agents-base]` | Carries `ocf:heartbeat:IPaddr2`. Installed only when a VIP is declared. |
+| `linstor_controller_ha_mount_unit` / `_reactor_conf` / `_client_conf` | *(see [defaults](../../roles/linstor/defaults/main.yml))* | The three files the role owns after the conversion. |
 | `linstor_client_args` | derived | `--controllers=…` for the CLI, empty on the controller itself. |
 | `linstor_min_name_length` | `3` | Asserted before creating anything; see below. |
 | `linstor_api_retries` / `_delay` | `30` / `2` | The satellite may still be starting when the controller is first asked. |
@@ -89,12 +99,54 @@ will never hold a replica with nothing to say so.
 
 ## What it does not do
 
-- **It does not make the controller highly available.** A single `linstor-controller` is itself
-  unreplicated; LINBIT's HA setup (drbd-reactor plus a replicated controller database) is a
-  separate build. Incus errors out if the satellite it wants is not `ONLINE`, so this is a real
-  dependency, not a formality.
+- **It does not perform the HA conversion**, and that is deliberate — see "Controller HA" below.
+  Creating the DRBD resource, making a filesystem on it and moving a live `/var/lib/linstor` onto
+  it is a one-time, stateful migration; `linstor-controller-ha-setup` (ships with
+  `linstor-controller`, LINSTOR 1.35.0+) is LINBIT's supported way to do it. This role owns the
+  state that has to be *reproducible* afterwards, so a reinstalled host comes back promotable.
 - **It does not create the Incus storage pool** that consumes this. That is `driver: linstor` on
   the Incus side.
+
+## Controller HA
+
+LINSTOR has **no multi-active controller mode**, and the Kubernetes CRD backend does not add one —
+there is no leader election inside LINSTOR at all. "HA" here is active/**passive**, which is
+LINBIT's documented design: the database on a replicated DRBD resource, `linstor-controller`
+installed on every candidate and enabled on none, and drbd-reactor promoting exactly one.
+
+Set `linstor_controller_ha: true` and `linstor_controller_candidate: true` on each candidate, then
+run the conversion **once**, on the node currently holding the controller:
+
+```bash
+linstor-controller-ha-setup --storage-pool <pool> --nodes <a,b,c> --vip 10.0.0.100/24
+```
+
+then run the script it generates on every other candidate.
+
+**Every HA task in this role is gated on the DRBD resource already existing.** Before the
+conversion the role installs the packages and prints what to run; after it, the role owns
+`/etc/systemd/system/var-lib-linstor.mount`, `/etc/drbd-reactor.d/linstor_db.toml` and
+`/etc/linstor/linstor-client.conf`, and keeps `linstor-controller` disabled. That gate is what
+lets one inventory describe both sides of the migration, and it is why turning the flag on cannot
+take the controller down on a host where nothing would start it again.
+
+**The VIP is not optional in practice.** `linstor_controller_vip` gives drbd-reactor an
+`ocf:heartbeat:IPaddr2` address that follows the active controller. Without one, clients need the
+list of candidates — which the `linstor` CLI accepts and **Incus does not**: its
+`storage.linstor.controller_connection` is a single connection string, so every failover would
+need it repointed on every host. It cannot be a Tailscale address: `IPaddr2` adds an address to an
+interface, and `100.64.0.0/10` is issued per node by the coordination server and cannot be floated
+by ARP.
+
+**`linstor_controller` must be false on every member under HA**, and the role asserts it. The two
+settings produce opposite systemd state for the same unit, so the winner would otherwise be
+whichever task ran last.
+
+**The three meanings that used to be one.** `linstor_controller` previously meant "install it
+here", "run it here" and "write the declared entities from here" at once. With candidates those
+come apart, so the first is `linstor_controller_candidate` and the third is
+`linstor_entities_manage` — exactly one host may write, or three members race `linstor node
+create`. Both default to `linstor_controller`, so a single-controller inventory needs no edit.
 
 ## Usage
 

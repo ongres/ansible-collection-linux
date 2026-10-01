@@ -8,6 +8,20 @@
       {{ inventory_hostname }}. That is almost certainly a mistake rather than a no-op: every
       storage node runs a satellite.
 
+# UNDER HA NO NODE RUNS THE CONTROLLER AS A PLAIN SERVICE. Asserted rather than silently
+# reconciled, because the two settings produce opposite systemd state for the same unit and the
+# loser would be whichever task ran last. It is also the reading that breaks the assert below:
+# `linstor_controller` true on every candidate would take the satellite-address check with it.
+- name: Assert the controller is not asked to be both plain and HA
+  ansible.builtin.assert:
+    that: not (linstor_controller | bool and linstor_controller_ha | bool)
+    quiet: true
+    fail_msg: >-
+      linstor_controller and linstor_controller_ha are both true on {{ inventory_hostname }}.
+      Under HA the service is enabled NOWHERE — drbd-reactor starts it on the node it promotes —
+      so `linstor_controller` must be false on every member. Set linstor_controller_candidate
+      instead, which is what installs the packages on a standby.
+
 # A satellite that cannot be reached by a controller is a daemon burning a port. Asserted here
 # rather than discovered at `linstor node create` time, which happens on a different host.
 - name: Assert a satellite knows where its controller is
@@ -46,7 +60,22 @@
     state: present
     update_cache: true
     cache_valid_time: 3600
-  when: linstor_controller
+  when: linstor_controller or linstor_controller_candidate
+
+# Declared rather than left to linstor-controller-ha-setup, which installs what it finds missing.
+# A script that apt-installs is undeclared drift a reinstall loses, and these hosts are explicitly
+# disposable — so the packages go in first and the script's preflight finds nothing to do.
+- name: Install the controller HA stack
+  ansible.builtin.apt:
+    name: >-
+      {{ linstor_controller_ha_packages
+         + (linstor_controller_vip_packages if linstor_controller_vip | length > 0 else []) }}
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when:
+    - linstor_controller_ha | bool
+    - linstor_controller_candidate | bool
 
 # --- The DRBD module ---------------------------------------------------------------------------
 - name: Load the DRBD module at boot
@@ -118,12 +147,22 @@
     daemon_reload: true
   when: linstor_satellite
 
-# --- Declarative state, from the controller only ------------------------------------------------
-# Only the controller talks to the API. Running this from every member would have each of them
-# racing to create the same entities — the same mistake that cluster-wide Incus keys have already
-# made on this rack once.
+# --- Controller HA, on candidates only ----------------------------------------------------------
+- name: Hand the LINSTOR controller to drbd-reactor
+  ansible.builtin.include_tasks: ha.yml
+  when:
+    - linstor_controller_ha | bool
+    - linstor_controller_candidate | bool
+
+# --- Declarative state, from ONE host ------------------------------------------------------------
+# Running this from every member would have each of them racing to create the same entities — the
+# same mistake that cluster-wide Incus keys have already made on this rack once.
+#
+# Gated on `linstor_entities_manage`, not on `linstor_controller`, since under HA there is no
+# single host that permanently "is" the controller — but there is still exactly one that may write.
+# It defaults to `linstor_controller`, so a single-controller inventory is unchanged.
 - name: Apply the declared nodes, storage pools and resource groups
   ansible.builtin.include_tasks: entities.yml
   when:
-    - linstor_controller
+    - linstor_entities_manage | bool
     - (linstor_nodes | length + linstor_storage_pools | length + linstor_resource_groups | length) > 0

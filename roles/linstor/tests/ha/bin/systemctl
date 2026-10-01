@@ -1,0 +1,51 @@
+#!/bin/bash
+# systemctl stub for the linstor HA suite. ansible.builtin.systemd_service shells out to this
+# binary, so stubbing it is what lets the real task file run with no systemd and no root.
+#
+# Every invocation is logged so the suite can assert on ARGUMENTS — which is the point. The thing
+# under test is that the controller is `disable`d and drbd-reactor `enable`d, and that the
+# controller is never given a state to be in, because drbd-reactor owns start and stop.
+printf '%s\n' "$*" >> "${CALLS:-/dev/null}"
+
+# THE PRIOR STATE IS MODELLED, not flattened to one answer, and that is load-bearing. Ansible's
+# systemd module only calls enable/disable when the unit is not already in the wanted state, so a
+# stub that reports everything as "enabled" makes "drbd-reactor IS enabled" pass vacuously — the
+# module does nothing and the suite sees no call either way. These are the states a candidate is
+# actually in just before the hand-off: the controller enabled (that is what we are taking away),
+# drbd-reactor freshly installed and not enabled yet.
+#
+# Every unit is reported INACTIVE, which models a STANDBY — the node drbd-reactor has not promoted.
+# That is the case where declaring `state: started` on the controller is dangerous (Ansible would
+# start a second controller), and reporting units as already running hid it: the module skips the
+# call it does not need, so the assertion passed while the bug was present.
+state_of() {
+  case "$1" in
+    linstor-controller*) echo enabled ;;
+    *)                   echo disabled ;;
+  esac
+}
+
+case "$1" in
+  daemon-reload|daemon-reexec) exit 0 ;;
+  show)
+    cat <<EOF
+LoadState=loaded
+ActiveState=inactive
+SubState=dead
+UnitFileState=$(state_of "$2")
+UnitFilePreset=enabled
+CanStart=yes
+CanStop=yes
+CanReload=yes
+EOF
+    exit 0 ;;
+  is-enabled)
+    s=$(state_of "$2"); echo "$s"
+    [ "$s" = enabled ] && exit 0 || exit 1 ;;
+  is-active)  echo active;  exit 0 ;;
+  enable|disable|reenable|mask|unmask) exit 0 ;;
+  start|stop|restart|reload|reload-or-restart|try-restart) exit 0 ;;
+  list-unit-files|list-units) exit 0 ;;
+  cat) exit 0 ;;
+  *) echo "systemctl stub: unexpected args: $*" >&2; exit 64 ;;
+esac
