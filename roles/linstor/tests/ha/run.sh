@@ -57,6 +57,11 @@ check() {  # check <desc> <condition>
     done; fi
 }
 
+# THE START LIST ONLY, never the comments around it. The promoter snippet explains the IPaddr2
+# agent at length, so a bare `grep -n IPaddr2` finds the explanation before the entry and any
+# ordering assertion built on line numbers silently compares prose. Caught exactly that way.
+startlist() { sed -n '/^start = \[/,/^]/p' "$REACTOR" | grep '^  "'; }
+
 echo "--- the gate: nothing happens until the resource exists ---"
 rm -f "$DEVICE"
 run "a candidate without the resource still converges" ok
@@ -89,6 +94,9 @@ check "  ... starts the mount first"  "grep -q '\"var-lib-linstor.mount\",' '$RE
 check "  ... then the controller"     "grep -q '\"linstor-controller.service\",' '$REACTOR'"
 check "  ... and no IPaddr2 agent"    "! grep -q IPaddr2 '$REACTOR'"
 check "  ... client config lists the candidate, not a VIP" "! grep -q '192.168' '$CLIENT'"
+# An EMPTY controllers= is worse than an absent one: python-linstor appends `--controllers` with no
+# value and every CLI call dies in argument parsing. This happened on the rack, 2026-10-01.
+check "  ... and never writes an empty controllers= key" "! grep -qE '^controllers=\\s*$' '$CLIENT'"
 
 echo "--- the promoter snippet, with a VIP ---"
 run "a VIP adds the address agent" ok -e "linstor_controller_vip=192.168.0.29/24"
@@ -97,7 +105,11 @@ check "  ... IPaddr2 carries the address and the prefix" \
 # Ordering is not cosmetic: the address must be up before the daemon binds and must go down before
 # the database is unmounted, so it belongs BETWEEN the two.
 check "  ... and sits between the mount and the controller" \
-      "[ \$(grep -n 'var-lib-linstor.mount' '$REACTOR' | cut -d: -f1) -lt \$(grep -n IPaddr2 '$REACTOR' | cut -d: -f1) ] && [ \$(grep -n IPaddr2 '$REACTOR' | cut -d: -f1) -lt \$(grep -n 'linstor-controller.service' '$REACTOR' | cut -d: -f1) ]"
+      "[ \"\$(startlist | grep -n . | grep -c .)\" = 3 ] &&
+       [ \$(startlist | grep -n 'var-lib-linstor.mount' | cut -d: -f1) -lt \$(startlist | grep -n IPaddr2 | cut -d: -f1) ] &&
+       [ \$(startlist | grep -n IPaddr2 | cut -d: -f1) -lt \$(startlist | grep -n 'linstor-controller.service' | cut -d: -f1) ]"
+check "  ... and the agent disables the broken link-status check" \
+      "startlist | grep -q 'check_link_status=false'"
 check "  ... the client is pointed at the VIP, with no prefix and no port" \
       "grep -q '^controllers=192.168.0.29\$' '$CLIENT'"
 
