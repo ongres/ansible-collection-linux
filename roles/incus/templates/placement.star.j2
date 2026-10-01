@@ -18,6 +18,23 @@ RAM_HEADROOM = {{ incus_placement_min_free_ram_mb }} * 1024 * 1024  # bytes to k
 DISK_BUDGET = {{ incus_placement_pool_budget_gb }} * 1024 * 1024 * 1024
 DISK_HEADROOM = {{ incus_placement_min_free_disk_mb }} * 1024 * 1024
 
+# PER-MEMBER BUDGETS, because one scalar cannot describe a rack whose pools differ.
+#
+# This scriptlet is CLUSTER-WIDE: it is rendered from one member's variables and then governs
+# every member. So a single DISK_BUDGET is necessarily that one member's pool size applied to
+# everybody — on this rack, 600 GiB sized against a 728 GiB pool and then used to gate a 1.64 TiB
+# one, which silently refused placements the larger member had ample room for. The failure is
+# quiet in the worst way: the gate is a `continue`, so an over-tight budget does not error, it
+# just makes a member invisible to the scheduler.
+#
+# A member absent from this map falls back to the scalar DISK_BUDGET, so an empty map (the
+# default) is exactly the previous behaviour and a partial map is meaningful.
+DISK_BUDGET_BY_MEMBER = {
+{% for _member, _gb in (incus_placement_pool_budget_gb_by_member | default({}) | dictsort) %}
+    "{{ _member }}": {{ _gb }} * 1024 * 1024 * 1024,
+{% endfor %}
+}
+
 # Anti-affinity. Instances carrying this config key are spread across members by its VALUE: the
 # member already holding the fewest of the same group wins, ahead of free RAM. Everything without
 # the key is placed exactly as before.
@@ -124,11 +141,14 @@ def instance_placement(request, candidate_members):
         # filters on a PROJECT of that name, which never matches, and the call then returns an
         # empty list with no error. That silently disabled the disk gate below from the day it was
         # written: `committed` was always 0, so the budget never bit. Empty project = all projects.
+        # This member's budget: its own entry if it has one, otherwise the cluster-wide scalar.
+        budget = DISK_BUDGET_BY_MEMBER.get(member.server_name, DISK_BUDGET)
+
         member_instances = []
-        if (DISK_BUDGET > 0 and need_disk > 0) or want_group != "":
+        if (budget > 0 and need_disk > 0) or want_group != "":
             member_instances = get_instances("", member.server_name)
 
-        if DISK_BUDGET > 0 and need_disk > 0:
+        if budget > 0 and need_disk > 0:
             committed = 0
             for inst in member_instances:
                 rd = inst.expanded_devices.get("root", {})
@@ -140,9 +160,9 @@ def instance_placement(request, candidate_members):
                              ": root has no size cap; disk accounting under-counts")
                     continue
                 committed = committed + isize
-            if committed + need_disk + DISK_HEADROOM > DISK_BUDGET:
+            if committed + need_disk + DISK_HEADROOM > budget:
                 log_warn("skip ", member.server_name, ": disk reserved ", committed,
-                         " + need ", need_disk, " + headroom exceeds budget ", DISK_BUDGET)
+                         " + need ", need_disk, " + headroom exceeds budget ", budget)
                 continue
 
         # 5. Anti-affinity: how many of this instance's spread group are already here?

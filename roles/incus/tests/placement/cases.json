@@ -1088,6 +1088,386 @@
    "expect": {
     "target": "thanatos"
    }
+  },
+  {
+   "name": "disk: the scalar budget refuses a member whose reservations fill it",
+   "vars": {
+    "incus_placement_pool_budget_gb": 600
+   },
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 68719476736,
+       "used": 8589934592
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 60129542144
+      }
+     }
+    },
+    "thanatos": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 68719476736,
+       "used": 34359738368
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 34359738368
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 107374182400
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "aarch64",
+    "config": {}
+   },
+   "instances": {
+    "eros": [
+     {
+      "name": "big",
+      "expanded_config": {},
+      "expanded_devices": {
+       "root": {
+        "pool": "default",
+        "size": "550GiB"
+       }
+      }
+     }
+    ]
+   },
+   "expect": {
+    "target": "thanatos"
+   }
+  },
+  {
+   "name": "disk: without a per-member budget the big member is refused room it has",
+   "vars": {
+    "incus_placement_pool_budget_gb": 600
+   },
+   "members": {
+    "yang": {
+     "architecture": "x86_64",
+     "resources": {
+      "memory": {
+       "total": 137438953472,
+       "used": 17179869184
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 120259084288
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 429496729600
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "x86_64",
+    "config": {}
+   },
+   "instances": {
+    "yang": [
+     {
+      "name": "vm",
+      "expanded_config": {},
+      "expanded_devices": {
+       "root": {
+        "pool": "default",
+        "size": "700GiB"
+       }
+      }
+     }
+    ]
+   },
+   "expect": {
+    "fails_with": "no cluster member matches arch/resources/hints"
+   }
+  },
+  {
+   "name": "disk: a per-member budget lets the big member take what it actually has",
+   "vars": {
+    "incus_placement_pool_budget_gb": 600,
+    "incus_placement_pool_budget_gb_by_member": {
+     "yang": 1500
+    }
+   },
+   "members": {
+    "yang": {
+     "architecture": "x86_64",
+     "resources": {
+      "memory": {
+       "total": 137438953472,
+       "used": 17179869184
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 120259084288
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 429496729600
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "x86_64",
+    "config": {}
+   },
+   "instances": {
+    "yang": [
+     {
+      "name": "vm",
+      "expanded_config": {},
+      "expanded_devices": {
+       "root": {
+        "pool": "default",
+        "size": "700GiB"
+       }
+      }
+     }
+    ]
+   },
+   "expect": {
+    "target": "yang"
+   }
+  },
+  {
+   "name": "disk: a member absent from the map falls back to the scalar",
+   "vars": {
+    "incus_placement_pool_budget_gb": 600,
+    "incus_placement_pool_budget_gb_by_member": {
+     "yang": 1500
+    }
+   },
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 68719476736,
+       "used": 8589934592
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 60129542144
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 429496729600
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "aarch64",
+    "config": {}
+   },
+   "instances": {
+    "eros": [
+     {
+      "name": "big",
+      "expanded_config": {},
+      "expanded_devices": {
+       "root": {
+        "pool": "default",
+        "size": "300GiB"
+       }
+      }
+     }
+    ]
+   },
+   "expect": {
+    "fails_with": "no cluster member matches arch/resources/hints"
+   }
+  },
+  {
+   "name": "disk: a per-member budget TIGHTER than the scalar excludes that member",
+   "vars": {
+    "incus_placement_pool_budget_gb": 600,
+    "incus_placement_pool_budget_gb_by_member": {
+     "eros": 100
+    }
+   },
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 68719476736,
+       "used": 8589934592
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 60129542144
+      }
+     }
+    },
+    "thanatos": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 68719476736,
+       "used": 34359738368
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 34359738368
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 214748364800
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "aarch64",
+    "config": {}
+   },
+   "expect": {
+    "target": "thanatos"
+   }
+  },
+  {
+   "name": "disk: a per-member 0 disables the gate for that member alone",
+   "vars": {
+    "incus_placement_pool_budget_gb": 600,
+    "incus_placement_pool_budget_gb_by_member": {
+     "eros": 0
+    }
+   },
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 68719476736,
+       "used": 8589934592
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 60129542144
+      }
+     }
+    },
+    "thanatos": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 68719476736,
+       "used": 34359738368
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 34359738368
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 966367641600
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "aarch64",
+    "config": {}
+   },
+   "expect": {
+    "target": "eros"
+   }
   }
  ]
 }

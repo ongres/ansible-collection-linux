@@ -59,10 +59,12 @@ def run_case(scriptlet_src, case):
 def main():
     tmpl = Template(open(sys.argv[1]).read(), keep_trailing_newline=True)
     cases = json.load(open(sys.argv[2]))
-    src = tmpl.render(**cases["vars"])
-
     failures = 0
     for c in cases["cases"]:
+        # Rendered PER CASE, so a case can override a render-time variable. The budget map is a
+        # Jinja variable baked into the source, not a runtime input, so testing it any other way
+        # would mean testing a different scriptlet than the one the role ships.
+        src = tmpl.render(**dict(cases["vars"], **c.get("vars", {})))
         got = run_case(src, c)
         want = c["expect"]
         if "target" in want:

@@ -438,6 +438,12 @@ incus_placement_min_free_ram_mb: 1024
 # closed like the RAM check. incus_placement_pool_budget_gb == 0 (default) DISABLES the disk gate;
 # set it per host to the usable pool size MINUS non-instance consumers (OS datasets, image store).
 incus_placement_pool_budget_gb: 0
+# PER-MEMBER override of the budget above, as {member_name: gb}. The scriptlet is cluster-wide --
+# rendered from one member and applied to all -- so the scalar is unavoidably one member's pool
+# size governing everybody's. Members absent from this map fall back to the scalar, so {} is
+# exactly the old behaviour. An over-tight budget fails QUIETLY: the gate is a `continue`, so the
+# member simply stops being a candidate rather than reporting anything.
+incus_placement_pool_budget_gb_by_member: {}
 incus_placement_min_free_disk_mb: 10240
 
 # Anti-affinity key for placement.star.j2. Instances whose (expanded) config carries this key are
