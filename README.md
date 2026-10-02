@@ -103,7 +103,7 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | `postgresql_pgdg` | Install PostgreSQL from PGDG repositories with pg_hba and user management | [postgresql_pgdg.yml](playbooks/postgresql_pgdg.yml) | [docs](docs/roles/postgresql_pgdg.md) |
 | `odoo` | Install Odoo from the official Nightly repository with templated configuration | [odoo.yml](playbooks/odoo.yml) | [docs](docs/roles/odoo.md) |
 | `tailscale` | Install Tailscale, optionally join a tailnet with an auth key, and reconcile the subnet routes the host advertises | [tailscale.yml](playbooks/tailscale.yml) | [docs](docs/roles/tailscale.md) |
-| `zfs_pool` | Create a ZFS pool | [zfs_pool.yml](playbooks/zfs_pool.yml) | [docs](docs/roles/zfs_pool.md) |
+| `zfs_pool` | Create a ZFS pool, and reconcile the properties that can be set on a live one | [zfs_pool.yml](playbooks/zfs_pool.yml) | [docs](docs/roles/zfs_pool.md) |
 | `zfs_fs_plain` | Create plain (non-encrypted) ZFS filesystems | [zfs_fs_plain.yml](playbooks/zfs_fs_plain.yml) | [docs](docs/roles/zfs_fs_plain.md) |
 | `zfs_fs_encrypted` | Create encrypted ZFS filesystems with systemd key loading | [zfs_fs_encrypted.yml](playbooks/zfs_fs_encrypted.yml) | [docs](docs/roles/zfs_fs_encrypted.md) |
 | `sanoid_syncoid` | ZFS snapshot policies (sanoid) and push replication (syncoid) | [sanoid_syncoid.yml](playbooks/sanoid_syncoid.yml) | [docs](docs/roles/sanoid_syncoid.md) |

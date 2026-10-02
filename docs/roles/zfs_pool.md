@@ -1,6 +1,13 @@
 # zfs_pool
 
-Creates a ZFS pool with sensible defaults.
+Creates a ZFS pool with sensible defaults, and keeps the properties that *can* be changed on a
+live pool matching what is declared.
+
+**The distinction matters more than it looks.** `zfs_pool_properties` is consumed by `zpool create`
+and by nothing else, so on a host whose pool already exists — which is every host, after the first
+run — adding a key to it changes nothing at all: the create task is skipped and the run reports
+`ok`. A property that must take effect on a pool already in service belongs in
+`zfs_pool_properties_live`.
 
 
 ## Variables
@@ -9,7 +16,8 @@ Creates a ZFS pool with sensible defaults.
 |----------|---------|-------------|
 | `zfs_pool_name` | *(required)* | Name of the ZFS pool |
 | `zfs_pool_vdev_string` | *(required)* | Raw vdev spec string passed directly to `zpool create` |
-| `zfs_pool_properties` | `{ashift: 12, autotrim: "on"}` | Pool-level properties (`-o` flags) |
+| `zfs_pool_properties` | `{ashift: 12, autotrim: "on"}` | Pool-level properties, **create-time only** — `-o` flags on `zpool create`, never applied to a pool that already exists. `ashift` is here because it cannot be anywhere else: it is a per-vdev create-time property and `zpool get ashift <pool>` answers `0`, so reconciling it would mean correcting a permanent mismatch on every run. |
+| `zfs_pool_properties_live` | `{}` | Pool-level properties **reconciled on every run** — read with `zpool get`, set with `zpool set` only when the value differs — and also merged into `zpool create -o` so a fresh pool starts out with them. Empty by default: whatever is named here is applied to every pool this role manages. |
 | `zfs_pool_fs_properties` | `{mountpoint: none, acltype: posixacl, xattr: sa, compression: lz4, normalization: formD, relatime: "on"}` | Default filesystem properties (`-O` flags) |
 | `zfs_pool_arc_max_bytes` | `0` (ZFS default, ~half of RAM) | Cap the ARC via the `zfs_arc_max` module parameter — written to `/etc/modprobe.d/zfs-arc.conf` **and** applied live through `/sys`, so no reboot is needed. `0` leaves ZFS alone. |
 

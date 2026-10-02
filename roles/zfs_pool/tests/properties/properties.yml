@@ -1,0 +1,14 @@
+---
+# Drives roles/zfs_pool/tasks/properties.yml directly, so what is tested is what ships. `zpool` is
+# a stub on PATH and every value that decides the outcome comes in as an extra-var, so this runs
+# anywhere as an ordinary user.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    zfs_pool_name: zp0
+    zfs_pool_properties_live: {}
+  tasks:
+    - ansible.builtin.include_role:
+        name: ongres.linux.zfs_pool
+        tasks_from: properties.yml

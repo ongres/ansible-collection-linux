@@ -1,0 +1,29 @@
+---
+# Reconcile the pool properties that CAN be changed on a live pool.
+#
+# Its own task file rather than inline in main.yml for one reason: main.yml opens with an `apt`
+# task, so the only way to exercise this logic in a test is to include it on its own
+# (`tasks_from: properties.yml`) — the same split roles/linstor uses for ha.yml. What ships is then
+# what is tested, instead of a copy of it.
+#
+# Read-then-set rather than `zpool set` unconditionally: `zpool set` succeeds and reports nothing
+# when the value is already correct, so running it blind would make this role report `changed` on
+# every run forever, which is how a converged run stops being evidence of anything.
+
+- name: Read the pool properties that are reconciled on a live pool
+  ansible.builtin.command:
+    cmd: "zpool get -H -o value {{ item.key }} {{ zfs_pool_name }}"
+  loop: "{{ zfs_pool_properties_live | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: _zfs_pool_live
+  changed_when: false
+
+- name: Set the pool properties that have drifted
+  ansible.builtin.command:
+    cmd: "zpool set {{ item.item.key }}={{ item.item.value }} {{ zfs_pool_name }}"
+  loop: "{{ _zfs_pool_live.results }}"
+  loop_control:
+    label: "{{ item.item.key }}"
+  when: item.stdout | trim != item.item.value | string
+  changed_when: true
