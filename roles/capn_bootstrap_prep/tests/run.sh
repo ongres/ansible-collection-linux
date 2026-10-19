@@ -1,5 +1,5 @@
 #!/bin/bash
-# Offline test for the manifest staging + prune. No rack, no Incus.
+# Offline test for the manifest staging (one reproducible archive, swapped in whole). No rack, no Incus.
 #
 # The prune is the part worth testing: `copy` never removes, so a file deleted or renamed in the
 # source lingers in the staging area, and the stages that follow apply manifests BY PATH from there.
@@ -48,6 +48,24 @@ ck "a rename leaves no stale predecessor" "$(staged)" "alpha/cluster-renamed.yam
 # 5. idempotent: nothing changes on a repeat run
 stage "$SRC/"
 ck "second run reports no changes" "$(grep -c 'changed=0' "$WORK/out.txt")" "1"
+
+# 6. the archive is reproducible: built twice from the same tree, byte for byte the same
+python3 "$S/../files/reproducible_tgz.py" "$SRC" "$WORK/a.tgz"; sleep 1; touch "$SRC/alpha/cluster-renamed.yaml"
+python3 "$S/../files/reproducible_tgz.py" "$SRC" "$WORK/b.tgz"
+ck "the same files give the same archive, whatever their mtimes" "$(cmp -s "$WORK/a.tgz" "$WORK/b.tgz" && echo same)" "same"
+
+# 7. an empty or missing source refuses, and the staged tree survives
+before="$(staged)"
+stage "$SRC/does-not-exist/"
+ck "a missing source fails the play" "$(grep -c 'refusing to build an empty archive' "$WORK/out.txt")" "1"
+ck "a missing source leaves the staged tree alone" "$(staged)" "$before"
+
+# 8. a run that died between copying the archive and swapping it in is finished next time
+echo d > "$SRC/alpha/new.yaml"
+stage "$SRC/"
+rm -rf "$WORK/clusters"; echo stale > "$WORK/clusters.sha1"
+stage "$SRC/"
+ck "an unfinished swap is redone, not trusted" "$(staged)" "alpha/cluster-renamed.yaml alpha/new.yaml alpha/nodes/container/workers.yaml "
 
 echo; echo "== $pass passed, $fail failed =="
 [ $fail -eq 0 ]

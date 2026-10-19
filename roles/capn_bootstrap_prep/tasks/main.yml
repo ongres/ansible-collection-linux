@@ -144,64 +144,79 @@
     state: directory
     mode: "0700"
 
-- name: Stage the cluster manifests
-  ansible.builtin.copy:
-    src: "{{ capn_bootstrap_manifests_src }}"
-    dest: "{{ capn_bootstrap_workdir }}/clusters/"
-    mode: "0644"
-  when: capn_bootstrap_manifests_src | length > 0
-
-# `copy` adds and updates but never REMOVES, so without this a file deleted or renamed in the source
-# lingers in the staging area indefinitely. That is not cosmetic: the later stages apply manifests BY
-# PATH from here, so a stale file is one wrong path away from being applied, and a renamed manifest
-# leaves its predecessor behind looking equally current.
+# STAGED AS ONE ARCHIVE, not as a directory copy. `copy` with a directory source does a round trip
+# per file — a stat, a transfer and a module run for each of them — which over the tailnet made
+# this the slowest step of every stage (58 files on 2026-10-16). Instead: one reproducible
+# .tar.gz built on the controller (files/reproducible_tgz.py: same files, same bytes), ONE `copy`
+# that changes only when a manifest did, and an extract that runs only then.
 #
-# Compared rather than wiped-and-recopied, so it stays idempotent — changed only when something
-# really is stale, where `state: absent` before every copy would report changed on every run. The
-# staging directory is derived entirely from the source, so anything not in the source does not
-# belong; do not keep hand-written files there.
-- name: List the manifests that should be staged
-  ansible.builtin.find:
-    paths: "{{ capn_bootstrap_manifests_src }}"
-    recurse: true
-    file_type: file
-  delegate_to: localhost
-  become: false
-  check_mode: false
-  register: _capn_prep_src
+# THE TREE IS REPLACED WHOLE, which is also what removes a file deleted or renamed in the source.
+# `copy` adds and updates but never removes, and the later stages apply manifests BY PATH from
+# here, so a stale file is one wrong path away from being applied — that used to need a find on
+# both sides and a prune. Extracting into a fresh directory and swapping it in leaves nothing that
+# is not in the source. The staging directory is derived entirely from the source: do not keep
+# hand-written files there.
+#
+# The archive's checksum is written beside the tree only AFTER the swap, and the extract runs
+# whenever it differs from the archive's — so a run that dies between the copy and the swap
+# re-extracts next time instead of trusting a tree it never finished.
+- name: Stage the cluster manifests
   when: capn_bootstrap_manifests_src | length > 0
+  block:
+    - name: Create a scratch file for the manifest archive on the controller
+      ansible.builtin.tempfile:
+        suffix: .tar.gz
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+      register: _capn_prep_tgz
 
-- name: List the manifests currently staged
-  ansible.builtin.find:
-    paths: "{{ capn_bootstrap_workdir }}/clusters"
-    recurse: true
-    file_type: file
-  check_mode: false
-  register: _capn_prep_dest
-  when: capn_bootstrap_manifests_src | length > 0
+    - name: Build a reproducible archive of the cluster manifests
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ role_path }}/files/reproducible_tgz.py"
+          - "{{ capn_bootstrap_manifests_src }}"
+          - "{{ _capn_prep_tgz.path }}"
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
 
-# `| realpath` is required, not cosmetic: the source is normally given relative to playbook_dir and
-# so contains `../..`, while `find` returns RESOLVED absolute paths. Comparing the two without
-# normalising the prefix makes every staged file look stale, which would delete the whole staging
-# area.
-- name: Compute which staged manifests are stale
-  ansible.builtin.set_fact:
-    _capn_prep_stale: >-
-      {{ (_capn_prep_dest.files | default([]) | map(attribute='path')
-          | map('regex_replace', '^' ~ ((capn_bootstrap_workdir ~ '/clusters/') | regex_escape), '') | list)
-         | difference(_capn_prep_src.files | default([]) | map(attribute='path')
-          | map('regex_replace', '^' ~ ((capn_bootstrap_manifests_src | realpath ~ '/') | regex_escape), '') | list) }}
-  when: capn_bootstrap_manifests_src | length > 0
+    - name: Copy the manifest archive to the host
+      ansible.builtin.copy:
+        src: "{{ _capn_prep_tgz.path }}"
+        dest: "{{ capn_bootstrap_workdir }}/clusters.tar.gz"
+        mode: "0600"
+      register: _capn_prep_copy
 
-- name: Remove staged manifests that no longer exist in the repo
-  ansible.builtin.file:
-    path: "{{ capn_bootstrap_workdir }}/clusters/{{ item }}"
-    state: absent
-  loop: "{{ _capn_prep_stale | default([]) }}"
-  loop_control:
-    label: "{{ item }}"
-  # The length check is a safety net, not decoration: if the source listing comes back empty for any
-  # reason, every staged file is "stale" and the prune would wipe the staging area.
-  when:
-    - capn_bootstrap_manifests_src | length > 0
-    - (_capn_prep_src.files | default([]) | length) > 0
+    - name: Extract the manifests and swap them in, if the staged tree is not this archive
+      ansible.builtin.shell: |
+        set -eu
+        d={{ capn_bootstrap_workdir | quote }}
+        want={{ _capn_prep_copy.checksum | quote }}
+        if [ -d "$d/clusters" ] && [ "$(cat "$d/clusters.sha1" 2>/dev/null)" = "$want" ]; then
+            echo unchanged; exit 0
+        fi
+        rm -rf "$d/clusters.new" "$d/clusters.old"
+        mkdir -m 0755 "$d/clusters.new"
+        tar -xzf "$d/clusters.tar.gz" -C "$d/clusters.new" --no-same-owner --no-same-permissions
+        if [ -e "$d/clusters" ]; then mv "$d/clusters" "$d/clusters.old"; fi
+        mv "$d/clusters.new" "$d/clusters"
+        rm -rf "$d/clusters.old"
+        printf '%s\n' "$want" > "$d/clusters.sha1"
+        echo staged
+      register: _capn_prep_extract
+      changed_when: "'staged' in _capn_prep_extract.stdout"
+
+  always:
+    - name: Remove the scratch archive on the controller
+      ansible.builtin.file:
+        path: "{{ _capn_prep_tgz.path }}"
+        state: absent
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+      when: _capn_prep_tgz.path is defined
