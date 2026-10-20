@@ -15,12 +15,14 @@
     cmd: incus storage list --format json
   register: _incus_pools_now
   changed_when: false
+  check_mode: false
 
 - name: Read the drivers this daemon actually offers
   ansible.builtin.command:
     cmd: incus info
   register: _incus_info
   changed_when: false
+  check_mode: false
 
 # ONLY a pool in state `Created` counts as existing. A failed create leaves the pool RECORD behind
 # in `Errored`, with its config and its per-member locations intact — so a name-only check calls it
@@ -90,6 +92,7 @@
     cmd: incus cluster list --format json
   register: _incus_members
   changed_when: false
+  check_mode: false
   when: incus_cluster_enabled
 
 - name: Collect the member names
@@ -138,6 +141,7 @@
     cmd: incus storage list --format csv --columns nd
   register: _incus_pools_after
   changed_when: false
+  check_mode: false
 
 - name: Show them
   ansible.builtin.debug:
