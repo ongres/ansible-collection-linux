@@ -62,7 +62,8 @@
   ansible.builtin.import_tasks: admin_token.yml
   when: openbao_audit_enabled | bool or openbao_oidc_enabled | bool
         or openbao_backup_token_create | bool or openbao_policies | length > 0
-  tags: [openbao, audit, oidc, backup-token, policies]
+        or openbao_kv_mounts | length > 0
+  tags: [openbao, audit, oidc, backup-token, policies, kv]
 
 - name: Enable an audit device
   ansible.builtin.import_tasks: audit.yml
@@ -78,6 +79,11 @@
   ansible.builtin.import_tasks: policies.yml
   when: openbao_policies | length > 0
   tags: [openbao, policies, oidc]
+
+- name: Mount the KV secrets engines
+  ansible.builtin.import_tasks: kv.yml
+  when: openbao_kv_mounts | length > 0
+  tags: [openbao, kv]
 
 - name: Configure OIDC login
   ansible.builtin.import_tasks: oidc.yml

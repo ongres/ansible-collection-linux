@@ -133,6 +133,10 @@ openbao_audit_rotate_count: 14
 # surfaces as "permission denied" long after the login that looked fine.
 openbao_policies: {}
 
+# KV secrets engines to mount, [{path, version (default 2)}]. Only missing ones
+# are enabled; an existing mount is never re-tuned or disabled (tasks/kv.yml).
+openbao_kv_mounts: []
+
 # --- OIDC (Google Workspace login) ----------------------------------------------
 # OpenBao's built-in JWT/OIDC auth method pointed at Google. Replaces per-user
 # credentials with the identity provider that already enforces 2FA and already
