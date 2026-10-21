@@ -27,6 +27,7 @@
     cmd: zfs allow {{ zfs_syncuser_dataset }}
   register: _zfs_syncuser_allow
   changed_when: false
+  check_mode: false
 
 # Delegation is stored in the pool itself, so this persists across boots.
 # The check is a substring heuristic: it re-applies when the user is

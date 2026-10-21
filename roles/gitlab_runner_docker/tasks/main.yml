@@ -88,6 +88,7 @@
     cmd: gitlab-runner verify
   register: _glr_verify
   changed_when: false
+  check_mode: false
   failed_when: _glr_verify.rc != 0
 
 # VALID IS NOT THE SAME AS RIGHT. `verify` above passes for any token GitLab recognises, so a

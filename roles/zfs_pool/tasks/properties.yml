@@ -18,6 +18,7 @@
     label: "{{ item.key }}"
   register: _zfs_pool_live
   changed_when: false
+  check_mode: false
 
 - name: Set the pool properties that have drifted
   ansible.builtin.command:

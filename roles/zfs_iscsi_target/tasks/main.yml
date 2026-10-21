@@ -17,6 +17,7 @@
     cmd: "zpool list -H -o name {{ zfs_iscsi_target_pool }}"
   register: _zit_pool
   changed_when: false
+  check_mode: false
   failed_when: _zit_pool.rc != 0
 
 # --- iSCSI target userland + kernel ----------------------------------------------------------
@@ -71,6 +72,7 @@
     - "{{ zfs_iscsi_target_pool }}/{{ zfs_iscsi_target_snapshots_dataset }}"
   register: _zit_datasets
   changed_when: false
+  check_mode: false
   failed_when: false
 
 - name: Create the CSI datasets
@@ -87,6 +89,7 @@
     cmd: "zfs get -H -o value quota {{ zfs_iscsi_target_pool }}/{{ zfs_iscsi_target_dataset }}"
   register: _zit_quota
   changed_when: false
+  check_mode: false
 
 - name: Cap what the cluster can provision
   ansible.builtin.command:

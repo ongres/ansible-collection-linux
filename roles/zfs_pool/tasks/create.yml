@@ -11,6 +11,7 @@
   register: pool_exists
   failed_when: false
   changed_when: false
+  check_mode: false
 
 - name: Import ZFS pool if exported
   ansible.builtin.command:

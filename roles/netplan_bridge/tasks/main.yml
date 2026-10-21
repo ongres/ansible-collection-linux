@@ -113,6 +113,7 @@
         cmd: ip -br link show {{ item.name }}
       register: _netplan_bridge_check
       changed_when: false
+      check_mode: false
       failed_when: _netplan_bridge_check.rc != 0 or ('UP' not in _netplan_bridge_check.stdout)
       loop: "{{ netplan_bridges }}"
       loop_control:

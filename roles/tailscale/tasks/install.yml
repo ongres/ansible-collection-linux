@@ -15,6 +15,7 @@
     cmd: tailscale status --json
   register: _tailscale_status
   changed_when: false
+  check_mode: false
   failed_when: false
 
 - name: Join tailnet with auth key
@@ -31,6 +32,7 @@
     cmd: tailscale status --json
   register: _tailscale_status_post
   changed_when: false
+  check_mode: false
   failed_when: false
 
 - name: Capture Tailscale registration state

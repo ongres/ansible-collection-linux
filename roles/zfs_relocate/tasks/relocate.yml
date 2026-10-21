@@ -41,6 +41,7 @@
         cmd: du -sx --block-size=1 {{ item.path }}
       register: _zr_size
       changed_when: false
+      check_mode: false
       # du exits 1 if anything disappeared while it walked. With the services stopped that should
       # not happen, but the total it prints is still correct and this is only sizing a headroom
       # check — so accept it, and fail only if there is no total to read.
@@ -52,6 +53,7 @@
         cmd: zfs list -H -p -o available {{ zfs_relocate_pool }}
       register: _zr_avail
       changed_when: false
+      check_mode: false
 
     # Refuse rather than fill the pool: a half-copied image store is worse than not starting.
     - name: Assert the pool has room for {{ item.path }}

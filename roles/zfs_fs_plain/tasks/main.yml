@@ -12,12 +12,14 @@
   register: pool_check
   failed_when: false
   changed_when: false
+  check_mode: false
 
 - name: Check if ZFS plain filesystem '{{ zfs_fs_plain_name }}' exists
   ansible.builtin.command: zfs list {{ zfs_fs_plain_pool }}/{{ zfs_fs_plain_name }}
   register: zfs_plain_check
   failed_when: false
   changed_when: false
+  check_mode: false
   when: pool_check.rc == 0
 
 - name: Create ZFS plain filesystem '{{ zfs_fs_plain_name }}'
