@@ -8,7 +8,33 @@
       Unsupported architecture '{{ ansible_facts['architecture'] }}'.
       Supported: {{ nix_install_checksums.keys() | list | join(', ') }}
 
+# THE UPSTREAM ROLE CANNOT BE CHECKED. It reads the installed version with a `shell` that --check
+# skips, then dereferences that skipped result and fails. So in check mode it is not entered: the
+# same decision it makes (install when Nix is absent or another version) is read and reported here,
+# and a real run is what runs it.
+- name: Read the installed Nix version (check mode)
+  ansible.builtin.shell: |
+    . /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+    nix --version
+  register: _nix_install_have
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: ansible_check_mode
+
+- name: Report what a real run would do with Nix (check mode)
+  vars:
+    _have: "{{ ((_nix_install_have.stdout_lines | default([''], true))[0] | split(' '))[2] | default('') }}"
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'Nix ' ~ _have ~ ' is installed, as declared' if _have == nix_install_version
+         else 'a real run would install Nix ' ~ nix_install_version
+              ~ (' over ' ~ _have if _have else '') }}
+  changed_when: _have != nix_install_version
+  when: ansible_check_mode
+
 - name: Install Nix via nix-install role
+  when: not ansible_check_mode
   ansible.builtin.include_role:
     name: nix-install
   vars:
