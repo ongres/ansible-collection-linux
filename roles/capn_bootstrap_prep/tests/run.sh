@@ -67,5 +67,15 @@ rm -rf "$WORK/clusters"; echo stale > "$WORK/clusters.sha1"
 stage "$SRC/"
 ck "an unfinished swap is redone, not trusted" "$(staged)" "alpha/cluster-renamed.yaml alpha/new.yaml alpha/nodes/container/workers.yaml "
 
+# 9. --check with a changed source: passes, reports the change, and touches nothing. The copy does not
+# happen in check mode, so it has no checksum, and the extract used to fail on that (rack, 2026-10-21).
+echo e > "$SRC/alpha/checked.yaml"
+before="$(staged)"
+ansible-playbook -i localhost, "$S/test.yml" --check \
+  -e capn_bootstrap_workdir="$WORK" -e capn_bootstrap_manifests_src="$SRC/" >"$WORK/out.txt" 2>&1
+ck "--check passes with a changed source" "$?" "0"
+ck "--check reports the copy as changed" "$(grep -c 'changed=[1-9]' "$WORK/out.txt")" "1"
+ck "--check leaves the staged tree alone" "$(staged)" "$before"
+
 echo; echo "== $pass passed, $fail failed =="
 [ $fail -eq 0 ]

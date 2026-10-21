@@ -212,6 +212,9 @@
         echo staged
       register: _capn_prep_extract
       changed_when: "'staged' in _capn_prep_extract.stdout"
+      # Not in check mode: the copy above did not happen, so it has no checksum, and its `changed`
+      # already says whether the staged tree would be replaced.
+      when: not ansible_check_mode
 
   always:
     - name: Remove the scratch archive on the controller
