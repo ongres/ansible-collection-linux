@@ -32,6 +32,7 @@
     label: "{{ item.schema }} {{ item.key }}"
   register: _desktop_settings_current
   changed_when: false
+  check_mode: false
   failed_when: false
 
 # argv, not a command string: a GVariant value carries its own quoting
@@ -72,6 +73,7 @@
     label: "{{ item.schema }} {{ item.key }}"
   register: _desktop_settings_bindings
   changed_when: false
+  check_mode: false
   failed_when: false
 
 # An empty list reads back as "@as []" — the GVariant type annotation —
@@ -103,6 +105,7 @@
   register: _desktop_settings_ck_registered
   when: desktop_settings_custom_keybindings | length > 0
   changed_when: false
+  check_mode: false
   failed_when: false
 
 - name: Register the custom shortcut paths
@@ -177,6 +180,7 @@
         cmd: snap list
       register: _desktop_settings_snaps
       changed_when: false
+      check_mode: false
       failed_when: false
 
     - name: Remove them

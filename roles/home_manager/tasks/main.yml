@@ -9,6 +9,7 @@
 - name: Get Home Manager version (if installed)
   ansible.builtin.shell: . /etc/profile.d/nix.sh && home-manager --version
   changed_when: false
+  check_mode: false
   failed_when: false
   become_user: "{{ home_manager_user }}"
   register: home_manager_version

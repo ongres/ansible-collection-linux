@@ -11,6 +11,7 @@
     cmd: "{{ capn_image_builder_go_prefix }}/bin/go version"
   register: _capn_go_check
   changed_when: false
+  check_mode: false
   failed_when: false
 
 - name: Install the Go toolchain ({{ capn_image_builder_go_version }})
@@ -66,6 +67,7 @@
     cmd: incus image list --format csv --columns l
   register: _capn_incus_aliases
   changed_when: false
+  check_mode: false
 
 # image-builder's export stage renames its temp tarball (default TMPDIR=/tmp, often tmpfs)
 # onto --output; if those are different filesystems the rename fails EXDEV

@@ -21,6 +21,7 @@
     BAO_SKIP_VERIFY: "true"
   register: _bao_rstatus
   changed_when: false
+  check_mode: false
   failed_when: false
 
 - name: Refuse to restore into a sealed or uninitialised instance

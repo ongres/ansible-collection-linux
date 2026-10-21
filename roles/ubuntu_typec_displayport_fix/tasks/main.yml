@@ -7,6 +7,7 @@
     cmd: modprobe -n typec_displayport
   register: _typec_dp_check
   changed_when: false
+  check_mode: false
   failed_when: false
 
 - name: Ensure typec_displayport module loads on boot

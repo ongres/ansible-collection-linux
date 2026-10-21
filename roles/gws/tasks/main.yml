@@ -4,6 +4,7 @@
     cmd: "{{ gws_install_dir }}/gws --version"
   register: _gws_installed
   changed_when: false
+  check_mode: false
   failed_when: false
 
 - name: Install gws {{ gws_version }}

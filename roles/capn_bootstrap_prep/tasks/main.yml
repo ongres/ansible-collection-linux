@@ -10,6 +10,7 @@
   ansible.builtin.command: systemctl is-active docker
   register: _capn_prep_docker
   changed_when: false
+  check_mode: false
   failed_when: _capn_prep_docker.stdout != "active"
   when: capn_bootstrap_require_docker
 
@@ -17,6 +18,7 @@
   ansible.builtin.command: "incus image list --project {{ capn_bootstrap_project }} --format csv --columns l"
   register: _capn_prep_images
   changed_when: false
+  check_mode: false
   when: capn_bootstrap_image_alias | length > 0
 
 - name: Assert the kubeadm node image is present
@@ -32,6 +34,7 @@
   ansible.builtin.command: incus config trust list --format csv
   register: _capn_prep_trust
   changed_when: false
+  check_mode: false
   when: capn_bootstrap_trust_name | length > 0
 
 - name: Assert the CAPN trust certificate is present

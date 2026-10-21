@@ -14,6 +14,7 @@
     cmd: chezmoi --version
   register: _chezmoi_installed
   changed_when: false
+  check_mode: false
   failed_when: false
 
 - name: Install chezmoi {{ chezmoi_version }}
@@ -62,6 +63,7 @@
       become: true
       become_user: "{{ chezmoi_user }}"
       changed_when: false
+      check_mode: false
       failed_when: false
 
     # Only ever runs on a machine that has no source state yet: once the
