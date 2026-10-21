@@ -143,5 +143,21 @@ PREFS_JSON="$(PREFS null)" FWD_V4=1 run ok "" \
   -e '{"tailscale_advertise_routes": ["192.168.0.28/32"], "tailscale_manage_routes": false}'
 check "so entering here still reconciles" 'grep -qF -- "192.168.0.28/32" "$CALLS"'
 
+# The reads are what --check exists to run. Skipped, they answered nothing, and "Require the Tailscale
+# preferences to be readable" stopped every check of a host that declares routes (the rack's
+# --check, 2026-10-21). In check mode the reads run; only `tailscale set` does not.
+echo "== check mode =="
+DESC="check mode: already advertised passes"
+PREFS_JSON="$(PREFS '["192.168.0.28/32"]')" FWD_V4=1 run ok "changed=0" --check \
+  -e '{"tailscale_advertise_routes": ["192.168.0.28/32"]}'
+check "nothing was set"                   '[ ! -s "$CALLS" ]'
+
+# `command` has no check mode of its own, so the apply shows as skipped, not changed: the run
+# passes and the route is left alone.
+DESC="check mode: a new route passes and is not set"
+PREFS_JSON="$(PREFS null)" FWD_V4=1 run ok "" --check \
+  -e '{"tailscale_advertise_routes": ["192.168.0.28/32"]}'
+check "nothing was set"                   '[ ! -s "$CALLS" ]'
+
 echo; echo "== $pass passed, $fail failed =="
 [ $fail -eq 0 ]

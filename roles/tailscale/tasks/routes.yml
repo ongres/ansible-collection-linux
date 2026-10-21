@@ -22,6 +22,8 @@
       register: _tailscale_prefs_raw
       changed_when: false
       failed_when: false
+      # A read: check mode must run it too, or the assertion below sees an empty answer.
+      check_mode: false
 
     # A daemon that will not answer is NOT evidence that nothing is advertised. Acting on that silence
     # would let an empty declaration look like agreement and quietly withdraw a live route.
@@ -71,6 +73,7 @@
       register: _tailscale_forwarding
       changed_when: false
       failed_when: false
+      check_mode: false
       when: _tailscale_routes_want | length > 0
 
     # A subnet router that cannot forward advertises a route to a black hole: the tailnet sends it
