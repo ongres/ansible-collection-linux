@@ -11,9 +11,19 @@
   register: _deb_url_marker
   failed_when: false
 
+# The install needs a working directory that check mode does not create: --check reports it here.
+- name: "{{ pkg.name }} | Would install {{ pkg.version }}"
+  ansible.builtin.debug:
+    msg: "a real run installs {{ pkg.name }} {{ pkg.version }}"
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - (_deb_url_marker.content | default('') | b64decode | trim) != pkg.version
+
 - name: "{{ pkg.name }} | Install {{ pkg.version }}"
-  when: >-
-    (_deb_url_marker.content | default('') | b64decode | trim) != pkg.version
+  when:
+    - not ansible_check_mode
+    - (_deb_url_marker.content | default('') | b64decode | trim) != pkg.version
   block:
     - name: "{{ pkg.name }} | Create a working directory"
       ansible.builtin.tempfile:

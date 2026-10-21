@@ -17,8 +17,19 @@
     path: "{{ _jetbrains_toolbox_bin }}"
   register: _jetbrains_toolbox_present
 
+# The install needs a working directory that check mode does not create: --check reports it here.
+- name: Would install Toolbox
+  ansible.builtin.debug:
+    msg: "a real run installs JetBrains Toolbox"
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - not _jetbrains_toolbox_present.stat.exists
+
 - name: Install Toolbox
-  when: not _jetbrains_toolbox_present.stat.exists
+  when:
+    - not ansible_check_mode
+    - not _jetbrains_toolbox_present.stat.exists
   block:
     - name: Create a working directory
       ansible.builtin.tempfile:

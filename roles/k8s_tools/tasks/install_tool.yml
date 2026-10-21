@@ -5,6 +5,8 @@
   register: _k8s_tool_ver
   changed_when: false
   failed_when: false
+  # A read: check mode must run it, or every tool looks out of date.
+  check_mode: false
 
 - name: "{{ tool.name }} | install/upgrade to {{ tool.version }} (direct binary)"
   ansible.builtin.get_url:
@@ -16,8 +18,20 @@
     - tool.version not in (_k8s_tool_ver.stdout | default(''))
     - not (tool.archive | default(false))
 
+# The archive path needs a temp dir that check mode does not create, so --check reports the
+# upgrade here instead of walking into a path that is not there.
+- name: "{{ tool.name }} | would install/upgrade to {{ tool.version }} (from archive)"
+  ansible.builtin.debug:
+    msg: "a real run installs {{ tool.name }} {{ tool.version }} from {{ tool.url }}"
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - tool.version not in (_k8s_tool_ver.stdout | default(''))
+    - tool.archive | default(false)
+
 - name: "{{ tool.name }} | install/upgrade to {{ tool.version }} (from archive)"
   when:
+    - not ansible_check_mode
     - tool.version not in (_k8s_tool_ver.stdout | default(''))
     - tool.archive | default(false)
   block:
