@@ -1,0 +1,29 @@
+---
+# Remove what this role created and the list no longer names. "Created by this role" is membership
+# of privileged_user_marker_group, which every account it manages joins: an account made by hand,
+# by another role or by cloud-init is not in it and is never touched here.
+- name: Read the members of {{ privileged_user_marker_group }}
+  ansible.builtin.getent:
+    database: group
+    key: "{{ privileged_user_marker_group }}"
+    fail_key: false
+
+- name: Accounts to remove
+  ansible.builtin.set_fact:
+    _prune: >-
+      {{ ((ansible_facts.getent_group | default({})).get(privileged_user_marker_group) or ['', '', ''])[2].split(',')
+         | select | difference(_privileged_users | map(attribute='name'))
+         | difference(privileged_user_prune_protect) }}
+
+- name: Remove an account the list no longer names
+  ansible.builtin.user:
+    name: "{{ item }}"
+    state: absent
+    remove: "{{ privileged_user_prune_remove_home | bool }}"
+  loop: "{{ _prune }}"
+
+- name: Remove its sudoers file
+  ansible.builtin.file:
+    path: "/etc/sudoers.d/{{ item }}"
+    state: absent
+  loop: "{{ _prune }}"

@@ -12,7 +12,7 @@
   ansible.builtin.set_fact:
     _privileged_users: >-
       {{
-        privileged_users if privileged_users | length > 0
+        privileged_users if privileged_users | length > 0 or not (privileged_user_scalar_fallback | bool)
         else [{
           'name': privileged_user_name,
           'password': privileged_user_password,
@@ -27,8 +27,27 @@
         }]
       }}
 
+- name: Create the marker group of the accounts this role manages
+  ansible.builtin.group:
+    name: "{{ privileged_user_marker_group }}"
+    state: present
+  when: privileged_user_marker_group | length > 0
+
+- name: Read the sudo group's members
+  ansible.builtin.getent:
+    database: group
+    key: sudo
+    fail_key: false
+
 - name: Configure privileged users
   ansible.builtin.include_tasks: user.yml
   loop: "{{ _privileged_users }}"
   loop_control:
     loop_var: _user
+    label: "{{ _user.name }}"
+
+- name: Remove the accounts the list no longer names
+  ansible.builtin.include_tasks: prune.yml
+  when:
+    - privileged_user_prune | bool
+    - privileged_user_marker_group | length > 0

@@ -1,0 +1,7 @@
+---
+# Runs the role against the test container with the scenario's variables (-e @scenario.json).
+- hosts: target
+  become: true
+  gather_facts: true
+  roles:
+    - role: ongres.linux.privileged_user

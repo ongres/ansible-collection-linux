@@ -7,13 +7,25 @@
     cache_valid_time: 3600
   when: ((_user.shell | default('/bin/bash')) | basename) not in ['bash', 'sh']
 
-- name: Validate that password is set for {{ _user.name }}
+# The password: given as a hash, or named as a secret read on the controller, or none (locked:
+# key-only login, for an account with NOPASSWD sudo or no sudo at all). Never logged, so a secret
+# that cannot be read comes back empty and the next task says so, instead of a censored failure.
+- name: Resolve the password of {{ _user.name }}
+  no_log: true
+  ansible.builtin.set_fact:
+    _password: >-
+      {{ _user.password if (_user.password | default('')) | length > 0
+         else (lookup('ansible.builtin.pipe', privileged_user_secret_command ~ ' ' ~ (_user.password_secret | quote), errors='ignore')
+               if (_user.password_secret | default('')) | length > 0 else '') }}
+    _sudo: "{{ 'sudo' in (_user.groups | default(['sudo'])) }}"
+    _keys: "{{ [_user.ssh_keys] if _user.ssh_keys | default([]) is string else _user.ssh_keys | default([]) }}"
+
+- name: Refuse a password secret that resolved to nothing for {{ _user.name }}
   ansible.builtin.assert:
-    that:
-      - _user.password is defined
-      - _user.password | length > 0
-    fail_msg: "Password must be set for user '{{ _user.name }}'"
-    success_msg: "Password validation passed for {{ _user.name }}"
+    that: _password | length > 0
+    fail_msg: "{{ _user.name }}: password_secret {{ _user.password_secret }} is empty or could not be read ({{ privileged_user_secret_command }}): store it first"
+    quiet: true
+  when: (_user.password_secret | default('')) | length > 0
 
 - name: Create primary group for {{ _user.name }}
   ansible.builtin.group:
@@ -24,16 +36,29 @@
   no_log: true  # password hash must not leak to logs
   ansible.builtin.user:
     name: "{{ _user.name }}"
-    password: "{{ _user.password }}"
     shell: "{{ _user.shell | default('/bin/bash') }}"
     group: "{{ _user.group | default(_user.name) }}"
-    groups: "{{ _user.groups | default(['sudo']) }}"
+    groups: "{{ (_user.groups | default(['sudo'])) + ([privileged_user_marker_group] if privileged_user_marker_group | length > 0 else []) }}"
     append: true
     create_home: "{{ _user.create_home | default(true) }}"
     home: "{{ _user.home | default('/home/' + _user.name) }}"
     uid: "{{ _user.uid if _user.uid | default('') else omit }}"
     state: present
-    update_password: on_create
+    # With no password the account is locked on every run, so one that loses the tier that gave it
+    # a password also loses the password. A secret is re-applied every run: rotating it is `put`.
+    password: "{{ _password if _password | length > 0 else omit }}"
+    password_lock: "{{ _password | length == 0 }}"
+    update_password: "{{ 'always' if (_user.password_secret | default('')) | length > 0 else 'on_create' }}"
+
+# `append` never takes a group away, so sudo is taken away explicitly: what the list withholds is
+# withheld, whoever had added it.
+- name: Take {{ _user.name }} out of the sudo group
+  ansible.builtin.command: gpasswd -d {{ _user.name | quote }} sudo
+  register: _gpasswd
+  changed_when: _gpasswd.rc == 0
+  when:
+    - not _sudo
+    - _user.name in ((ansible_facts.getent_group | default({})).get('sudo') or ['', '', ''])[2].split(',')
 
 - name: Ensure .ssh directory exists for {{ _user.name }}
   ansible.builtin.file:
@@ -43,13 +68,18 @@
     group: "{{ _user.group | default(_user.name) }}"
     mode: '0700'
 
+# One task over all the keys: with exclusive, authorized_keys ends up holding exactly these. The
+# path is given (the directory is made above) so that check mode works for an account that does
+# not exist yet: the module cannot look up its home before the user task really ran.
 - name: Add SSH authorized keys for {{ _user.name }}
-  ansible.builtin.authorized_key:
+  ansible.posix.authorized_key:
     user: "{{ _user.name }}"
-    key: "{{ item }}"
+    path: "{{ _user.home | default('/home/' + _user.name) }}/.ssh/authorized_keys"
+    manage_dir: false
+    key: "{{ _keys | join('\n') }}"
+    exclusive: "{{ privileged_user_exclusive_keys | bool }}"
     state: present
-  loop: "{{ _user.ssh_keys if _user.ssh_keys is iterable and _user.ssh_keys is not string else [_user.ssh_keys] }}"
-  when: (_user.ssh_keys | default([])) | length > 0
+  when: _keys | length > 0
 
 - name: Configure sudoers for {{ _user.name }}
   ansible.builtin.template:
@@ -59,3 +89,10 @@
     group: root
     mode: '0440'
     validate: '/usr/sbin/visudo -cf %s'
+  when: _sudo | bool
+
+- name: Remove the sudoers file of {{ _user.name }}, who has no sudo
+  ansible.builtin.file:
+    path: "/etc/sudoers.d/{{ _user.name }}"
+    state: absent
+  when: not (_sudo | bool)
