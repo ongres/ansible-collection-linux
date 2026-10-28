@@ -40,7 +40,7 @@ above aborts the block, the timer survives, and the host recovers on its own.
 | `netplan_bridge_allow_unaddressed_primary` | `false` | Skip the default-route guard (see below) |
 
 Each `netplan_bridges` entry: `name` (required), `interfaces`, `dhcp4`, `dhcp6`, `accept_ra`,
-`addresses`, `routes`, `nameservers`, `link_local`, `parameters`, `optional`.
+`addresses`, `routes`, `nameservers`, `link_local`, `macaddress`, `parameters`, `optional`.
 
 **`netplan_bridge_manage_ports` matters.** Netplan merges every `/etc/netplan/*.yaml` in
 lexicographic order and later files win, so emitting the port with `dhcp4: false` from a `60-` file
@@ -68,16 +68,23 @@ netplan_bridge_verify_host: 192.168.0.1
 ```
 
 After the rack upgrade reclaims that cable — the same bridge over the only remaining port, with the
-host's addressing moved onto the bridge. One line of host_vars, and the Incus side does not change:
+host's addressing moved onto the bridge. The Incus side does not change:
 
 ```yaml
 netplan_bridges:
   - name: br0
     interfaces: [enp1s0]
     dhcp4: true
+    macaddress: "38:05:25:34:1a:35"   # enp1s0's own MAC
     link_local: []
 netplan_bridge_verify_host: 192.168.0.1
 ```
+
+**`macaddress` is what keeps the host's address.** Without it the bridge gets a generated MAC, the
+DHCP server sees a client it has never met, and the host comes back on a new address — which on the
+rack breaks every OVN Geneve tunnel, since those are addressed to the members' LAN IPs. The DHCP
+client ID changes as well (systemd-networkd derives its IAID from the interface), so give the MAC a
+fixed-IP reservation on the DHCP server too.
 
 ## Renderer caveat
 
@@ -90,7 +97,7 @@ otherwise identical hosts look different in `ip a`.
 
 ## Tests
 
-`roles/netplan_bridge/tests/run.sh` — 15 offline cases (`ip`, `netplan` and `ping` are stubs, so
-nothing touches a real network): rendering, port management, the default-route guard and its
+`roles/netplan_bridge/tests/run.sh` — 18 offline cases (`ip`, `netplan` and `ping` are stubs, so
+nothing touches a real network): rendering (including the bridge MAC), port management, the default-route guard and its
 override, a missing `name`, a configuration that does not parse, a bridge that does not come up, and
 a host that is unreachable after the apply.

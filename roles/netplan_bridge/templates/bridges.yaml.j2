@@ -21,6 +21,9 @@ network:
       dhcp6: {{ (br.dhcp6 | default(false)) | lower }}
       accept-ra: {{ (br.accept_ra | default(false)) | lower }}
       optional: {{ (br.optional | default(true)) | lower }}
+{% if br.macaddress is defined %}
+      macaddress: {{ br.macaddress | lower }}
+{% endif %}
 {% if br.link_local is defined %}
       link-local: {{ br.link_local | to_json }}
 {% endif %}

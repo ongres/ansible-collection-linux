@@ -48,6 +48,8 @@ run "enslaved port gets dhcp4 off"            ok "    enp49s0:"            -e "$
 run "two bridges, three ports"                ok "interfaces: [eth1, eth2]" -e "$B_TWO"
 run "link-local suppression is emitted"       ok 'link-local: []'          -e "$B_LINKLOCAL"
 run "static addresses are emitted"            ok '"192.168.0.155/24"'      -e "$B_STATIC"
+run "a bridge MAC is emitted, lower-cased"     ok 'macaddress: 38:05:25:34:1a:35' \
+    -e '{"netplan_bridges":[{"name":"br0","interfaces":["enp1s0"],"dhcp4":true,"macaddress":"38:05:25:34:1A:35"}]}'
 
 echo "--- the primary-NIC guard ---"
 DEFAULT_ROUTE_DEV=enp1s0 run "unaddressed bridge over the default-route NIC is refused" \

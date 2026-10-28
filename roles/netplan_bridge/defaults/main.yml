@@ -21,6 +21,9 @@
 #   routes:      list of netplan route mappings (optional)
 #   nameservers: netplan nameservers mapping (optional)
 #   link_local:  netplan link-local list; [] suppresses the 169.254/fe80 addresses
+#   macaddress:  the bridge's MAC (optional). Set it to the enslaved NIC's own MAC when the bridge
+#                takes the host's DHCP addressing over: a bridge otherwise gets a generated MAC,
+#                and the DHCP server sees a new client and may hand out a new address.
 #   parameters:  netplan bridge parameters (default: stp off, forward-delay 0)
 #   optional:    don't block boot on this bridge (default true)
 netplan_bridges: []
