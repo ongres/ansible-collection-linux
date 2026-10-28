@@ -51,6 +51,16 @@ run "static addresses are emitted"            ok '"192.168.0.155/24"'      -e "$
 run "a bridge MAC is emitted, lower-cased"     ok 'macaddress: 38:05:25:34:1a:35' \
     -e '{"netplan_bridges":[{"name":"br0","interfaces":["enp1s0"],"dhcp4":true,"macaddress":"38:05:25:34:1A:35"}]}'
 
+echo "--- disabled interfaces ---"
+B_DISABLED='{"netplan_bridges":[{"name":"br0","interfaces":["enp1s0"],"dhcp4":true}],"netplan_bridge_disabled_interfaces":["enp49s0"]}'
+DEFAULT_ROUTE_DEV=enp1s0 run "a disabled NIC is held down" ok 'activation-mode: "off"' -e "$B_DISABLED"
+DEFAULT_ROUTE_DEV=enp1s0 run "a disabled NIC alone still renders ethernets" ok '    enp49s0:' \
+    -e '{"netplan_bridges":[],"netplan_bridge_disabled_interfaces":["enp49s0"]}'
+run "a disabled NIC that is a bridge port is refused" fail "names a bridge port" \
+    -e '{"netplan_bridges":[{"name":"br0","interfaces":["enp49s0"]}],"netplan_bridge_disabled_interfaces":["enp49s0"]}'
+DEFAULT_ROUTE_DEV=enp1s0 run "disabling the only default-route NIC is refused" fail "would strand the host" \
+    -e '{"netplan_bridges":[],"netplan_bridge_disabled_interfaces":["enp1s0"]}'
+
 echo "--- the primary-NIC guard ---"
 DEFAULT_ROUTE_DEV=enp1s0 run "unaddressed bridge over the default-route NIC is refused" \
     fail "would strand the host" -e "$B_PRIMARY_BAD"

@@ -33,6 +33,13 @@ netplan_bridges: []
 # bridge port. Set false only if something else owns those definitions.
 netplan_bridge_manage_ports: true
 
+# NICs to keep down and unaddressed: no DHCP, no link-local, `activation-mode: off`. For a port a
+# cable was taken from — the installer's 00- file still says `dhcp4: true` for it, and plugging a
+# cable back in would put the host on its LAN twice, which on this rack is the ARP flux that took
+# eros off the network in September. Emitted in this role's file, which wins netplan's merge, so the
+# installer's file is never edited. Must not name a bridge port.
+netplan_bridge_disabled_interfaces: []
+
 # This role's own netplan file. The 60- prefix puts it after the installer's 00- file, so its
 # ethernet overrides win the merge.
 netplan_bridge_file: /etc/netplan/60-ongres-bridges.yaml

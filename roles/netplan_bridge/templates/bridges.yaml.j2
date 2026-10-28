@@ -1,15 +1,26 @@
 {# Managed by Ansible (ongres.linux.netplan_bridge) — do not edit on the host.
    Netplan merges /etc/netplan/*.yaml in lexicographic order and later files win, so the
-   ethernets: block below overrides any DHCP the installer's 00- file set on a bridge port. #}
+   ethernets: block below overrides any DHCP the installer's 00- file set on a bridge port, and
+   keeps a disabled interface down whatever that file says about it. #}
+{% set _ports = (netplan_bridges | map(attribute='interfaces', default=[]) | map('list') | sum(start=[]) | unique | sort) if netplan_bridge_manage_ports else [] %}
 network:
   version: 2
-{% if netplan_bridge_manage_ports and (netplan_bridges | map(attribute='interfaces', default=[]) | map('list') | sum(start=[]) | length > 0) %}
+{% if _ports | length > 0 or netplan_bridge_disabled_interfaces | length > 0 %}
   ethernets:
-{% for port in netplan_bridges | map(attribute='interfaces', default=[]) | map('list') | sum(start=[]) | unique | sort %}
+{% for port in _ports %}
     {{ port }}:
       dhcp4: false
       dhcp6: false
       accept-ra: false
+      optional: true
+{% endfor %}
+{% for nic in netplan_bridge_disabled_interfaces | unique | sort %}
+    {{ nic }}:
+      dhcp4: false
+      dhcp6: false
+      accept-ra: false
+      link-local: []
+      activation-mode: "off"
       optional: true
 {% endfor %}
 {% endif %}

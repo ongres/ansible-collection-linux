@@ -38,6 +38,7 @@ above aborts the block, the timer survives, and the host recovers on its own.
 | `netplan_bridge_settle_seconds` | `10` | Wait after `netplan apply` before checking |
 | `netplan_bridge_verify_host` | `""` | Address the host must still reach after the apply |
 | `netplan_bridge_allow_unaddressed_primary` | `false` | Skip the default-route guard (see below) |
+| `netplan_bridge_disabled_interfaces` | `[]` | NICs held down and unaddressed (`activation-mode: off`), e.g. a port whose cable was taken |
 
 Each `netplan_bridges` entry: `name` (required), `interfaces`, `dhcp4`, `dhcp6`, `accept_ra`,
 `addresses`, `routes`, `nameservers`, `link_local`, `macaddress`, `parameters`, `optional`.
@@ -46,6 +47,13 @@ Each `netplan_bridges` entry: `name` (required), `interfaces`, `dhcp4`, `dhcp6`,
 lexicographic order and later files win, so emitting the port with `dhcp4: false` from a `60-` file
 is what stops the installer's `00-` file — or NetworkManager's catch-all — from continuing to
 address an interface that is now a bridge port.
+
+**`netplan_bridge_disabled_interfaces` is for a port a cable was taken from.** The installer's `00-`
+file still says `dhcp4: true` for it; plugging a cable back in would put the host on its LAN on two
+interfaces, which with Linux's default `arp_ignore=0` is ARP flux. The role overrides it from its own
+file instead of editing the installer's: no DHCP, no link-local, `activation-mode: "off"` (quoted —
+bare `off` is a YAML boolean). It refuses an interface that is also a bridge port, and one that
+carries the host's last default route.
 
 ## The default-route guard
 
@@ -97,7 +105,7 @@ otherwise identical hosts look different in `ip a`.
 
 ## Tests
 
-`roles/netplan_bridge/tests/run.sh` — 18 offline cases (`ip`, `netplan` and `ping` are stubs, so
-nothing touches a real network): rendering (including the bridge MAC), port management, the default-route guard and its
+`roles/netplan_bridge/tests/run.sh` — 22 offline cases (`ip`, `netplan` and `ping` are stubs, so
+nothing touches a real network): rendering (including the bridge MAC), port management, disabled interfaces and their guards, the default-route guard and its
 override, a missing `name`, a configuration that does not parse, a bridge that does not come up, and
 a host that is unreachable after the apply.

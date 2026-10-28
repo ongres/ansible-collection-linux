@@ -19,6 +19,18 @@
     quiet: true
   loop: "{{ netplan_bridges }}"
 
+- name: Refuse a disabled interface that is also a bridge port
+  ansible.builtin.assert:
+    that: >-
+      netplan_bridge_disabled_interfaces
+      | intersect(netplan_bridges | map(attribute='interfaces', default=[]) | map('list') | sum(start=[]))
+      | length == 0
+    fail_msg: >-
+      netplan_bridge_disabled_interfaces names a bridge port
+      ({{ netplan_bridge_disabled_interfaces | intersect(netplan_bridges | map(attribute='interfaces', default=[]) | map('list') | sum(start=[])) | join(', ') }});
+      a port that is held down takes its bridge, and the host's addressing, with it.
+    quiet: true
+
 - name: Read the interfaces carrying the default route
   ansible.builtin.command:
     cmd: ip -o route show default
@@ -58,6 +70,20 @@
     label: "{{ item.name }}"
   vars:
     # A block scalar, not a quoted one: YAML rejects `\S` as an unknown escape inside double quotes.
+    _devs: >-
+      {{ _netplan_bridge_default_route.stdout | regex_findall('dev (\S+)') }}
+
+- name: Refuse to disable the last default-route interface
+  ansible.builtin.assert:
+    that: >-
+      netplan_bridge_allow_unaddressed_primary
+      or (_devs | difference(netplan_bridge_disabled_interfaces) | length > 0)
+      or (_devs | length == 0)
+    fail_msg: >-
+      netplan_bridge_disabled_interfaces would take down {{ _devs | join(', ') }}, which carries this
+      host's ONLY default route — applying it would strand the host.
+    quiet: true
+  vars:
     _devs: >-
       {{ _netplan_bridge_default_route.stdout | regex_findall('dev (\S+)') }}
 
