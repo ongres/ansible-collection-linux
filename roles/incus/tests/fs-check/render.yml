@@ -1,0 +1,15 @@
+---
+# Renders the real template, so the suite tests what ships rather than a hand-substituted copy.
+- hosts: localhost
+  gather_facts: false
+  connection: local
+  vars:
+    incus_ovn_routes_textfile_dir: "{{ out_dir }}"
+    incus_fs_check_mounts_file: "{{ mounts }}"
+    incus_fs_check_ext4_sysfs: "{{ sysfs }}"
+  tasks:
+    - name: Render the filesystem health checker
+      ansible.builtin.template:
+        src: "../../templates/incus-fs-check.sh.j2"
+        dest: "{{ out_dir }}/incus-fs-check"
+        mode: "0755"

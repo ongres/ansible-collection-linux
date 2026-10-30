@@ -423,6 +423,22 @@ incus_inotify_top_uids: 5
 # A variable so the offline tests can point it at a fixture rather than the running kernel.
 incus_inotify_max_file: /proc/sys/fs/inotify/max_user_instances
 
+# EXT4 FILESYSTEMS THAT HAVE SHUT THEMSELVES DOWN. When ext4 cannot write its journal — a LINSTOR
+# volume whose DRBD lost quorum, a failing disk — it refuses every write until it is unmounted and
+# checked, while its mount options still say `rw` (plus `emergency_ro`). node_filesystem_readonly
+# stays 0. On 2026-10-28 that silently stopped garm and Prometheus on the rack for 27 hours.
+#
+# A MONITOR ONLY: recovery is a stop, an e2fsck and a start, which is a decision about downtime.
+# Alert on incus_fs_unhealthy, and on incus_fs_check_timestamp_seconds going stale.
+#
+# Shares incus_ovn_routes_textfile_dir, so it needs the same node_exporter flag:
+#   node_exporter_extra_args: ["--collector.textfile.directory=/var/lib/prometheus/node-exporter"]
+incus_fs_check_monitor: true
+incus_fs_check_interval: 1min
+# Variables so the offline tests can point them at fixtures rather than the running kernel.
+incus_fs_check_mounts_file: /proc/self/mounts
+incus_fs_check_ext4_sysfs: /sys/fs/ext4
+
 # Resource-aware instance placement via a Starlark scriptlet (cluster scheduler).
 # Only meaningful in a cluster, but harmless to set on a single member.
 incus_placement_enabled: false

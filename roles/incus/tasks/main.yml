@@ -176,3 +176,9 @@
 - name: Publish per-uid inotify instance usage
   ansible.builtin.include_tasks: inotify.yml
   when: incus_inotify_monitor | bool
+
+# Also outside the OVN block: a LINSTOR volume whose DRBD loses quorum leaves its ext4 shut down
+# behind a mount that still says `rw`, on any member.
+- name: Publish ext4 filesystems that have shut themselves down
+  ansible.builtin.include_tasks: fs_check.yml
+  when: incus_fs_check_monitor | bool

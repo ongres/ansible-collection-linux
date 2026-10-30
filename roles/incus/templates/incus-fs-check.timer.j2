@@ -1,0 +1,14 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Periodic publication of ext4 filesystem health
+
+[Timer]
+# Short and early: the check reads one table and a few counters, and the failure it reports starts
+# costing the moment it happens — every write to the filesystem is refused from then on.
+OnBootSec=1min
+OnUnitActiveSec={{ incus_fs_check_interval }}
+AccuracySec=10s
+Unit=incus-fs-check.service
+
+[Install]
+WantedBy=timers.target

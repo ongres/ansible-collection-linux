@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stub: record what the checker said it could not do, so the suite can assert on it.
+shift 2
+echo "$*" >> "${LOGS:-/dev/null}"

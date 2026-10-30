@@ -1,0 +1,9 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Publish ext4 filesystems that have shut themselves down or recorded errors
+
+[Service]
+# oneshot WITHOUT RemainAfterExit: systemd will not re-trigger a oneshot that is still "active",
+# so leaving it set would publish once and then never again.
+Type=oneshot
+ExecStart=/usr/local/sbin/incus-fs-check
