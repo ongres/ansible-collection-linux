@@ -78,6 +78,12 @@
     apt_repo_incus_channel: "{{ incus_zabbly_channel | default('lts-6.0', true) }}"
   when: _incus_needs_zabbly | bool
 
+# BEFORE install.yml, which is where a member joins: a cluster with an OVN-networked project cannot
+# be joined from a host whose OVS is not running yet. See ovn_host.yml.
+- name: Set up OVN on this host
+  ansible.builtin.include_tasks: ovn_host.yml
+  when: incus_ovn_enabled
+
 - name: Install and configure Incus
   ansible.builtin.include_tasks: install.yml
 
