@@ -116,6 +116,8 @@
       changed_when: false
       failed_when: false
       loop: "{{ _incus_ovn_dbs }}"
+      # Nothing was left in check mode, and a skipped command has no rc for `until` to read.
+      when: not ansible_check_mode
 
     - name: Stop and disable ovn-central
       ansible.builtin.systemd_service:
