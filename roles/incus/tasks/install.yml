@@ -6,13 +6,25 @@
     update_cache: true
     cache_valid_time: 3600
 
+# The package leaves the socket listening, but a recovery that stops it (wiping /var/lib/incus
+# after a failed join) does not, and then the check below cannot reach a daemon at all.
+- name: Make sure the Incus API socket is listening
+  ansible.builtin.systemd_service:
+    name: incus.socket
+    state: started
+  when: not ansible_check_mode
+
+# A daemon that does not answer is NOT an initialized one. The CLI prints its usage to STDOUT on a
+# connection error, so judging by stdout alone read a dead daemon as "already initialized" and
+# skipped the join — caught only by the pool-source assertion further on. Fail on the exit code
+# instead; check mode still tolerates it, since there the package may not be installed yet.
 - name: Check if Incus is already initialized
   ansible.builtin.command:
     cmd: incus storage list --format csv
   register: _incus_storage_check
   check_mode: false
   changed_when: false
-  failed_when: false
+  failed_when: _incus_storage_check.rc != 0 and not ansible_check_mode
 
 - name: Initialize Incus
   when: _incus_storage_check.stdout == ""
