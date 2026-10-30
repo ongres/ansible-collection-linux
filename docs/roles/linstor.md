@@ -49,6 +49,7 @@ time. A host needs its kernel headers present, and Secure Boot either disabled o
 | `linstor_controller_ha` | `false` | Hand the controller to drbd-reactor. Gated on the DRBD resource existing — see [Controller HA](#controller-ha). |
 | `linstor_controller_vip` | `""` | `ADDR/PREFIX` for `ocf:heartbeat:IPaddr2`, so clients get one address instead of a list. Cannot be a Tailscale address. |
 | `linstor_controller_address` | `""` | `host:port` clients reach the controller at — the VIP under HA. Required on a node that does not run the controller itself. |
+| `linstor_version` | `""` | The linstor-server version every node runs, e.g. `1.35.2`. The controller refuses a satellite of any other, so set it on a cluster that will gain nodes: `linstor-common`, `-satellite` and `-controller` are installed at it (downgrading if need be) and held. Empty = the PPA's newest at install time. |
 | `linstor_drbd_packages` | *(see [defaults](../../roles/linstor/defaults/main.yml))* | The kernel half: DKMS module plus matching utils. |
 | `linstor_satellite_packages` | *(see [defaults](../../roles/linstor/defaults/main.yml))* | |
 | `linstor_controller_packages` | *(see [defaults](../../roles/linstor/defaults/main.yml))* | Controller, client and the Python API. |

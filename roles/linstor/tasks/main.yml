@@ -46,6 +46,44 @@
     update_cache: true
     cache_valid_time: 3600
 
+# PINNED BEFORE the unpinned installs below, which then find these present and leave them alone.
+# The controller refuses a satellite of any other version (OFFLINE(VERSION MISMATCH)), so a member
+# installed today from the PPA's newest would never join a cluster installed last month. Down as
+# well as up, and held, so an apt upgrade cannot move one node out from under the rest.
+- name: Install the LINSTOR server packages at the pinned version, and hold them
+  when: linstor_version | length > 0
+  vars:
+    _linstor_pinned: >-
+      {{ ['linstor-common']
+         + (['linstor-satellite'] if linstor_satellite else [])
+         + (['linstor-controller'] if (linstor_controller or linstor_controller_candidate) else []) }}
+  block:
+    - name: Install the LINSTOR server packages at {{ linstor_version }}
+      ansible.builtin.apt:
+        name: "{{ _linstor_pinned | map('regex_replace', '$', '=' ~ linstor_version ~ '*') | list }}"
+        state: present
+        allow_downgrade: true
+        allow_change_held_packages: true
+        update_cache: true
+        cache_valid_time: 3600
+      register: _linstor_pin_install
+
+    - name: Hold the LINSTOR server packages
+      ansible.builtin.dpkg_selections:
+        name: "{{ item }}"
+        selection: hold
+      loop: "{{ _linstor_pinned }}"
+
+    # A downgrade replaces the jar under a running daemon; `state: started` below would leave the old
+    # process up and still announcing the old version.
+    - name: Restart the LINSTOR satellite on the version it now has
+      ansible.builtin.systemd_service:
+        name: "{{ linstor_satellite_service }}"
+        state: restarted
+      when:
+        - linstor_satellite
+        - _linstor_pin_install is changed
+
 - name: Install the LINSTOR satellite
   ansible.builtin.apt:
     name: "{{ linstor_satellite_packages }}"

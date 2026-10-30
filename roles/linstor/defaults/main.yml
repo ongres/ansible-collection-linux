@@ -88,6 +88,11 @@ linstor_drbd_packages:
 
 linstor_satellite_packages:
   - linstor-satellite
+# The linstor-server version every node must run, e.g. "1.35.2": the controller refuses a satellite
+# of any other. Set it and linstor-common, linstor-satellite and linstor-controller are installed at
+# it (downgrading if need be) and held. Empty leaves them at whatever the PPA had at install time.
+# linstor-client and python-linstor are versioned separately and are not pinned.
+linstor_version: ""
 # Installed on every CANDIDATE, not just on the active controller: linstor-controller is the
 # daemon drbd-reactor starts, and the ha-setup script imports python-linstor and writes a CLI
 # config, so a standby that lacks them cannot be promoted.
