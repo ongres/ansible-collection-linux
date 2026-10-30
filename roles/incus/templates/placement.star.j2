@@ -51,11 +51,15 @@ DISK_BUDGET_BY_MEMBER = {
 # which is what makes a burst of replicas spread rather than race.
 SPREAD_KEY = "{{ incus_placement_spread_key }}"
 
-# MEMBERS THAT TAKE ONLY WHAT IS TARGETED AT THEM. Incus runs this scriptlet only for a placement
-# that names no member, so excluding a member here leaves it every instance explicitly targeted at
-# it and nothing else. That is what a satellite needs: a host that runs its own pinned pools but
-# must never receive a floating instance — a control-plane replica, the node holding replicated
-# volumes — which would make a host kept out of every quorum a member of one after all.
+# MEMBERS THAT TAKE ONLY WHAT IS TARGETED AT THEM. A satellite runs its own pinned pools but must
+# never receive a floating instance — a control-plane replica, the node holding replicated volumes —
+# which would make a host kept out of every quorum a member of one after all.
+#
+# Incus runs this scriptlet for TARGETED placements too, with the target as the ONLY candidate (so
+# the RAM and disk gates below hold for pinned pools as well). That single-candidate list is the
+# only sign of a target the scriptlet gets — the request carries no target field — so a
+# targeted-only member is skipped only when it is one of several candidates. Skipping it always
+# refused its own pinned pool: found on hardware, 2026-10-30, the first main-md-ibiza node.
 TARGETED_ONLY = [
 {% for _member in (incus_placement_targeted_only_members | default([]) | sort) %}
     "{{ _member }}",
@@ -111,8 +115,8 @@ def instance_placement(request, candidate_members):
     best_peers = -1   # instances of want_group already on the chosen member; -1 == nothing chosen
 
     for member in candidate_members:
-        # 0. A targeted-only member is never chosen here (see TARGETED_ONLY).
-        if member.server_name in TARGETED_ONLY:
+        # 0. A targeted-only member is never chosen for a floating instance (see TARGETED_ONLY).
+        if member.server_name in TARGETED_ONLY and len(candidate_members) > 1:
             log_info("skip ", member.server_name, ": takes only instances targeted at it")
             continue
 

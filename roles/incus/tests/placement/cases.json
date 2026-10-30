@@ -1636,6 +1636,50 @@
      "yang"
     ]
    }
+  },
+  {
+   "name": "targeted-only: a placement TARGETED at it (its sole candidate) is accepted",
+   "members": {
+    "yang": {
+     "architecture": "x86_64",
+     "resources": {
+      "memory": {
+       "total": 129922760704,
+       "used": 11811160064
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 118111600640
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 0
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "x86_64",
+    "config": {}
+   },
+   "expect": {
+    "target": "yang"
+   },
+   "vars": {
+    "incus_placement_targeted_only_members": [
+     "yang"
+    ]
+   }
   }
  ]
 }

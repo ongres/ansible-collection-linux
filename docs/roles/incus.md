@@ -144,7 +144,7 @@ are installed `latest`; with no channel they are `present` and apt owns the vers
 | `incus_placement_min_free_ram_mb` | `1024` | Threshold used by the bundled scriptlet: skip members with less free RAM |
 | `incus_placement_pool_budget_gb` | `0` | Disk-gate budget (usable pool GiB for instance root disks); `0` disables the disk gate |
 | `incus_placement_spread_key` | `user.placement-group` | Anti-affinity: instances carrying this config key are spread across members by its value, ahead of free RAM |
-| `incus_placement_targeted_only_members` | `[]` | Members the scriptlet never chooses. Incus runs it only for placements that name no member, so these still run everything explicitly targeted at them and receive nothing that floats — e.g. a satellite that must not get a control-plane replica |
+| `incus_placement_targeted_only_members` | `[]` | Members the scriptlet never chooses for a floating instance. Incus runs it for targeted placements too, with the target as the only candidate, so these still run everything explicitly targeted at them and receive nothing that floats — e.g. a satellite that must not get a control-plane replica |
 | `incus_placement_min_free_disk_mb` | `10240` | Disk headroom the bundled scriptlet keeps unreserved under the budget |
 
 Initialization is idempotent: the preseed only runs if no storage pool exists yet. Profiles and the

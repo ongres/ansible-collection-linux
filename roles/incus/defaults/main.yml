@@ -478,7 +478,8 @@ incus_placement_min_free_disk_mb: 10240
 # which this provider does not implement. Empty string disables the gate entirely.
 incus_placement_spread_key: "user.placement-group"
 
-# Members placement.star.j2 never chooses. Incus calls the scriptlet only for placements that name
-# no member, so these still run every instance explicitly targeted at them — their own pinned
-# pools — and receive nothing that floats: a satellite kept out of the cluster's quorums.
+# Members placement.star.j2 never chooses for a FLOATING instance. Incus also runs the scriptlet for
+# a targeted placement, with the target as the only candidate, so these still run every instance
+# explicitly targeted at them — their own pinned pools — and receive nothing that floats: a
+# satellite kept out of the cluster's quorums.
 incus_placement_targeted_only_members: []
