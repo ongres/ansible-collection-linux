@@ -120,6 +120,12 @@ incus_cluster_join_address: ""
 # (required when joining). Treat as a secret; source it from the secret store.
 incus_cluster_join_token: ""
 
+# The USER-ASSIGNABLE roles this member holds — `database-client`, `event-hub`, `ovn-chassis` —
+# declared exactly: a missing one is added, an undeclared one removed. The automatic database roles
+# (database, database-leader, database-standby) are Incus's own and never touched.
+# `database-client` keeps a member out of the database for good: never a voter, never a stand-by.
+incus_cluster_member_roles: []
+
 # EXTRA member-specific config for a cluster-wide entity, sent in the preseed's member_config.
 # Each item: {entity, name, key, value}.
 #

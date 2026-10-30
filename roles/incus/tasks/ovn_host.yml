@@ -76,6 +76,57 @@
     enabled: true
   when: incus_ovn_central
 
+# --- A host that is NOT a central, but still runs one ---
+# OVN RAFT has no non-voting members: every server can be elected leader. So a host that must
+# never lead the databases cannot be a server at all — and turning one off is a LEAVE, not a stop.
+# A stopped server stays in the cluster's membership as a dead voter, raising the majority without
+# adding anyone who can vote for it: exactly how a reinstalled member's old identity was left behind
+# in both databases on this role's first rack, cutting it to zero fault tolerance unnoticed.
+- name: Read whether ovn-central is running on a non-central host
+  ansible.builtin.command:
+    cmd: systemctl is-active ovn-central
+  register: _incus_ovn_central_active
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: not incus_ovn_central
+
+- name: Leave the OVN RAFT clusters, then stop ovn-central
+  when:
+    - not incus_ovn_central
+    - (_incus_ovn_central_active.stdout | default('') | trim) == 'active'
+  block:
+    - name: Leave the {{ item.db }} cluster
+      ansible.builtin.command:
+        cmd: ovn-appctl -t /var/run/ovn/{{ item.ctl }} cluster/leave {{ item.db }}
+      loop: "{{ _incus_ovn_dbs }}"
+      changed_when: true
+
+    # The departure is committed by the REMAINING servers; until then the leaving one is still
+    # counted. Stopping early would strand it exactly as a plain stop would.
+    - name: Wait until the {{ item.db }} departure is committed
+      ansible.builtin.command:
+        cmd: ovn-appctl -t /var/run/ovn/{{ item.ctl }} cluster/status {{ item.db }}
+      register: _incus_ovn_leave_status
+      until: >-
+        _incus_ovn_leave_status.rc != 0
+        or 'left cluster' in _incus_ovn_leave_status.stdout
+      retries: 30
+      delay: 2
+      changed_when: false
+      failed_when: false
+      loop: "{{ _incus_ovn_dbs }}"
+
+    - name: Stop and disable ovn-central
+      ansible.builtin.systemd_service:
+        name: ovn-central
+        state: stopped
+        enabled: false
+  vars:
+    _incus_ovn_dbs:
+      - { ctl: ovnnb_db.ctl, db: OVN_Northbound }
+      - { ctl: ovnsb_db.ctl, db: OVN_Southbound }
+
 # --- ovn-controller encapsulation (all members) ---
 - name: Ensure ovn-host is enabled and running
   ansible.builtin.systemd_service:

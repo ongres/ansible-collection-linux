@@ -64,6 +64,7 @@ are installed `latest`; with no channel they are `present` and apt owns the vers
 | `incus_cluster_join` | `false` | Join an **existing** cluster instead of bootstrapping a new one (set on every member except the seed; `incus_cluster_enabled` must also be true) |
 | `incus_cluster_join_address` | `""` | `address:port` of an existing cluster member to join; required when joining |
 | `incus_cluster_join_token` | `""` | One-time join token from `incus cluster add <name>`; required when joining (secret) |
+| `incus_cluster_member_roles` | `[]` | This member's user-assignable roles (`database-client`, `event-hub`, `ovn-chassis`), declared exactly: missing ones added, undeclared ones removed. `database-client` keeps the member out of the database — never a voter or stand-by. |
 | `incus_profiles` | `[]` | Flavor profiles applied idempotently — list of `{name, project?, description?, config?, devices?}`. `project` is part of a profile's identity; a profile can only name a network that lives in its own project |
 | `incus_projects` | `[]` | Projects applied idempotently — list of `{name, description?, config?}` (config mirrors `incus project show`) |
 | `incus_ovn_routes_monitor` | `true` | Install a systemd timer that re-checks the declared OVN routes between role runs, repairs a missing one, and publishes node_exporter textfile metrics (`incus_ovn_route_present`, `incus_ovn_route_repairs_total`, `incus_ovn_route_check_success`, `incus_ovn_route_check_timestamp_seconds`). Needs the textfile collector enabled |
@@ -123,7 +124,7 @@ are installed `latest`; with no channel they are `present` and apt owns the vers
 | `incus_ovn_enabled` | `false` | Install OVN/OVS, point Incus at the OVN northbound DB, and (optionally) create OVN networks |
 | `incus_ovn_host_packages` | `["ovn-host", "openvswitch-switch"]` | OVN/OVS packages installed on every member |
 | `incus_ovn_central_packages` | `["ovn-central"]` | Packages installed on OVN central nodes |
-| `incus_ovn_central` | `false` | Is this host an OVN central (RAFT NB/SB DB + northd) node? |
+| `incus_ovn_central` | `false` | Is this host an OVN central (RAFT NB/SB DB + northd) node? OVN RAFT has no non-voting servers, so a host that must never lead the databases is not a central. Turning it off on a host that runs one makes it LEAVE both clusters (waiting for the departure to commit) before ovn-central is stopped and disabled — a plain stop would leave a dead voter behind. |
 | `incus_ovn_local_address` | `""` | This host's address for OVN DB binding + Geneve encapsulation |
 | `incus_ovn_central_addresses` | `[]` | Addresses of all OVN central nodes (first = RAFT bootstrap) |
 | `incus_ovn_db_local_only` | `false` | **Single-central only.** Bind the OVN databases to their unix sockets only (nothing on 6641/6642) |
