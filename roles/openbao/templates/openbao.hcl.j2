@@ -49,7 +49,7 @@ listener "tcp" {
 # OpenBao refuses requests rather than serving them unlogged. The logrotate
 # config uses copytruncate for exactly that reason.
 audit "file" "{{ openbao_audit_device_path }}" {
-  description = "Managed by ongres.linux.openbao"
+  description = "{{ openbao_audit_description }}"
   options {
     file_path = "{{ openbao_audit_path }}"
   }

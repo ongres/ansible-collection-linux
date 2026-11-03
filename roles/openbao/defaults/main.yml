@@ -125,6 +125,14 @@ openbao_audit_enabled: false
 openbao_audit_path: "{{ openbao_data_dir }}/audit.log"
 # The device's path within OpenBao -- what `bao audit list` shows as `file/`.
 openbao_audit_device_path: file
+# The device's description. OpenBao records it in the audit table when the device
+# is first enabled and REFUSES a config that later declares a different one
+# ("modifications to audit devices are not allowed"). It does not fail cleanly:
+# every unseal then loops active<->standby about twice a second, leaking memory
+# until the OOM killer takes the process (and the seal) — measured at ~2h on a
+# 1.8 GiB host. A store whose device predates this variable must set it to what
+# `bao audit list -detailed` shows, never the other way round.
+openbao_audit_description: Managed by ongres.linux.openbao
 openbao_audit_rotate_count: 14
 
 # --- ACL policies ---------------------------------------------------------------
