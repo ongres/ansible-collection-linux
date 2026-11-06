@@ -46,15 +46,20 @@
     # Map "<project>/<name>" -> status ("Pending" until finalized, then "Created") and -> live
     # config. Keyed by project as well as name because two projects may each hold a network of the
     # same name, and collapsing them would let one project's state answer for the other's.
+    #
+    # ROLE-PREFIXED task vars: a host fact of the same name outranks a task's `vars:`, so a bare
+    # `_keys` here was silently replaced by privileged_user's (a list of SSH keys) whenever it ran
+    # earlier in the play — the map then held no network at all, and the creates below ran against
+    # an uplink that already existed ("Network is not in pending state").
     - name: Compute network status and config maps
       ansible.builtin.set_fact:
-        _incus_net_status: "{{ dict(_keys | zip(_nets | map(attribute='status') | list)) }}"
-        _incus_net_config: "{{ dict(_keys | zip(_nets | map(attribute='config', default={}) | list)) }}"
+        _incus_net_status: "{{ dict(_incus_net_keys | zip(_incus_net_list | map(attribute='status') | list)) }}"
+        _incus_net_config: "{{ dict(_incus_net_keys | zip(_incus_net_list | map(attribute='config', default={}) | list)) }}"
       vars:
-        _nets: "{{ _incus_networks.stdout | from_json }}"
-        _keys: >-
-          {{ _nets | map(attribute='project', default='default') | list
-             | zip(_nets | map(attribute='name') | list)
+        _incus_net_list: "{{ _incus_networks.stdout | from_json }}"
+        _incus_net_keys: >-
+          {{ _incus_net_list | map(attribute='project', default='default') | list
+             | zip(_incus_net_list | map(attribute='name') | list)
              | map('join', '/') | list }}
 
     # Every create below is guarded on ABSENCE, so editing incus_ovn_uplink_config or a network's
