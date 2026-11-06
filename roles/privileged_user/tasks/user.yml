@@ -13,16 +13,16 @@
 - name: Resolve the password of {{ _user.name }}
   no_log: true
   ansible.builtin.set_fact:
-    _password: >-
+    _privileged_user_password: >-
       {{ _user.password if (_user.password | default('')) | length > 0
          else (lookup('ansible.builtin.pipe', privileged_user_secret_command ~ ' ' ~ (_user.password_secret | quote), errors='ignore')
                if (_user.password_secret | default('')) | length > 0 else '') }}
-    _sudo: "{{ 'sudo' in (_user.groups | default(['sudo'])) }}"
-    _keys: "{{ [_user.ssh_keys] if _user.ssh_keys | default([]) is string else _user.ssh_keys | default([]) }}"
+    _privileged_user_sudo: "{{ 'sudo' in (_user.groups | default(['sudo'])) }}"
+    _privileged_user_keys: "{{ [_user.ssh_keys] if _user.ssh_keys | default([]) is string else _user.ssh_keys | default([]) }}"
 
 - name: Refuse a password secret that resolved to nothing for {{ _user.name }}
   ansible.builtin.assert:
-    that: _password | length > 0
+    that: _privileged_user_password | length > 0
     fail_msg: "{{ _user.name }}: password_secret {{ _user.password_secret }} is empty or could not be read ({{ privileged_user_secret_command }}): store it first"
     quiet: true
   when: (_user.password_secret | default('')) | length > 0
@@ -46,8 +46,8 @@
     state: present
     # With no password the account is locked on every run, so one that loses the tier that gave it
     # a password also loses the password. A secret is re-applied every run: rotating it is `put`.
-    password: "{{ _password if _password | length > 0 else omit }}"
-    password_lock: "{{ _password | length == 0 }}"
+    password: "{{ _privileged_user_password if _privileged_user_password | length > 0 else omit }}"
+    password_lock: "{{ _privileged_user_password | length == 0 }}"
     update_password: "{{ 'always' if (_user.password_secret | default('')) | length > 0 else 'on_create' }}"
 
 # `append` never takes a group away, so sudo is taken away explicitly: what the list withholds is
@@ -57,7 +57,7 @@
   register: _gpasswd
   changed_when: _gpasswd.rc == 0
   when:
-    - not _sudo
+    - not _privileged_user_sudo
     - _user.name in ((ansible_facts.getent_group | default({})).get('sudo') or ['', '', ''])[2].split(',')
 
 - name: Ensure .ssh directory exists for {{ _user.name }}
@@ -76,10 +76,10 @@
     user: "{{ _user.name }}"
     path: "{{ _user.home | default('/home/' + _user.name) }}/.ssh/authorized_keys"
     manage_dir: false
-    key: "{{ _keys | join('\n') }}"
+    key: "{{ _privileged_user_keys | join('\n') }}"
     exclusive: "{{ privileged_user_exclusive_keys | bool }}"
     state: present
-  when: _keys | length > 0
+  when: _privileged_user_keys | length > 0
 
 - name: Configure sudoers for {{ _user.name }}
   ansible.builtin.template:
@@ -89,10 +89,10 @@
     group: root
     mode: '0440'
     validate: '/usr/sbin/visudo -cf %s'
-  when: _sudo | bool
+  when: _privileged_user_sudo | bool
 
 - name: Remove the sudoers file of {{ _user.name }}, who has no sudo
   ansible.builtin.file:
     path: "/etc/sudoers.d/{{ _user.name }}"
     state: absent
-  when: not (_sudo | bool)
+  when: not (_privileged_user_sudo | bool)
