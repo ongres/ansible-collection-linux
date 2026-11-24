@@ -79,7 +79,7 @@ entities is a mistake worth designing out rather than detecting.
 |---|---|
 | `linstor_nodes` | `[{name, address, type}]` — `type` is `Satellite` (default), `Combined` (controller that also holds replicas), or `Auxiliary` |
 | `linstor_storage_pools` | `[{node, name, provider, source}]` — `provider` defaults to `zfsthin`; `source` is an **existing** zpool or volume group |
-| `linstor_resource_groups` | `[{name, storage_pool, place_count}]` |
+| `linstor_resource_groups` | `[{name, storage_pool, place_count, properties}]` — `properties` is an optional map of LINSTOR property keys to values, set on the group with `resource-group set-property` |
 
 Two things this had to learn the hard way, both measured on a running controller rather than
 inferred, and both the kind of thing a plausible guess gets wrong:
@@ -92,6 +92,24 @@ inferred, and both the kind of thing a plausible guess gets wrong:
 - **Identifiers shorter than three characters are refused**, with an error that says only that the
   name "is invalid" (`ab` rejected, `abc` accepted). The role asserts this up front, because the
   alternative is finding out halfway through a loop with some entities created and some not.
+
+**A group's `properties`** reach every resource in it: its resource definitions inherit them, and
+LINSTOR re-adjusts the running DRBD resources when one changes. That is how a DRBD option gets onto
+volumes another tool creates in the group (Incus's `linstor` driver, for one). Only the declared
+keys are compared, as strings against the group's `props` (so `30` and `"30"` are the same value),
+and only the ones that differ are set: a run that changes nothing sets nothing. A key that is not
+declared is never touched or deleted, since LINSTOR and other tools set properties of their own.
+Check mode sets nothing and names what it would set.
+
+```yaml
+linstor_resource_groups:
+  - name: rackpv
+    storage_pool: rackpv
+    place_count: 3
+    properties:
+      DrbdOptions/Resource/on-no-quorum: suspend-io   # pause writes without quorum, don't fail them
+      DrbdOptions/Net/ping-timeout: 30                # 1/10 s
+```
 
 A storage pool is created **on** a satellite, so a declared node that is `OFFLINE` is **deferred
 and reported** rather than attempted — attempting produces a failure that reads like a

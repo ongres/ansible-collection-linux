@@ -183,3 +183,38 @@
     label: "{{ item.name }} (place-count {{ item.place_count | default(2) }})"
   when: item.name not in _linstor_known_rgs
   changed_when: true
+
+# --- Resource-group properties ---------------------------------------------------------------------
+# `properties` on a declared group is a map of LINSTOR property keys to values, e.g.
+# `DrbdOptions/Resource/on-no-quorum: suspend-io`. Every resource definition in the group inherits
+# them, and LINSTOR re-adjusts the running DRBD resources when one changes — so this is how a DRBD
+# option reaches volumes that Incus (or anything else) creates in the group.
+#
+# ONLY THE DECLARED KEYS, compared as strings against the `props` that `resource-group list`
+# returns for the group: a run that changes nothing sets nothing. A key that is not declared is
+# left as it is, never deleted — properties that LINSTOR or another tool set are not this role's.
+# A group created in this run has no props yet, so all of its declared keys are set.
+- name: Find the resource-group properties that differ from the declared ones
+  ansible.builtin.set_fact:
+    _linstor_rg_props_to_set: >-
+      {%- set live = {} -%}
+      {%- for g in (_linstor_rg_list.stdout | from_json | first | default([], true)) -%}
+      {%-   set _ = live.update({g.name: (g.props | default({}, true))}) -%}
+      {%- endfor -%}
+      {%- set out = [] -%}
+      {%- for g in linstor_resource_groups -%}
+      {%-   for k, v in (g.properties | default({}, true)).items() -%}
+      {%-     if (live.get(g.name, {})).get(k) != (v | string) -%}
+      {%-       set _ = out.append({'group': g.name, 'key': k, 'value': v | string}) -%}
+      {%-     endif -%}
+      {%-   endfor -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Set the resource-group properties that differ
+  ansible.builtin.command:
+    argv: "{{ ['linstor'] + (linstor_client_args | split) + ['resource-group', 'set-property', item.group, item.key, item.value] }}"
+  loop: "{{ _linstor_rg_props_to_set }}"
+  loop_control:
+    label: "{{ item.group }}: {{ item.key }}={{ item.value }}"
+  changed_when: true

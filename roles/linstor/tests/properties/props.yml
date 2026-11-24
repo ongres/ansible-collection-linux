@@ -1,0 +1,10 @@
+---
+# Drives roles/linstor/tasks/entities.yml directly, so what is tested is what ships. `linstor` is a
+# stub on PATH; the groups are passed in with -e as JSON.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.include_role:
+        name: ongres.linux.linstor
+        tasks_from: entities.yml

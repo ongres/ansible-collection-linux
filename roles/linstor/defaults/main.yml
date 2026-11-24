@@ -142,9 +142,11 @@ linstor_client_args: "{{ ('--controllers=' ~ linstor_controller_address) if lins
 # linstor_storage_pools  [{node, name, provider, source}]  provider defaults to zfsthin; `source`
 #                        is the EXISTING zpool or volume group to carve from — LINSTOR makes zvols
 #                        inside it and does not want a disk of its own.
-# linstor_resource_groups [{name, storage_pool, place_count}]  place_count is how many members hold
-#                        a diskful replica. On three nodes, 3 means every member has the data and
-#                        DRBD quorum is 2 of 3; the default of 2 relies on a diskless tiebreaker.
+# linstor_resource_groups [{name, storage_pool, place_count, properties}]  place_count is how many
+#                        members hold a diskful replica. On three nodes, 3 means every member has the
+#                        data and DRBD quorum is 2 of 3; the default of 2 relies on a diskless
+#                        tiebreaker. `properties` (optional) maps LINSTOR property keys to values;
+#                        only the declared keys that differ are set (tasks/entities.yml).
 linstor_nodes: []
 linstor_storage_pools: []
 linstor_resource_groups: []
