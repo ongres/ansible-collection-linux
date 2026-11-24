@@ -1,5 +1,6 @@
 ---
 # Renders the real template, so the suite tests what ships rather than a hand-substituted copy.
+# The tools are stubs in bin/ (fake-*), or names that exist nowhere for the "not installed" case.
 - hosts: localhost
   gather_facts: false
   connection: local
@@ -7,9 +8,16 @@
     incus_ovn_routes_textfile_dir: "{{ out_dir }}"
     incus_fs_check_mounts_file: "{{ mounts }}"
     incus_fs_check_ext4_sysfs: "{{ sysfs }}"
+    incus_fs_check_command_timeout: 2
+    incus_fs_check_full_ratio: 0.9
+    incus_fs_check_full_fstypes: [ext2, ext3, ext4, xfs, btrfs, vfat, f2fs]
+    incus_fs_check_df: fake-df
+    incus_fs_check_zpool: "{{ tool_prefix }}zpool"
+    incus_fs_check_zfs: "{{ tool_prefix }}zfs"
+    incus_fs_check_drbdsetup: "{{ tool_prefix }}drbdsetup"
   tasks:
     - name: Render the filesystem health checker
       ansible.builtin.template:
         src: "../../templates/incus-fs-check.sh.j2"
-        dest: "{{ out_dir }}/incus-fs-check"
+        dest: "{{ out_dir }}/{{ script_name }}"
         mode: "0755"

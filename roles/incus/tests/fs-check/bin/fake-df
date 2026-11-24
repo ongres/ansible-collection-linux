@@ -1,0 +1,10 @@
+#!/bin/bash
+# df stub: `df -P -B1 -- <path>`. Answers from $DF_FIXTURE (lines "<path>\t<used>\t<avail>"), a
+# healthy 1%-used filesystem for any other path, and fails for a path whose used column says FAIL.
+# Every path asked about is logged to $DF_CALLS, so the suite can check the \040 decoding.
+p="${@: -1}"; printf '%s\n' "$p" >> "${DF_CALLS:-/dev/null}"
+line="$(awk -F'\t' -v p="$p" '$1 == p' "${DF_FIXTURE:-/dev/null}" 2>/dev/null | head -1)"
+if [ -n "$line" ]; then used="$(cut -f2 <<< "$line")"; avail="$(cut -f3 <<< "$line")"; else used=1; avail=99; fi
+[ "$used" = FAIL ] && { echo "df: $p: Input/output error" >&2; exit 1; }
+echo "Filesystem 1-blocks Used Available Capacity Mounted on"
+echo "/dev/x $((used + avail)) $used $avail 1% $p"

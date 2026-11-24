@@ -16,11 +16,18 @@ SYSFS="$TMPD/sys"
 PROM="$TMPD/incus_fs.prom"
 pass=0; fail=0
 
-ansible-playbook -i localhost, "$S/render.yml" \
-  -e out_dir="$TMPD" -e mounts="$MOUNTS" -e sysfs="$SYSFS" >"$TMPD/render.log" 2>&1 || {
-    echo "FAILED to render the template:"; cat "$TMPD/render.log"; exit 1; }
+export DF_FIXTURE="$TMPD/df" DF_CALLS="$TMPD/df-calls" ZPOOL_FIXTURE="$TMPD/zpool" ZFS_FIXTURE="$TMPD/zfs" DRBD_FIXTURE="$TMPD/drbd"
+# Two renders: the tools as stubs, and as names that exist nowhere (a host without DRBD or ZFS).
+for r in "incus-fs-check fake-" "incus-fs-check-bare no-such-"; do
+  set -- $r
+  ansible-playbook -i localhost, "$S/render.yml" -e out_dir="$TMPD" -e mounts="$MOUNTS" \
+    -e sysfs="$SYSFS" -e script_name="$1" -e tool_prefix="$2" >"$TMPD/render.log" 2>&1 || {
+      echo "FAILED to render the template:"; cat "$TMPD/render.log"; exit 1; }
+done
 
-reset() { rm -rf "$PROM" "$LOGS" "$SYSFS"; : > "$LOGS"; mkdir -p "$SYSFS"; : > "$MOUNTS"; }
+reset() { rm -rf "$PROM" "$LOGS" "$SYSFS"; : > "$LOGS"; mkdir -p "$SYSFS"; : > "$MOUNTS"
+          : > "$DF_FIXTURE"; : > "$DF_CALLS"; : > "$ZPOOL_FIXTURE"; : > "$ZFS_FIXTURE"; : > "$DRBD_FIXTURE"; }
+df_says() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$DF_FIXTURE"; }   # df_says <path> <used> <avail>
 
 # mount <device> <mountpoint> <fstype> <options> [errors_count]
 mount() {
@@ -124,9 +131,96 @@ check "and says so"                      'grep -q "found no ext4 mount" "$LOGS"'
 echo "== the file is always complete =="
 reset; rm -f "$MOUNTS"
 run
-check "HELP survives a failed run"       '[ "$(grep -c "^# HELP incus_fs" "$PROM")" = 5 ]'
-check "so does TYPE"                     '[ "$(grep -c "^# TYPE incus_fs" "$PROM")" = 5 ]'
+check "HELP survives a failed run"       '[ "$(grep -c "^# HELP incus_fs" "$PROM")" = 7 ]'
+check "so does TYPE"                     '[ "$(grep -c "^# TYPE incus_fs" "$PROM")" = 7 ]'
 check "and it exits 0 regardless"        'reset; rm -f "$MOUNTS"; run; [ $? -eq 0 ]'
+
+full() { grep "^incus_fs_full{" "$PROM" | grep -F "$1"; }
+
+echo "== how full: block filesystems, measured with df =="
+reset
+mount /dev/nvme0n1p2 / ext4 rw 0
+mount /dev/nvme0n1p4 /var ext4 rw 0
+mount /dev/nvme0n1p1 /boot/efi vfat rw
+mount /dev/drbd1002 /var/lib/incus/storage-pools/rackpv/custom/capn_prometheus ext4 rw 0
+mount zp0/home /home zfs rw
+df_says / 95 5; df_says /var 89 11; df_says /boot/efi 92 8
+df_says /var/lib/incus/storage-pools/rackpv/custom/capn_prometheus 90 10
+run
+check "95% is published, as the used fraction" 'full "mountpoint=\"/\",fstype=\"ext4\"} 0.9500" >/dev/null'
+check "89% is not"                             '! full "mountpoint=\"/var\"" >/dev/null'
+check "vfat (the EFI partition) is judged too" 'full "mountpoint=\"/boot/efi\",fstype=\"vfat\"} 0.9200" >/dev/null'
+check "exactly at the line counts"             'full "capn_prometheus\",fstype=\"ext4\"} 0.9000" >/dev/null'
+check "a ZFS mount is not df-ed"               '! grep -qx /home "$DF_CALLS"'
+check "and counted"                            'metric "incus_fs_full_count 3" >/dev/null'
+check "the check still succeeds"               'metric "incus_fs_check_success 1" >/dev/null'
+
+echo "== df is asked about the real path =="
+reset
+mount /dev/nvme0n1p2 / ext4 rw 0
+printf '%s\n' '/dev/sdc1 /mnt/with\040space ext4 rw 0 0' >> "$MOUNTS"
+run
+check "\\040 is decoded before df"            'grep -qx "/mnt/with space" "$DF_CALLS"'
+
+echo "== a df that fails is a failed check, not an all-clear =="
+reset
+mount /dev/nvme0n1p2 / ext4 rw 0
+df_says / FAIL 0
+run
+check "it refuses to claim success"            'metric "incus_fs_check_success 0" >/dev/null'
+check "naming the mount"                       'grep -q "df failed on /" "$LOGS"'
+
+echo "== ZFS: every pool, and datasets against their quota =="
+reset
+mount /dev/nvme0n1p2 / ext4 rw 0
+printf 'zp0\t1000\t930\nbackup\t1000\t500\n' > "$ZPOOL_FIXTURE"
+# name used referenced quota refquota mountpoint
+printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+  zp0/incus/custom/capn_ci-images 960 100 1000 0 /var/lib/incus/storage-pools/default/custom/capn_ci-images \
+  zp0/incus/containers/capn_node 100 910 0 1000 /var/lib/incus/storage-pools/default/containers/capn_node \
+  zp0/home 900000 900000 0 0 /home \
+  zp0/incus/custom/capn_roomy 100 100 1000 1000 none > "$ZFS_FIXTURE"
+run
+check "both pools are published"               'metric "incus_zpool_used_ratio{pool=\"zp0\"} 0.9300" >/dev/null && metric "incus_zpool_used_ratio{pool=\"backup\"} 0.5000" >/dev/null'
+check "a dataset near its quota is full"       'full "device=\"zp0/incus/custom/capn_ci-images\"" | grep -q "fstype=\"zfs\"} 0.9600"'
+check "a dataset near its refquota is full"    'full "device=\"zp0/incus/containers/capn_node\"" | grep -q "} 0.9100"'
+check "a dataset with no quota is not judged"  '! full "zp0/home" >/dev/null'
+check "a roomy one has no series"              '! full "capn_roomy" >/dev/null'
+check "counted with the block filesystems"     'metric "incus_fs_full_count 2" >/dev/null'
+
+echo "== DRBD: suspended I/O =="
+reset
+mount /dev/nvme0n1p2 / ext4 rw 0
+cat > "$DRBD_FIXTURE" <<'JSON'
+[{"name": "incus-volume-98ec", "role": "Primary", "suspended": true, "suspended-user": false,
+  "suspended-no-data": false, "suspended-fencing": false, "suspended-quorum": true},
+ {"name": "linstor_db", "role": "Secondary", "suspended": false, "suspended-user": false,
+  "suspended-no-data": false, "suspended-fencing": false, "suspended-quorum": false}]
+JSON
+run
+check "a suspended resource is published, with why" 'metric "drbd_resource_suspended{resource=\"incus-volume-98ec\",reason=\"quorum\"} 1" >/dev/null'
+check "a running one is not"                   '! grep -q "^drbd_resource_suspended{resource=\"linstor_db\"" "$PROM"'
+check "and they are counted"                   'metric "drbd_resources_suspended 1" >/dev/null'
+check "nothing suspended is a 0, not silence"  'reset; mount /dev/x / ext4 rw 0; echo "[]" > "$DRBD_FIXTURE"; run;
+                                                metric "drbd_resources_suspended 0" >/dev/null && ! grep -q "^drbd_resource_suspended{" "$PROM"'
+
+echo "== a tool that fails, or hangs, is a failed check =="
+reset; mount /dev/x / ext4 rw 0; echo FAIL > "$DRBD_FIXTURE"; run
+check "drbdsetup failing"                      'metric "incus_fs_check_success 0" >/dev/null && grep -q "drbdsetup status failed" "$LOGS"'
+reset; mount /dev/x / ext4 rw 0; echo "not json" > "$DRBD_FIXTURE"; run
+check "drbdsetup output that is not JSON"      'metric "incus_fs_check_success 0" >/dev/null && grep -q "could not parse" "$LOGS"'
+reset; mount /dev/x / ext4 rw 0; echo FAIL > "$ZPOOL_FIXTURE"; run
+check "zpool failing"                          'metric "incus_fs_check_success 0" >/dev/null'
+reset; mount /dev/x / ext4 rw 0; echo HANG > "$ZPOOL_FIXTURE"
+started=$(date +%s); run; took=$(( $(date +%s) - started ))
+check "a hanging zpool is cut off by the timeout" '[ "$took" -lt 10 ] && metric "incus_fs_check_success 0" >/dev/null'
+
+echo "== a host without DRBD or ZFS =="
+reset
+mount /dev/nvme0n1p2 / ext4 rw 0
+"$TMPD/incus-fs-check-bare"
+check "absent tools are skipped, not failed"   'metric "incus_fs_check_success 1" >/dev/null'
+check "and publish nothing"                    '! grep -qE "^(incus_zpool_used_ratio|drbd_resource)" "$PROM"'
 
 echo; echo "== $pass passed, $fail failed =="
 [ $fail -eq 0 ]

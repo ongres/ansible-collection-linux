@@ -23,6 +23,25 @@
 # remote-write budget. incus_fs_unhealthy_mounts is the scalar, so a dashboard or an alert does not
 # depend on which mounts happen to exist.
 #
+# SINCE 2026-11-24 IT ALSO PUBLISHES, from the same root-run timer:
+#
+#   drbd_resource_suspended   a DRBD resource whose I/O is suspended (`drbdsetup status --json`),
+#                             with the reason(s): `quorum` is a primary waiting for its peers
+#                             (on-no-quorum suspend-io), which used to be an ext4 abort. A hang is
+#                             quieter than a read-only filesystem, so it needs its own series.
+#   incus_fs_full             a filesystem at or above {{ incus_fs_check_full_ratio }} full: every
+#                             mount of a block filesystem ({{ incus_fs_check_full_fstypes | join(', ') }}),
+#                             measured with df AS ROOT — node_exporter runs unprivileged and gets
+#                             "permission denied" on every Incus custom volume, so it cannot see
+#                             them — and every ZFS dataset with a quota or refquota, against it;
+#   incus_zpool_used_ratio    allocated / size of every ZFS pool, ALWAYS (one series per pool): a
+#                             dataset without a quota only reflects the pool's free space, so the
+#                             pool is what fills up.
+#
+# The per-filesystem series follow the rule above — only those over the line exist — so neither
+# depends on how many instances or volumes a host carries. A tool that is not installed (no DRBD,
+# no ZFS on this host) is skipped; one that is installed and fails is a failed check.
+#
 # ALWAYS EXITS 0; failure is incus_fs_check_success 0, and a dead checker shows up as
 # incus_fs_check_timestamp_seconds going stale.
 set -uo pipefail
@@ -30,6 +49,12 @@ set -uo pipefail
 OUT='{{ incus_ovn_routes_textfile_dir }}/incus_fs.prom'
 MOUNTS='{{ incus_fs_check_mounts_file }}'
 SYSFS='{{ incus_fs_check_ext4_sysfs }}'
+FULL='{{ incus_fs_check_full_ratio }}'
+FULL_FSTYPES=' {{ incus_fs_check_full_fstypes | join(' ') }} '
+DF='{{ incus_fs_check_df }}'
+DRBDSETUP='{{ incus_fs_check_drbdsetup }}'
+ZPOOL='{{ incus_fs_check_zpool }}'
+ZFS='{{ incus_fs_check_zfs }}'
 TMP="$(mktemp)"; trap 'rm -f "$TMP"' EXIT
 
 emit() { printf '%s\n' "$*" >> "$TMP"; }
@@ -44,6 +69,16 @@ emit '# HELP incus_fs_unhealthy_mounts Number of ext4 mounts with an incus_fs_un
 emit '# TYPE incus_fs_unhealthy_mounts gauge'
 emit '# HELP incus_fs_mounts_checked Number of ext4 mounts the last check looked at.'
 emit '# TYPE incus_fs_mounts_checked gauge'
+emit '# HELP incus_fs_full Used fraction of a filesystem at or above the threshold: a block-filesystem mount (df, as root) or a ZFS dataset against its quota/refquota. Only those over the line exist.'
+emit '# TYPE incus_fs_full gauge'
+emit '# HELP incus_fs_full_count Number of filesystems with an incus_fs_full series.'
+emit '# TYPE incus_fs_full_count gauge'
+emit '# HELP incus_zpool_used_ratio Allocated over size of a ZFS pool.'
+emit '# TYPE incus_zpool_used_ratio gauge'
+emit '# HELP drbd_resource_suspended A DRBD resource whose I/O is suspended, with the reason(s); only suspended resources exist.'
+emit '# TYPE drbd_resource_suspended gauge'
+emit '# HELP drbd_resources_suspended Number of suspended DRBD resources on this host.'
+emit '# TYPE drbd_resources_suspended gauge'
 emit '# HELP incus_fs_check_success Whether the last check ran to completion (1) or could not read what it needed (0).'
 emit '# TYPE incus_fs_check_success gauge'
 emit '# HELP incus_fs_check_timestamp_seconds Unix time of the last completed check; alert if this goes stale.'
@@ -52,6 +87,7 @@ emit '# TYPE incus_fs_check_timestamp_seconds gauge'
 finish() {
   emit "incus_fs_unhealthy_mounts $unhealthy"
   emit "incus_fs_mounts_checked $checked"
+  emit "incus_fs_full_count $full"
   emit "incus_fs_check_success $1"
   emit "incus_fs_check_timestamp_seconds $(date +%s)"
   mv "$TMP" "$OUT"; chmod 0644 "$OUT"
@@ -60,6 +96,19 @@ finish() {
 
 unhealthy=0
 checked=0
+full=0
+ok=1
+
+# over <used> <total>: prints the used fraction when it is at or above the threshold, else nothing.
+over() { awk -v u="$1" -v t="$2" -v f="$FULL" 'BEGIN { if (t > 0 && u / t >= f) printf "%.4f", u / t }'; }
+
+# The tools of the other checks: absent is fine (not every host has DRBD or ZFS), failing is not.
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# BOUNDED, because what this watches is exactly what can hang: a statfs on a stuck mount, a zpool
+# whose transaction groups do not commit (yang, 2026-09). A check that hangs publishes nothing and
+# only goes stale; one that times out says so with incus_fs_check_success 0.
+T='{{ incus_fs_check_command_timeout }}'
 
 if ! table="$(cat "$MOUNTS" 2>/dev/null)"; then
   # Publishing 0 unhealthy here would read as "all clear" from a check that saw nothing.
@@ -87,10 +136,79 @@ while read -r dev mnt fstype opts _; do
   emit "incus_fs_unhealthy{device=\"$(label "$dev")\",mountpoint=\"$(label "$mnt")\",reason=\"$reason\"} 1"
 done <<< "$table"
 
+# --- Block filesystems: how full, measured as root -------------------------------------------------
+while read -r dev mnt fstype _; do
+  case "$FULL_FSTYPES" in *" $fstype "*) ;; *) continue ;; esac
+  # /proc/mounts writes a space as \040; df wants the path itself.
+  path="$(printf '%b' "$mnt")"
+  if ! sizes="$(timeout "$T" "$DF" -P -B1 -- "$path" 2>/dev/null | awk 'NR == 2 { print $3, $3 + $4 }')" || [ -z "$sizes" ]; then
+    logger -t incus-fs-check "df failed on $path"; ok=0; continue
+  fi
+  ratio="$(over $sizes)"
+  [ -n "$ratio" ] || continue
+  full=$((full + 1))
+  emit "incus_fs_full{device=\"$(label "$dev")\",mountpoint=\"$(label "$mnt")\",fstype=\"$fstype\"} $ratio"
+done <<< "$table"
+
+# --- ZFS: pools always, datasets against their quota -----------------------------------------------
+if have "$ZPOOL"; then
+  if pools="$(timeout "$T" "$ZPOOL" list -Hp -o name,size,allocated 2>/dev/null)"; then
+    while IFS=$'\t' read -r pool size alloc; do
+      [ -n "$pool" ] || continue
+      emit "incus_zpool_used_ratio{pool=\"$(label "$pool")\"} $(awk -v a="$alloc" -v s="$size" 'BEGIN { printf "%.4f", (s > 0 ? a / s : 0) }')"
+    done <<< "$pools"
+  else
+    logger -t incus-fs-check "$ZPOOL list failed"; ok=0
+  fi
+fi
+if have "$ZFS"; then
+  # -p: exact bytes; a quota of 0 is "none". `used` counts snapshots and children against `quota`;
+  # `referenced` is what `refquota` limits. Whichever is closer to its limit is the one that bites.
+  if datasets="$(timeout "$T" "$ZFS" list -Hp -t filesystem -o name,used,referenced,quota,refquota,mountpoint 2>/dev/null)"; then
+    while IFS=$'\t' read -r name used refer quota refquota mountpoint; do
+      [ -n "$name" ] || continue
+      r1=""; r2=""
+      [ "${quota:-0}" -gt 0 ] 2>/dev/null && r1="$(over "$used" "$quota")"
+      [ "${refquota:-0}" -gt 0 ] 2>/dev/null && r2="$(over "$refer" "$refquota")"
+      ratio="$(printf '%s\n%s\n' "$r1" "$r2" | sort -rn | head -1)"
+      [ -n "$ratio" ] || continue
+      full=$((full + 1))
+      emit "incus_fs_full{device=\"$(label "$name")\",mountpoint=\"$(label "$mountpoint")\",fstype=\"zfs\"} $ratio"
+    done <<< "$datasets"
+  else
+    logger -t incus-fs-check "$ZFS list failed"; ok=0
+  fi
+fi
+
+# --- DRBD: suspended I/O ---------------------------------------------------------------------------
+if have "$DRBDSETUP"; then
+  if status="$(timeout "$T" "$DRBDSETUP" status --json 2>/dev/null)"; then
+    if ! suspended="$(python3 -c '
+import json, sys
+for r in json.load(sys.stdin):
+    if r.get("suspended"):
+        why = [k[len("suspended-"):] for k in sorted(r) if k.startswith("suspended-") and r[k]]
+        print(r["name"], ",".join(why) or "unknown")
+' <<< "$status" 2>/dev/null)"; then
+      logger -t incus-fs-check "could not parse $DRBDSETUP status --json"; ok=0
+    else
+      n=0
+      while read -r res why; do
+        [ -n "$res" ] || continue
+        n=$((n + 1))
+        emit "drbd_resource_suspended{resource=\"$(label "$res")\",reason=\"$(label "$why")\"} 1"
+      done <<< "$suspended"
+      emit "drbd_resources_suspended $n"
+    fi
+  else
+    logger -t incus-fs-check "$DRBDSETUP status failed"; ok=0
+  fi
+fi
+
 if [ "$checked" -eq 0 ]; then
   # Every host this runs on has an ext4 root. None at all means the table was not what it should be.
   logger -t incus-fs-check "found no ext4 mount in $MOUNTS; is it the right table?"
   finish 0
 fi
 
-finish 1
+finish "$ok"

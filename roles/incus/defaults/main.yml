@@ -444,6 +444,22 @@ incus_fs_check_interval: 1min
 # Variables so the offline tests can point them at fixtures rather than the running kernel.
 incus_fs_check_mounts_file: /proc/self/mounts
 incus_fs_check_ext4_sysfs: /sys/fs/ext4
+#
+# THE SAME TIMER ALSO PUBLISHES (2026-11-24), see the template's header:
+#   incus_fs_full{device,mountpoint,fstype}  a filesystem at or above incus_fs_check_full_ratio —
+#       a mount of one of incus_fs_check_full_fstypes (df, as root: node_exporter is refused the
+#       Incus custom volumes), or a ZFS dataset against its quota/refquota. Only those over exist.
+#   incus_zpool_used_ratio{pool}             every ZFS pool, always.
+#   drbd_resource_suspended{resource,reason} a DRBD resource whose I/O is suspended.
+# Absent tools are skipped; a tool that fails or outlives incus_fs_check_command_timeout (seconds)
+# makes the run report incus_fs_check_success 0.
+incus_fs_check_full_ratio: 0.9
+incus_fs_check_full_fstypes: [ext2, ext3, ext4, xfs, btrfs, vfat, f2fs]
+incus_fs_check_command_timeout: 20
+incus_fs_check_df: df
+incus_fs_check_zpool: zpool
+incus_fs_check_zfs: zfs
+incus_fs_check_drbdsetup: drbdsetup
 
 # Resource-aware instance placement via a Starlark scriptlet (cluster scheduler).
 # Only meaningful in a cluster, but harmless to set on a single member.

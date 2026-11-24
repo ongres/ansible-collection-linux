@@ -1,0 +1,5 @@
+#!/bin/bash
+# drbdsetup stub: `drbdsetup status --json` from $DRBD_FIXTURE; FAIL in it makes it fail.
+f="${DRBD_FIXTURE:-/dev/null}"
+grep -qx FAIL "$f" 2>/dev/null && exit 10
+if [ -s "$f" ]; then cat "$f"; else echo '[]'; fi
