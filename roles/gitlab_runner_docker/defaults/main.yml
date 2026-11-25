@@ -49,8 +49,24 @@ gitlab_runner_docker_name: "{{ inventory_hostname }}-docker-{{ gitlab_runner_doc
 # Empty skips the check. Set it to the id shown in GitLab's runner list; if a runner is ever
 # deleted and re-created, this is the value to update.
 gitlab_runner_docker_expected_id: ""
+# Jobs THIS runner takes at once, inside the host-wide `concurrent` below. 0 is no cap of its own.
+gitlab_runner_docker_limit: 0
 
-# HOW MANY JOBS AT ONCE, and the number that needs the most thought on a shared host. These jobs
+# MORE RUNNERS ON THE SAME SERVICE, each its own [[runners]] entry: typically a token from another
+# GitLab instance, since a `glrt-` token is valid only where it was minted. Each item takes
+# `token` (required), `url`, `name`, `expected_id` and `limit`, defaulting to the scalar settings
+# above; the docker settings below (dirs, volumes, environment, image) are shared by all of them.
+# `concurrent` stays the HOST's total across every runner, so give an extra runner a `limit` when
+# it must not crowd out the first.
+gitlab_runner_docker_extra_runners: []
+# What the template and the checks iterate: the runner the scalar settings describe, then the extras.
+gitlab_runner_docker_runners: >-
+  {{ [{'name': gitlab_runner_docker_name, 'url': gitlab_runner_docker_gitlab_url,
+       'token': gitlab_runner_docker_token, 'expected_id': gitlab_runner_docker_expected_id,
+       'limit': gitlab_runner_docker_limit}]
+     + gitlab_runner_docker_extra_runners }}
+
+# HOW MANY JOBS AT ONCE — for the whole HOST, across every runner above — and the number that needs the most thought on a shared host. These jobs
 # are plain host processes: they are NOT bounded by the Kubernetes scheduler, and NOT admitted by
 # the Incus placement scriptlet, so nothing stops them competing with the node instances of a
 # cluster on the same machine for memory. Keep it low where the host also runs a cluster.

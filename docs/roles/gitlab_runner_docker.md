@@ -23,7 +23,9 @@ repository, so the version is pinned and checksummed in defaults rather than tra
 | `gitlab_runner_docker_token` | `""` | **Required.** A `glrt-…` runner authentication token, minted in the GitLab UI |
 | `gitlab_runner_docker_name` | `<host>-docker-<arch>` | The runner's description |
 | `gitlab_runner_docker_expected_id` | `""` | The runner id this token must identify. Empty skips the check — see below |
-| `gitlab_runner_docker_concurrent` | `2` | Jobs this runner takes at once |
+| `gitlab_runner_docker_limit` | `0` | Jobs this runner takes at once, inside `concurrent`; `0` is no cap of its own |
+| `gitlab_runner_docker_extra_runners` | `[]` | More `[[runners]]` on the same service — see below |
+| `gitlab_runner_docker_concurrent` | `2` | Jobs the HOST takes at once, across every runner |
 | `gitlab_runner_docker_builds_dir` / `_cache_dir` | `/var/lib/gitlab-runner/{builds,cache}` | Where jobs build and cache |
 | `gitlab_runner_docker_state_dirs` | `[]` | Directories created before the service starts — anything bind-mounted must exist, or the daemon creates it root-owned |
 | `gitlab_runner_docker_default_image` | `docker:20.10.12` | Image for jobs that name none |
@@ -75,3 +77,23 @@ configuration is what this role says it is and a re-run reports no change.
     gitlab_runner_docker_state_dirs: [/var/lib/stackgres]
     gitlab_runner_docker_volumes: ["/tmp:/tmp"]
 ```
+
+
+## More than one runner on a host
+
+A host runs **one** gitlab-runner service, but its `config.toml` can carry several `[[runners]]`:
+the one the scalar variables describe, then each item of `gitlab_runner_docker_extra_runners`. The
+usual reason is a second GitLab instance — a `glrt-` token is valid only where it was minted:
+
+```yaml
+gitlab_runner_docker_extra_runners:
+  - name: eros-builder-arm64
+    url: https://gitlab.example.com/
+    token: "{{ lookup('pipe', 'secret get example/gitlab-runner-token-arm64-docker') }}"
+    expected_id: 1234          # optional, checked like gitlab_runner_docker_expected_id
+    limit: 1                   # optional; 0 / absent = no cap of its own
+```
+
+The docker settings (dirs, volumes, environment, image, privileged, the socket) are shared by every
+runner. `gitlab_runner_docker_concurrent` stays the **host's** total, so a runner that must not
+crowd out the others needs a `limit`.

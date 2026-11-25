@@ -11,12 +11,15 @@ shutdown_timeout = 0
 [session_server]
   session_timeout = {{ gitlab_runner_docker_session_timeout }}
 
+{% for _r in gitlab_runner_docker_runners %}
 [[runners]]
-  name = "{{ gitlab_runner_docker_name }}"
-  url = "{{ gitlab_runner_docker_gitlab_url }}"
+  name = "{{ _r.name | default(gitlab_runner_docker_name) }}"
+  url = "{{ _r.url | default(gitlab_runner_docker_gitlab_url) }}"
   # A `glrt-` AUTHENTICATION token. It identifies exactly one runner, whose tags — and therefore
   # which jobs arrive here — live in GitLab, not in this file.
-  token = "{{ gitlab_runner_docker_token }}"
+  token = "{{ _r.token }}"
+  # This runner's share of the host-wide `concurrent`; 0 is no cap of its own.
+  limit = {{ _r.limit | default(0) | int }}
   executor = "docker"
   output_limit = {{ gitlab_runner_docker_output_limit }}
   builds_dir = "{{ gitlab_runner_docker_builds_dir }}"
@@ -51,3 +54,4 @@ shutdown_timeout = 0
     # daemon resolving it is the host's — a directory that exists only inside the job container
     # silently becomes an empty one.
     volumes = [{{ _mounts | unique | map('to_json') | join(', ') }}]
+{% endfor %}
