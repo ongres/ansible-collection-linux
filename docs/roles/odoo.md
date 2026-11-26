@@ -33,6 +33,10 @@ odoo_config_extra:
   workers: "4"
 ```
 
+| `odoo_wkhtmltopdf_patched` | `true` | Replace the distribution wkhtmltopdf with the patched build |
+| `odoo_wkhtmltopdf_version` | `0.12.6.1-3` | Released version of the patched build |
+| `odoo_wkhtmltopdf_builds` | *(jammy, noble)* | Distribution release to published build, with checksum |
+
 ## Third-party addons (OCA)
 
 The [Odoo Community Association (OCA)](https://odoo-community.org/) publishes its modules as pip wheels named `odoo-addon-*`, which install into the addons namespace of the nightly package — no `addons_path` changes needed. List them in `odoo_pip_packages` and the role installs them and restarts Odoo when they change:
@@ -62,3 +66,28 @@ odoo_init_modules:
 The role makes **no assumption about the PostgreSQL powering the database** — local or external, managed by Ansible or not. Only the `odoo_db_*` connection credentials are used, with two inherent requirements: the database user must be allowed to connect to the `postgres` maintenance database (for the existence check), and needs the `CREATEDB` privilege (Odoo itself creates the database). Initialization runs once; existing databases are never touched.
 
 > **Prerequisite:** Odoo requires a PostgreSQL database. Any reachable instance works — the `postgresql_pgdg` role from this collection is one option, not a requirement.
+
+
+## PDF reports need a patched wkhtmltopdf, not the packaged one
+
+Odoo renders PDFs with [wkhtmltopdf](https://wkhtmltopdf.org/), and needs the build linked against the Qt fork that project patches. Every distribution ships a build against the *system* Qt instead, because the fork is not something a distribution will carry.
+
+The difference is not a crash. An unpatched build still produces a PDF — it simply cannot draw the page header and footer, and rasterises the text rather than embedding it. The output looks plausible, so the fault usually surfaces months later as "why do our invoices have no letterhead, and why is the text not selectable?"
+
+The role therefore removes the distribution package and installs the released build through [`deb_url`](deb_url.md), then asserts on what the binary actually reports:
+
+```
+$ wkhtmltopdf --version
+wkhtmltopdf 0.12.6.1 (with patched qt)
+```
+
+Checking the version string rather than the package name is deliberate: the property that matters belongs to the binary, and a correct package name proves nothing about how it was linked.
+
+Both builds can coexist — the vendor package installs to `/usr/local/bin`, the distribution one to `/usr/bin` — which is the reason for removing the latter rather than relying on `PATH` order. Odoo does not depend on it, so nothing else is removed with it.
+
+
+### The project is archived, so the build may be older than the host
+
+wkhtmltopdf was archived in 2023 and its final release publishes nothing newer than `jammy`. That build nevertheless installs on later Ubuntu: of its dependencies renamed by the 64-bit `time_t` transition, `libssl3t64` and `libpng16-16t64` declare `Provides` for the old names, and `libjpeg-turbo8` kept its own.
+
+`odoo_wkhtmltopdf_builds` maps a distribution release to the published build to use. A release that is not in the map **fails the run** rather than leaving the unpatched package installed — a loud stop is better than silently wrong invoices. To add one, pick the closest published build, confirm its dependencies resolve on that release, and record its `sha256`.

@@ -3,12 +3,15 @@
   ansible.builtin.apt:
     name:
       - odoo
-      - wkhtmltopdf
       - acl
       - "postgresql-client-{{ odoo_postgresql_version }}"
     state: present
   environment:
     DEBIAN_FRONTEND: noninteractive
+
+- name: Install a wkhtmltopdf that can render Odoo's reports
+  ansible.builtin.include_tasks: wkhtmltopdf.yml
+  when: odoo_wkhtmltopdf_patched | bool
 
 - name: Install python3-pip
   ansible.builtin.apt:

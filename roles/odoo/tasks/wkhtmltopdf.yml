@@ -1,0 +1,61 @@
+---
+# A release with no mapped build stops the run. The alternative is
+# worse than failing: the unpatched package stays, Odoo keeps producing
+# reports, and nobody notices the missing headers for months
+- name: Check that a patched build is published for this release
+  ansible.builtin.assert:
+    that: _odoo_wkhtmltopdf_build | length > 0
+    fail_msg: >-
+      No patched wkhtmltopdf build is mapped for
+      '{{ ansible_facts.distribution_release }}'. The project was
+      archived in 2023 and publishes nothing newer than jammy, so pick
+      the closest published build, confirm its dependencies resolve on
+      this release, and add it to odoo_wkhtmltopdf_builds with its
+      sha256.
+
+# Both can coexist — the vendor package installs to /usr/local/bin and
+# the distribution one to /usr/bin — which is exactly the problem: the
+# unpatched binary stays one PATH change away from being picked up
+# again, and produces wrong output rather than an error. Odoo does not
+# depend on it, so removing it takes nothing else with it
+- name: Remove the unpatched distribution wkhtmltopdf
+  ansible.builtin.apt:
+    name: wkhtmltopdf
+    state: absent
+    purge: true
+  notify: Restart odoo
+
+- name: Install the patched wkhtmltopdf
+  ansible.builtin.include_role:
+    name: deb_url
+  vars:
+    deb_url_packages:
+      - name: wkhtmltox
+        version: "{{ odoo_wkhtmltopdf_version }}"
+        url: >-
+          https://github.com/wkhtmltopdf/packaging/releases/download/{{
+          odoo_wkhtmltopdf_version }}/wkhtmltox_{{ odoo_wkhtmltopdf_version
+          }}.{{ _odoo_wkhtmltopdf_build.asset }}_{{ _odoo_wkhtmltopdf_arch
+          }}.deb
+        checksum: "sha256:{{ _odoo_wkhtmltopdf_build.sha256 }}"
+
+# Self-checking: the whole point of the exercise is a property of the
+# binary, not of the package name, so assert on what it reports
+- name: Read the installed wkhtmltopdf build
+  ansible.builtin.command:
+    cmd: wkhtmltopdf --version
+  register: _odoo_wkhtmltopdf_installed
+  changed_when: false
+  failed_when: false
+
+- name: Check that the installed build is the patched one
+  ansible.builtin.assert:
+    that:
+      - _odoo_wkhtmltopdf_installed.rc == 0
+      - "'with patched qt' in (_odoo_wkhtmltopdf_installed.stdout | lower)"
+    fail_msg: >-
+      wkhtmltopdf reports
+      '{{ _odoo_wkhtmltopdf_installed.stdout | default("(not runnable)") | trim }}'.
+      Without a patched Qt, Odoo renders reports with no page header or
+      footer and with the text rasterised.
+    success_msg: "{{ _odoo_wkhtmltopdf_installed.stdout | trim }}"
