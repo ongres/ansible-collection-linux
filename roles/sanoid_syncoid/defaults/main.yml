@@ -47,3 +47,15 @@ sanoid_syncoid_ssh_options:
   - BatchMode=yes
   - StrictHostKeyChecking=accept-new
   - ConnectTimeout=10
+
+
+# Packages installed on every sanoid/syncoid host. lz4 is here because
+# syncoid compresses the replication stream with an external binary and
+# needs it present on BOTH ends: with it missing on either side syncoid
+# prints "WARN: lz4 not available on target - sync will continue
+# without compression" and transfers uncompressed, which is easy to
+# miss in a long run. lz4 is the cheapest useful choice — fast enough
+# not to become the bottleneck on a LAN, unlike xz or gzip
+sanoid_syncoid_packages:
+  - sanoid
+  - lz4

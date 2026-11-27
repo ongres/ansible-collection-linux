@@ -39,3 +39,16 @@ sanoid_syncoid_push_commands:
     recv_options: "u"
     interval: "*:0/15"
 ```
+
+
+## The stream compressor must exist on both ends
+
+syncoid compresses the replication stream with an external binary, named by `--compress`. It has to be installed on the **source and the target**: if either lacks it, syncoid prints
+
+```
+WARN: lz4 not available on target ... - sync will continue without compression.
+```
+
+and transfers uncompressed. That is a warning, not an error, so a long replication quietly runs slower than intended and nobody notices.
+
+The role therefore installs `lz4` alongside `sanoid` on every host it touches, through `sanoid_syncoid_packages`. lz4 is the cheapest useful choice: fast enough that it does not become the bottleneck on a LAN, where gzip or xz would. Override the list to use a different compressor, and remember to do it on both sides of every pair.
