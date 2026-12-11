@@ -15,7 +15,7 @@
   ansible.builtin.set_fact:
     _privileged_user_password: >-
       {{ _user.password if (_user.password | default('')) | length > 0
-         else (lookup('ansible.builtin.pipe', privileged_user_secret_command ~ ' ' ~ (_user.password_secret | quote), errors='ignore')
+         else (lookup('ansible.builtin.pipe', privileged_user_secret_command ~ ' ' ~ (_user.password_secret | quote), errors='ignore') | default('', true)
                if (_user.password_secret | default('')) | length > 0 else '') }}
     _privileged_user_sudo: "{{ 'sudo' in (_user.groups | default(['sudo'])) }}"
     _privileged_user_keys: "{{ [_user.ssh_keys] if _user.ssh_keys | default([]) is string else _user.ssh_keys | default([]) }}"
