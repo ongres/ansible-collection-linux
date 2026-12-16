@@ -81,16 +81,12 @@
     label: "{{ item.name }}"
 
 - name: Normalise the detail responses
+  # A real list from a filter, not a template that prints one: ansible-core 2.19+ no longer turns
+  # that text back into a list, and every later task then reads its items as characters.
   ansible.builtin.set_fact:
-    _unifi_fetched: "{{ _normalised }}"
+    _unifi_fetched: "{{ _unifi_detail.results | community.general.json_query(_normalise) }}"
   vars:
-    _normalised: >-
-      {%- set out = [] -%}
-      {%- for r in _unifi_detail.results -%}
-      {%- set n = r.json -%}
-      {%- set rng = n.get('ipv4Configuration', {}).get('dhcpConfiguration', {}).get('ipAddressRange', {}) -%}
-      {{- out.append({'name': n.name,
-                      'start': rng.get('start', ''),
-                      'stop': rng.get('stop', '')}) or '' -}}
-      {%- endfor -%}
-      {{ out }}
+    _normalise: >-
+      [].json.{name: name,
+               start: not_null(ipv4Configuration.dhcpConfiguration.ipAddressRange.start, ''),
+               stop: not_null(ipv4Configuration.dhcpConfiguration.ipAddressRange.stop, '')}
