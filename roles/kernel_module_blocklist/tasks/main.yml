@@ -1,0 +1,56 @@
+---
+- name: Write the module blocklist
+  block:
+    - name: Make the appliance root filesystem writable
+      ansible.builtin.command: rw
+      changed_when: false
+      when: kernel_module_blocklist_pikvm | bool
+
+    - name: Write the modprobe configuration
+      ansible.builtin.copy:
+        dest: "{{ kernel_module_blocklist_path }}"
+        mode: "0644"
+        content: |
+          # Managed by Ansible (ongres.linux.kernel_module_blocklist)
+          {% for m in kernel_module_blocklist %}
+          install {{ m }} /bin/false
+          blacklist {{ m }}
+          {% endfor %}
+      when: kernel_module_blocklist | length > 0
+
+    - name: Remove the modprobe configuration when nothing is blocked
+      ansible.builtin.file:
+        path: "{{ kernel_module_blocklist_path }}"
+        state: absent
+      when: kernel_module_blocklist | length == 0
+  always:
+    - name: Make the appliance root filesystem read-only again
+      ansible.builtin.command: ro
+      changed_when: false
+      when: kernel_module_blocklist_pikvm | bool
+
+- name: Read the loaded modules
+  ansible.builtin.slurp:
+    src: /proc/modules
+  register: _kernel_module_blocklist_proc
+
+- name: Find the blocked modules that are loaded
+  ansible.builtin.set_fact:
+    _kernel_module_blocklist_loaded: >-
+      {{ (_kernel_module_blocklist_proc.content | b64decode).splitlines()
+         | map('split', ' ') | map('first') | select('in', kernel_module_blocklist) | list }}
+
+- name: Unload them
+  ansible.builtin.command: "modprobe -r {{ item }}"
+  loop: "{{ _kernel_module_blocklist_loaded }}"
+  register: _kernel_module_blocklist_unload
+  changed_when: _kernel_module_blocklist_unload.rc == 0
+  failed_when: false
+
+- name: Report the modules still loaded (in use until the next reboot)
+  ansible.builtin.debug:
+    msg: "{{ item.item }} is in use and stays loaded until the next reboot: {{ item.stderr }}"
+  loop: "{{ _kernel_module_blocklist_unload.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.rc != 0
