@@ -1,0 +1,130 @@
+---
+- name: Check the inputs
+  ansible.builtin.assert:
+    that:
+      - pki_cert_bao_addr | length > 0
+      - pki_cert_certs | map(attribute='name') | list | unique | length == pki_cert_certs | length
+    quiet: true
+    fail_msg: pki_cert_bao_addr is required, and certificate names must be unique.
+
+- name: Create the certificate directory
+  ansible.builtin.file:
+    path: "{{ pki_cert_dir }}"
+    state: directory
+    owner: root
+    group: "{{ pki_cert_group }}"
+    mode: "0750"
+
+# What each certificate is for, in one canonical line: a change re-issues it.
+- name: Compute the requests
+  ansible.builtin.set_fact:
+    _pki_cert_requests: >-
+      {{ _pki_cert_requests | default({}) | combine({item.name: (
+           [pki_cert_mount, item.role, item.common_name,
+            (item.alt_names | default([]) | sort | join(',')),
+            (item.ip_sans | default([]) | sort | join(','))] | join(' '))}) }}
+  loop: "{{ pki_cert_certs }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Check the existing certificates
+  ansible.builtin.shell:
+    cmd: >-
+      set -e;
+      test -s {{ pki_cert_dir }}/{{ item.name }}.key;
+      openssl x509 -in {{ pki_cert_dir }}/{{ item.name }}.crt -noout -checkend {{ pki_cert_renew_before }} >/dev/null;
+      test "$(cat {{ pki_cert_dir }}/{{ item.name }}.request)" = {{ _pki_cert_requests[item.name] | quote }}
+  loop: "{{ pki_cert_certs }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _pki_cert_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Issue the certificates that need it (on the controller)
+  ansible.builtin.command:
+    argv: >-
+      {{ [pki_cert_bao_cli, 'write', '-format=json',
+          pki_cert_mount ~ '/issue/' ~ item.item.role,
+          'common_name=' ~ item.item.common_name,
+          'alt_names=' ~ (item.item.alt_names | default([]) | join(',')),
+          'ip_sans=' ~ (item.item.ip_sans | default([]) | join(','))]
+         + (['ttl=' ~ item.item.ttl] if item.item.ttl is defined else []) }}
+  environment:
+    BAO_ADDR: "{{ pki_cert_bao_addr }}"
+  delegate_to: localhost
+  become: false
+  loop: "{{ _pki_cert_check.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: item.rc != 0
+  register: _pki_cert_issued
+  changed_when: true
+  no_log: true
+
+- name: Fail with the reason when an issue was refused
+  ansible.builtin.fail:
+    msg: >-
+      Issuing {{ item.item.item.name }} from {{ pki_cert_mount }} failed (rc {{ item.rc }}).
+      Is the OpenBao login current (`secret login`), and does it allow
+      {{ pki_cert_mount }}/issue/{{ item.item.item.role }}?
+  loop: "{{ _pki_cert_issued.results }}"
+  loop_control:
+    label: "{{ item.item.item.name }}"
+  when: item is not skipped and item.rc != 0
+
+- name: Write the private keys
+  ansible.builtin.copy:
+    content: "{{ (item.stdout | from_json).data.private_key }}\n"
+    dest: "{{ pki_cert_dir }}/{{ item.item.item.name }}.key"
+    owner: "{{ pki_cert_owner }}"
+    group: "{{ item.item.item.group | default(pki_cert_group) }}"
+    mode: "0640"
+  loop: "{{ _pki_cert_issued.results }}"
+  loop_control:
+    label: "{{ item.item.item.name }}"
+  when: item is not skipped
+  no_log: true
+
+- name: Write the certificates
+  ansible.builtin.copy:
+    content: "{{ (item.stdout | from_json).data.certificate }}\n"
+    dest: "{{ pki_cert_dir }}/{{ item.item.item.name }}.crt"
+    owner: "{{ pki_cert_owner }}"
+    group: "{{ item.item.item.group | default(pki_cert_group) }}"
+    mode: "0644"
+  loop: "{{ _pki_cert_issued.results }}"
+  loop_control:
+    label: "{{ item.item.item.name }}"
+  when: item is not skipped
+
+- name: Write the CA
+  ansible.builtin.copy:
+    content: "{{ (item.stdout | from_json).data.issuing_ca }}\n"
+    dest: "{{ pki_cert_dir }}/ca.crt"
+    owner: root
+    group: "{{ pki_cert_group }}"
+    mode: "0644"
+  loop: "{{ _pki_cert_issued.results }}"
+  loop_control:
+    label: "{{ item.item.item.name }}"
+  when: item is not skipped
+
+# Last, so an interrupted run re-issues instead of keeping a half-written pair.
+- name: Record what each certificate was issued for
+  ansible.builtin.copy:
+    content: "{{ _pki_cert_requests[item.item.item.name] }}"
+    dest: "{{ pki_cert_dir }}/{{ item.item.item.name }}.request"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ _pki_cert_issued.results }}"
+  loop_control:
+    label: "{{ item.item.item.name }}"
+  when: item is not skipped
+
+# For the roles that consume them: true when this run issued any certificate.
+- name: Tell the consumers whether anything was re-issued
+  ansible.builtin.set_fact:
+    pki_cert_changed: "{{ _pki_cert_issued.results | rejectattr('skipped', 'defined') | list | length > 0 }}"
