@@ -92,6 +92,10 @@
   ansible.builtin.include_tasks: config.yml
   when: incus_config | length > 0
 
+- name: Connect to LINSTOR over HTTPS with a client certificate
+  ansible.builtin.include_tasks: linstor_tls.yml
+  when: incus_linstor_tls | length > 0
+
 # Order incus after tailscaled + resolve-wait when the address is a Tailscale MagicDNS name,
 # so a boot race with MagicDNS can't leave incusd unable to bind its DNS cluster address.
 - name: Order incus.service startup behind Tailscale DNS resolution

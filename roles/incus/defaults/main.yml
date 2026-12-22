@@ -499,3 +499,9 @@ incus_placement_spread_key: "user.placement-group"
 # explicitly targeted at them — their own pinned pools — and receive nothing that floats: a
 # satellite kept out of the cluster's quorums.
 incus_placement_targeted_only_members: []
+
+# LINSTOR over HTTPS with a client certificate (tasks/linstor_tls.yml), set from ONE member since
+# the keys are cluster-wide. Empty: not managed. Files are PEM on the host this runs on.
+#   {connection: "https://192.168.0.29:3371", ca_cert: /etc/ongres-pki/ca.crt,
+#    client_cert: /etc/ongres-pki/incus.crt, client_key: /etc/ongres-pki/incus.key}
+incus_linstor_tls: {}
