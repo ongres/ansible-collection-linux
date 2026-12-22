@@ -145,6 +145,18 @@ openbao_policies: {}
 # are enabled; an existing mount is never re-tuned or disabled (tasks/kv.yml).
 openbao_kv_mounts: []
 
+# PKI secrets engines: a CA whose key never leaves OpenBao, and the roles that issue from it
+# (tasks/pki.yml). Mounts and roots are created once and never replaced: a new root would
+# invalidate every certificate already issued. Roles are written every run (idempotent).
+#   - path: pki-rack
+#     max_ttl: 87600h                  # the mount's ceiling, and the root's lifetime
+#     root: {common_name: "OnGres rack CA", key_type: ec, key_bits: 384}
+#     roles:
+#       - {name: rack-node, key_type: ec, key_bits: 256, max_ttl: 8760h,
+#          server_flag: true, client_flag: true, allow_any_name: true, enforce_hostnames: false,
+#          allow_ip_sans: true}
+openbao_pki_mounts: []
+
 # --- OIDC (Google Workspace login) ----------------------------------------------
 # OpenBao's built-in JWT/OIDC auth method pointed at Google. Replaces per-user
 # credentials with the identity provider that already enforces 2FA and already
