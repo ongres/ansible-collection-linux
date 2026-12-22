@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Delete unused Docker images and build cache
+# Requisite, not Requires: a daemon somebody stopped must not be started just to be pruned.
+Requisite=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+# Images first: cache that shares its layers with an image frees nothing until the image is gone.
+# Containers and volumes are never touched.
+ExecStart=/usr/bin/docker image prune --all --force --filter until={{ docker_prune_images_until }}
+ExecStart=/usr/bin/docker builder prune --all --force --filter until={{ docker_prune_build_cache_until }}

@@ -70,3 +70,24 @@ docker_buildx_builder: multiarch
 # `--load`, which the docker-container driver cannot do without an explicit export. Callers opt in
 # per build with `--builder`.
 docker_buildx_builder_default: false
+
+# ---- Scheduled prune ------------------------------------------------------------------------
+# A systemd timer (docker-prune.timer) that deletes images no container uses, then build cache.
+# Docker never deletes an image by itself, and its build-cache limit does not count cache whose
+# layers an image still shares, so a CI host grows until its disk is full. Off by default: on a
+# workstation an unused image may be the only copy. Turning it off again removes the units.
+docker_prune: false
+
+# When it runs (systemd OnCalendar), plus a per-host fixed delay of up to docker_prune_random_delay
+# so that a fleet does not prune, and then pull again, all at once.
+docker_prune_on_calendar: "*-*-* 04:00:00"
+docker_prune_random_delay: 30min
+
+# What is old enough to go, as a Go duration (hours at most: `168h`, not `7d`).
+#
+# FOR IMAGES THE AGE IS THE BUILD DATE, not the pull date: it is the only one Docker records. An
+# upstream image built a month ago is deleted at the next prune however recently it was pulled,
+# unless a container uses it, and is pulled again when next needed.
+docker_prune_images_until: 168h
+# For build cache it is the time since the entry was last used.
+docker_prune_build_cache_until: 168h

@@ -22,6 +22,11 @@ source is architecture- and release-pinned (`arch=…`, the host's `distribution
 | `docker_native_platform` | *(derived)* | This host's own platform, dropped from the checks — it needs no emulator |
 | `docker_buildx_builder` | `multiarch` | Name of the `docker-container` buildx builder created when multiarch is enabled |
 | `docker_buildx_builder_default` | `false` | Make that builder the default. Off, so existing single-arch builds keep using `default` |
+| `docker_prune` | `false` | Schedule a prune of unused images and build cache — see [Scheduled prune](#scheduled-prune) |
+| `docker_prune_on_calendar` | `*-*-* 04:00:00` | When it runs, as a systemd `OnCalendar` |
+| `docker_prune_random_delay` | `30min` | Upper bound of the fixed per-host delay added to it |
+| `docker_prune_images_until` | `168h` | Delete unused images **built** longer ago than this |
+| `docker_prune_build_cache_until` | `168h` | Delete build cache last used longer ago than this |
 
 
 ## Forwarded traffic
@@ -110,6 +115,38 @@ Note that on Ubuntu the QEMU packages are version-locked together through the `u
 metapackage: installing `qemu-user` will upgrade `qemu-system-*` to the same version. On a
 hypervisor host that is a pending update being taken, not a version jump — running VMs keep the
 binary they were started with.
+
+
+## Scheduled prune
+
+Docker never deletes an image by itself. Its build cache has a size limit, but cache whose layers an
+image still shares does not count towards it. A CI host that builds a new tag per commit therefore
+grows until the disk is full. `docker_prune: true` installs `docker-prune.timer`, which runs:
+
+```bash
+docker image prune --all --force --filter until=168h
+docker builder prune --all --force --filter until=168h
+```
+
+- An image used by any container, **running or stopped**, is kept. Containers and volumes are never
+  deleted.
+- An image's age is its **build** date, the only one Docker records. An upstream image built a month
+  ago goes at the next prune even if it was pulled an hour earlier, and is pulled again when needed.
+  A job that pulls such an image and starts it later can lose it in between, so schedule the prune
+  for a quiet hour.
+- An image that was built here and never pushed is lost. That is why the prune is off by default.
+- Only the daemon's own build cache is pruned. A `docker-container` buildx builder, such as the one
+  `docker_multiarch` creates, keeps its cache in a volume and applies its own limit.
+
+The role only schedules the prune. To run it now and read what it freed:
+
+```bash
+systemctl start docker-prune.service
+journalctl -u docker-prune.service
+```
+
+Setting `docker_prune` back to `false` removes the units. Test: `bash roles/docker/tests/prune/run.sh`
+(a throwaway Docker daemon in a container; needs docker).
 
 
 ## Notes

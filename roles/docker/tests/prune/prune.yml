@@ -1,0 +1,12 @@
+---
+# The role's own task file and templates, without the installation around them.
+- hosts: target
+  gather_facts: false
+  tasks:
+    - name: Schedule the prune
+      ansible.builtin.include_role:
+        name: docker
+        tasks_from: prune
+      vars:
+        docker_prune: "{{ test_docker_prune }}"
+        docker_prune_on_calendar: "{{ test_on_calendar }}"

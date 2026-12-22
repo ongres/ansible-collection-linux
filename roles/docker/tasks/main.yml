@@ -74,3 +74,6 @@
     _docker_foreign_platforms: >-
       {{ docker_multiarch_platforms | reject('equalto', docker_native_platform) | list }}
   when: docker_multiarch | bool
+
+- name: Schedule the prune of unused images and build cache
+  ansible.builtin.include_tasks: prune.yml
