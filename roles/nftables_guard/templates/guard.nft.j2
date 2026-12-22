@@ -1,0 +1,25 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible (ongres.linux.nftables_guard). Loaded by {{ nftables_guard_service }}.service.
+# Declare-then-delete makes a reload atomic and idempotent: the old table goes, the new one comes,
+# in one transaction. Only this table is touched.
+table inet {{ nftables_guard_table }}
+delete table inet {{ nftables_guard_table }}
+
+table inet {{ nftables_guard_table }} {
+	chain input {
+		# Before the other tables' input chains; `accept` here ends only THIS chain, so their
+		# rules still apply to what is let through.
+		type filter hook input priority filter - 5; policy accept;
+{% for g in nftables_guard_ports %}
+
+		# {{ g.name | default(g.proto ~ '/' ~ g.port) }}
+{% if g.allow_ifaces | default([]) | length > 0 %}
+		iifname { {{ g.allow_ifaces | map('to_json') | join(', ') }} } {{ g.proto }} dport {{ g.port }} accept
+{% endif %}
+{% if g.allow_cidrs | default([]) | length > 0 %}
+		ip saddr { {{ g.allow_cidrs | join(', ') }} } {{ g.proto }} dport {{ g.port }} accept
+{% endif %}
+		{{ g.proto }} dport {{ g.port }} counter drop comment "{{ g.name | default(g.proto ~ '/' ~ g.port) }}"
+{% endfor %}
+	}
+}

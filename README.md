@@ -134,6 +134,7 @@ Every role has a matching playbook under `playbooks/` (using `hosts: all`, `beco
 | `node_exporter` | Install the Prometheus node exporter (host metrics on `:9100`), configured via a systemd drop-in | [node_exporter.yml](playbooks/node_exporter.yml) | [docs](docs/roles/node_exporter.md) |
 | `sshd` | Harden the OpenSSH server with one drop-in: no password login, root by key only, post-quantum key exchange first (filtered by what the host's OpenSSH supports) | [sshd.yml](playbooks/sshd.yml) | [docs](docs/roles/sshd.md) |
 | `kernel_module_blocklist` | Stop kernel modules from loading (`install <m> /bin/false`) and unload them when unused — a mitigation for kernel bugs with no fixed kernel yet | [kernel_module_blocklist.yml](playbooks/kernel_module_blocklist.yml) | [docs](docs/roles/kernel_module_blocklist.md) |
+| `nftables_guard` | Fence off individual ports (allowed interfaces/CIDRs only) in an nftables table of its own, next to Docker's, Incus's and Tailscale's, never flushing them | [nftables_guard.yml](playbooks/nftables_guard.yml) | [docs](docs/roles/nftables_guard.md) |
 
 
 ## Lookup plugins
