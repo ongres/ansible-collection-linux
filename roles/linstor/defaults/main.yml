@@ -133,11 +133,45 @@ linstor_controller_address: ""
 # localhost is right.
 linstor_client_args: "{{ ('--controllers=' ~ linstor_controller_address) if linstor_controller_address | length > 0 else '' }}"
 
+# --- TLS: satellites and the REST API authenticated both ways (tasks/tls.yml) --------------------
+# The certificates come from elsewhere (ongres.linux.pki_cert writes PEM files); this role turns
+# them into the PKCS12 key and trust stores Java reads, and switches the transports.
+#
+#   linstor_tls_satellite  the satellite listens with TLS on linstor_tls_satellite_port, and the
+#                          controller connects to it with its own certificate. Each node's choice
+#                          is read from ITS hostvars by the entities host, so one member can go
+#                          first (a canary) while the others stay plain.
+#   linstor_tls_rest       the controller's REST API on HTTPS (linstor_tls_rest_port) requiring a
+#                          client certificate, and plain HTTP only on 127.0.0.1. The CLI's config
+#                          follows. Flip it with every client of the API, Incus included.
+linstor_tls_satellite: false
+linstor_tls_rest: false
+# Build the stores and set the controller's SSL connector, without switching anything yet: the
+# controller must be able to speak TLS before its first satellite does.
+linstor_tls_stores: "{{ linstor_tls_satellite | bool or linstor_tls_rest | bool }}"
+linstor_tls_cert: ""          # PEM on the host: this node's certificate (server AND client use)
+linstor_tls_key: ""           # its private key
+linstor_tls_ca: ""            # the CA that signs every rack certificate
+linstor_tls_dir: /etc/linstor/ssl
+linstor_tls_group: linstor   # the controller's group (it runs as a dynamic user)
+# Java will not open a key store without a password, and the configs that point at the store must
+# carry it next to the file. It protects nothing the file mode (0600 root) does not: it is NOT a
+# secret, and the only reason not to use LINSTOR's documented default `linstor` is that a
+# shipped connector (NetCom/DebugSslConnector) already expects that one.
+linstor_tls_password: rack-keystore
+linstor_tls_protocol: TLSv1.3
+linstor_tls_satellite_port: 3367
+linstor_tls_rest_port: 3371
+linstor_tls_rest_listen: "::"
+
 # --- Declarative controller-side state, applied on the controller only -------------------------
 # Nothing here is created unless it is declared, and all three are compared by NAME against what
 # the controller already has, so a run that changes nothing reports nothing.
 #
-# linstor_nodes          [{name, address, type}]   type: Satellite (default), Combined, Auxiliary.
+# linstor_nodes          [{name, address, type, encryption, port}]   type: Satellite (default),
+#                        Combined, Auxiliary. encryption PLAIN (default) or SSL, port the satellite's
+#                        (3366 plain, linstor_tls_satellite_port for SSL): a node whose interface
+#                        differs is switched with `node interface modify`.
 #                        A node running the controller AND holding replicas is `Combined`.
 # linstor_storage_pools  [{node, name, provider, source}]  provider defaults to zfsthin; `source`
 #                        is the EXISTING zpool or volume group to carve from — LINSTOR makes zvols

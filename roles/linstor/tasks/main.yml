@@ -185,6 +185,11 @@
     daemon_reload: true
   when: linstor_satellite
 
+# --- TLS, once the services exist --------------------------------------------------------------
+- name: Switch the satellite link and the REST API to TLS
+  ansible.builtin.include_tasks: tls.yml
+  when: linstor_tls_stores | bool
+
 # --- Controller HA, on candidates only ----------------------------------------------------------
 - name: Hand the LINSTOR controller to drbd-reactor
   ansible.builtin.include_tasks: ha.yml

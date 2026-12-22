@@ -1,0 +1,230 @@
+---
+# TLS for the satellite link and the REST API, from PEM files already on the host.
+
+- name: Check the TLS inputs
+  ansible.builtin.assert:
+    that:
+      - linstor_tls_cert | length > 0
+      - linstor_tls_key | length > 0
+      - linstor_tls_ca | length > 0
+    quiet: true
+    fail_msg: linstor_tls_satellite / linstor_tls_rest need linstor_tls_cert, linstor_tls_key and linstor_tls_ca.
+
+# The controller runs as a DYNAMIC user in group `linstor` (the packaged unit); the satellite as
+# root. Group-readable, then, and nothing for others.
+- name: Create the key store directory
+  ansible.builtin.file:
+    path: "{{ linstor_tls_dir }}"
+    state: directory
+    owner: root
+    group: "{{ linstor_tls_group }}"
+    mode: "0750"
+
+# The stores are rebuilt only when what they are built from changed: the PEM files and the password.
+- name: Fingerprint the PEM inputs
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      cat {{ linstor_tls_cert | quote }} {{ linstor_tls_key | quote }} {{ linstor_tls_ca | quote }}
+      <(printf %s {{ linstor_tls_password | quote }} {{ linstor_tls_group | quote }}) | sha256sum | cut -d' ' -f1
+    executable: /bin/bash
+  register: _linstor_tls_inputs
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Read the fingerprint the stores were built from
+  ansible.builtin.slurp:
+    src: "{{ linstor_tls_dir }}/stores.sha256"
+  register: _linstor_tls_built
+  failed_when: false
+
+- name: Build the PKCS12 key store and trust store
+  ansible.builtin.shell:
+    cmd: >-
+      set -euo pipefail; umask 027; cd {{ linstor_tls_dir | quote }};
+      rm -f keystore.p12.new truststore.p12.new;
+      openssl pkcs12 -export -name linstor
+      -in {{ linstor_tls_cert | quote }} -inkey {{ linstor_tls_key | quote }}
+      -certfile {{ linstor_tls_ca | quote }}
+      -passout env:LINSTOR_TLS_PASSWORD -out keystore.p12.new;
+      keytool -importcert -noprompt -alias rack-ca -file {{ linstor_tls_ca | quote }}
+      -storetype PKCS12 -keystore truststore.p12.new -storepass:env LINSTOR_TLS_PASSWORD >/dev/null;
+      chgrp {{ linstor_tls_group | quote }} keystore.p12.new truststore.p12.new;
+      mv keystore.p12.new keystore.p12; mv truststore.p12.new truststore.p12;
+      printf %s {{ _linstor_tls_inputs.stdout | quote }} > stores.sha256
+    executable: /bin/bash
+  environment:
+    LINSTOR_TLS_PASSWORD: "{{ linstor_tls_password }}"
+  when: (_linstor_tls_built.content | default('') | b64decode) != _linstor_tls_inputs.stdout
+  register: _linstor_tls_stores
+  changed_when: true
+
+- name: Configure the satellite for TLS
+  ansible.builtin.template:
+    src: linstor_satellite.toml.j2
+    dest: /etc/linstor/linstor_satellite.toml
+    mode: "0600"
+  register: _linstor_tls_satellite_conf
+  when:
+    - linstor_satellite | bool
+    - linstor_tls_satellite | bool
+
+- name: Restart the satellite onto TLS
+  ansible.builtin.systemd_service:
+    name: "{{ linstor_satellite_service }}"
+    state: restarted
+  when:
+    - linstor_satellite | bool
+    - linstor_tls_satellite | bool
+    - _linstor_tls_satellite_conf is changed or _linstor_tls_stores is changed
+
+- name: Configure the controller's REST API for HTTPS with client certificates
+  ansible.builtin.template:
+    src: linstor.toml.j2
+    dest: /etc/linstor/linstor.toml
+    owner: root
+    group: "{{ linstor_tls_group }}"
+    mode: "0640"
+  register: _linstor_tls_controller_conf
+  when:
+    - linstor_controller | bool or linstor_controller_candidate | bool
+    - linstor_tls_rest | bool
+
+# Only where the controller runs now (under HA, the candidate drbd-reactor promoted); the others
+# read the new file and the shared properties when they are promoted. A restart where it is stopped
+# would START it, next to the promoted one, on a database it does not hold.
+- name: Is the controller running here?
+  ansible.builtin.command:
+    cmd: systemctl is-active {{ linstor_controller_service }}
+  register: _linstor_tls_ctrl_active
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: linstor_controller | bool or linstor_controller_candidate | bool
+
+# The controller reaches an SSL satellite through its `NetCom/SslConnector`, which reads these
+# stores. The same connector also LISTENS (the old client port, 3377), so it is held to loopback,
+# and the shipped `DebugSslConnector` (a debug console on 3373, password `linstor`) is disabled:
+# both would otherwise start on every interface once a key store exists. Properties live in the
+# controller's database, so a candidate promoted later has them too; they load at controller start.
+- name: Read the controller properties
+  ansible.builtin.command:
+    cmd: "linstor -m --output-version v1 controller list-properties"
+  register: _linstor_ctrl_props
+  changed_when: false
+  check_mode: false
+  when: (_linstor_tls_ctrl_active.stdout | default('')) == 'active'
+
+- name: Point the controller's SSL connector at the rack key stores
+  ansible.builtin.command:
+    cmd: "linstor controller set-property {{ item.key | quote }} {{ item.value | quote }}"
+  loop: "{{ _want | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  vars:
+    _have: "{{ (_linstor_ctrl_props.stdout | from_json | first | default([], true))
+               | items2dict(key_name='key', value_name='value') }}"
+    _want:
+      NetCom/SslConnector/KeyStore: "{{ linstor_tls_dir }}/keystore.p12"
+      NetCom/SslConnector/TrustStore: "{{ linstor_tls_dir }}/truststore.p12"
+      NetCom/SslConnector/KeyStorePasswd: "{{ linstor_tls_password }}"
+      NetCom/SslConnector/KeyPasswd: "{{ linstor_tls_password }}"
+      NetCom/SslConnector/TrustStorePasswd: "{{ linstor_tls_password }}"
+      NetCom/SslConnector/SslProtocol: "{{ linstor_tls_protocol }}"
+      NetCom/SslConnector/BindAddress: 127.0.0.1
+      NetCom/DebugSslConnector/Enabled: "false"
+  when:
+    - _linstor_ctrl_props is not skipped
+    # LINSTOR echoes booleans capitalised (`False`), so compare without case.
+    - (_have[item.key] | default('') | string | lower) != (item.value | string | lower)
+  register: _linstor_ctrl_props_set
+  changed_when: true
+
+# A property change has no file of its own: this one stands for it, so the restart decision below
+# survives a run that failed between setting the properties and restarting.
+- name: Mark the connector properties as changed
+  ansible.builtin.file:
+    path: "{{ linstor_tls_dir }}/properties.changed"
+    state: touch
+    mode: "0600"
+  when: _linstor_ctrl_props_set is changed
+
+# Restart when anything the controller reads at start is NEWER than its start: the stores, the
+# config, the properties. Measured from the files rather than from this run's changes, so a run
+# that failed before restarting still restarts on the next.
+- name: Is anything the controller reads newer than its start?
+  ansible.builtin.shell:
+    cmd: >-
+      set -euo pipefail;
+      started=$(date -d "$(systemctl show {{ linstor_controller_service }} -p ActiveEnterTimestamp --value)" +%s);
+      for f in {{ linstor_tls_dir }}/stores.sha256 {{ linstor_tls_dir }}/properties.changed
+      {{ '/etc/linstor/linstor.toml' if linstor_tls_rest | bool else '' }}; do
+      [ -e "$f" ] && [ "$(stat -c %Y "$f")" -gt "$started" ] && echo stale && exit 0; done; echo current
+    executable: /bin/bash
+  register: _linstor_tls_staleness
+  changed_when: false
+  check_mode: false
+  when: (_linstor_tls_ctrl_active.stdout | default('')) == 'active'
+
+- name: Decide whether the running controller must restart
+  ansible.builtin.set_fact:
+    _linstor_tls_restart: >-
+      {{ (_linstor_tls_ctrl_active.stdout | default('')) == 'active'
+         and (_linstor_tls_staleness.stdout | default('')) == 'stale' }}
+
+- name: Restart the controller (single controller)
+  ansible.builtin.systemd_service:
+    name: "{{ linstor_controller_service }}"
+    state: restarted
+  when:
+    - _linstor_tls_restart | bool
+    - not (linstor_controller_ha | bool)
+
+# UNDER drbd-reactor THERE IS NO RESTART IN PLACE. `systemctl restart linstor-controller` stops the
+# service, drbd-reactor sees its target fail and releases the resource, and the start then fails on
+# the mount it no longer holds (measured 2026-12-22: the controller moved eros → yang and the run
+# failed). Its own `restart --with-targets` and `evict` both move the controller, so this evicts it:
+# another candidate starts it fresh, reading the shared properties and its OWN stores and config.
+# Hence the check first, on every candidate: one without them would start a controller that cannot
+# speak TLS.
+- name: Check every controller candidate has its stores before moving the controller
+  ansible.builtin.stat:
+    path: "{{ item.1 }}"
+  delegate_to: "{{ item.0 }}"
+  loop: >-
+    {{ groups['all'] | map('extract', hostvars)
+       | selectattr('linstor_controller_candidate', 'defined')
+       | selectattr('linstor_controller_candidate', 'truthy')
+       | map(attribute='inventory_hostname') | list
+       | product([linstor_tls_dir ~ '/stores.sha256']
+                 + (['/etc/linstor/linstor.toml'] if linstor_tls_rest | bool else [])) | list }}
+  loop_control:
+    label: "{{ item.0 }}:{{ item.1 }}"
+  register: _linstor_tls_candidates
+  when:
+    - _linstor_tls_restart | bool
+    - linstor_controller_ha | bool
+
+- name: Refuse to move the controller onto a candidate that is not ready
+  ansible.builtin.assert:
+    that: _missing | length == 0
+    quiet: true
+    fail_msg: >-
+      The controller must restart to load the new TLS settings, but {{ _missing | join(', ') }}
+      is missing: run this role on every controller candidate first, then again here.
+  vars:
+    _missing: >-
+      {{ _linstor_tls_candidates.results | rejectattr('stat.exists') | map(attribute='item')
+         | map('join', ':') | list }}
+  when:
+    - _linstor_tls_restart | bool
+    - linstor_controller_ha | bool
+
+- name: Move the controller to another candidate, which starts it on the new settings
+  ansible.builtin.command:
+    cmd: "drbd-reactorctl evict {{ linstor_controller_ha_resource }}"
+  when:
+    - _linstor_tls_restart | bool
+    - linstor_controller_ha | bool
+  changed_when: true

@@ -1,0 +1,22 @@
+# Managed by Ansible (ongres.linux.linstor, linstor_tls_rest). On every controller candidate: the
+# controller fails over, and the one that starts reads this file.
+[db]
+user = "linstor"
+password = "linstor"
+connection_url = "jdbc:h2:/var/lib/linstor/linstordb"
+
+# Plain HTTP for this host only: the network reaches the API through [https].
+[http]
+enabled = true
+listen_addr = "127.0.0.1"
+port = 3370
+
+# A trust store makes the controller REQUIRE a client certificate the rack CA signed.
+[https]
+enabled = true
+listen_addr = "{{ linstor_tls_rest_listen }}"
+port = {{ linstor_tls_rest_port }}
+keystore = "{{ linstor_tls_dir }}/keystore.p12"
+keystore_password = "{{ linstor_tls_password }}"
+truststore = "{{ linstor_tls_dir }}/truststore.p12"
+truststore_password = "{{ linstor_tls_password }}"

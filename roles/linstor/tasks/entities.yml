@@ -96,6 +96,28 @@
     - (_linstor_node_addrs[item.name] | default('')) != item.address
   changed_when: true
 
+# --- Satellite transport -----------------------------------------------------------------------
+# The controller's own side (its SSL connector) is set by tls.yml on the host where it runs.
+- name: Switch each node's satellite link to the declared transport
+  ansible.builtin.command:
+    cmd: >-
+      linstor {{ linstor_client_args }} node interface modify
+      {{ item.name }} {{ linstor_default_interface }}
+      --communication-type {{ item.encryption | lower }} -p {{ item.port }}
+  loop: "{{ linstor_nodes | selectattr('encryption', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.name }}: {{ _iface[item.name] | default({}) | dict2items | map(attribute='value') | join('/') }} -> {{ item.encryption }}/{{ item.port }}"
+  vars:
+    _iface: >-
+      {% set d = {} %}{% for n in (_linstor_node_list.stdout | from_json | first | default([], true)) %}{%
+         set _ = d.update({n.name: {'e': n.net_interfaces[0].satellite_encryption_type | default(''),
+                                    'p': n.net_interfaces[0].satellite_port | default(0)}}) %}{% endfor %}{{ d }}
+  when:
+    - item.name in _linstor_known_nodes
+    - (_iface[item.name].e | default('') | upper) != (item.encryption | upper)
+      or (_iface[item.name].p | default(0) | int) != (item.port | int)
+  changed_when: true
+
 # --- Storage pools -----------------------------------------------------------------------------
 # A storage pool is created ON a satellite: the controller asks that node to make the dataset, so
 # the node has to be reachable. A declared node that is OFFLINE is therefore DEFERRED rather than
