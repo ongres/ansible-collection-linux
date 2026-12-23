@@ -57,6 +57,8 @@ time. A host needs its kernel headers present, and Secure Boot either disabled o
 | `linstor_drbd_min_version` | `"9.0"` | Asserted against the **running** module. |
 | `linstor_drbd_module_persist` | `true` | Write `/etc/modules-load.d/drbd.conf`, so the module survives a reboot. |
 | `linstor_drbd_modules_load_file` | `/etc/modules-load.d/drbd.conf` | |
+| `linstor_drbd_read_ahead_kb` | `""` | Readahead of every DRBD device, in KiB. A udev rule sets it when a disk attaches, and `drbd-readahead.timer` every minute, because DRBD recomputes it when a peer connects or drops. Empty: neither, and the kernel's value, which on a ZFS zvol is 64 MiB. A file already open keeps the old value until its program restarts. |
+| `linstor_drbd_udev_rules_file` | `/etc/udev/rules.d/99-ongres-drbd-readahead.rules` | |
 | `linstor_satellite_service` | `linstor-satellite` | |
 | `linstor_controller_service` | `linstor-controller` | |
 | `linstor_controller_ha_service` | `drbd-reactor` | |

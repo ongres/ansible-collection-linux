@@ -140,6 +140,9 @@
   when: not _linstor_drbd_loaded.stat.exists
   changed_when: true
 
+- name: Keep the readahead of the DRBD devices at the declared value
+  ansible.builtin.include_tasks: readahead.yml
+
 # THE VERSION GATE. Read from /sys/module rather than from `modinfo`, because they can disagree:
 # modinfo reports the module FILE that would be loaded next, /sys reports what IS loaded. On a host
 # where DKMS has just replaced the in-tree module but nothing has reloaded it, the file says 9.x

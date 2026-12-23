@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Keep the readahead of the DRBD devices at {{ linstor_drbd_read_ahead_kb }} KiB
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

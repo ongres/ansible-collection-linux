@@ -1,0 +1,77 @@
+---
+# The readahead of the DRBD devices: see linstor_drbd_read_ahead_kb in defaults/main.yml.
+#
+# TWO MECHANISMS, because neither is enough. The udev rule acts as soon as a disk attaches, before
+# anything mounts it at boot. But DRBD also recomputes the device's limits when a peer connects or
+# drops, which resets the readahead and emits no event (drbd_reconsider_queue_parameters, read at
+# 9.3.4): the timer puts it back within a minute.
+- name: Install the DRBD readahead rule
+  ansible.builtin.copy:
+    dest: "{{ linstor_drbd_udev_rules_file }}"
+    content: |
+      # Managed by Ansible (ongres.linux.linstor).
+      ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="drbd[0-9]*", ATTR{queue/read_ahead_kb}="{{ linstor_drbd_read_ahead_kb }}"
+    mode: "0644"
+  register: _linstor_readahead_rule
+  when: linstor_drbd_read_ahead_kb | string | length > 0
+
+- name: Install the DRBD readahead units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - drbd-readahead.service
+    - drbd-readahead.timer
+  register: _linstor_readahead_units
+  when: linstor_drbd_read_ahead_kb | string | length > 0
+
+- name: Reload the udev rules
+  ansible.builtin.command:
+    cmd: udevadm control --reload-rules
+  when: _linstor_readahead_rule is changed
+  changed_when: true
+
+- name: Enable the DRBD readahead timer
+  ansible.builtin.systemd_service:
+    name: drbd-readahead.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ _linstor_readahead_units is changed }}"
+  # In check mode on a host that has never had them, the units are not there to enable.
+  when:
+    - linstor_drbd_read_ahead_kb | string | length > 0
+    - not (ansible_check_mode and _linstor_readahead_units is changed)
+
+- name: Set the readahead of the DRBD devices now
+  ansible.builtin.systemd_service:
+    name: drbd-readahead.service
+    state: started
+  when:
+    - _linstor_readahead_units is changed
+    - not ansible_check_mode
+
+- name: Look for a DRBD readahead timer that is no longer wanted
+  ansible.builtin.stat:
+    path: /etc/systemd/system/drbd-readahead.timer
+  register: _linstor_readahead_leftover
+  when: linstor_drbd_read_ahead_kb | string | length == 0
+
+- name: Stop the DRBD readahead timer that is no longer wanted
+  ansible.builtin.systemd_service:
+    name: drbd-readahead.timer
+    enabled: false
+    state: stopped
+  when:
+    - linstor_drbd_read_ahead_kb | string | length == 0
+    - _linstor_readahead_leftover.stat.exists
+
+- name: Remove the DRBD readahead rule and units that are no longer wanted
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ linstor_drbd_udev_rules_file }}"
+    - /etc/systemd/system/drbd-readahead.timer
+    - /etc/systemd/system/drbd-readahead.service
+  when: linstor_drbd_read_ahead_kb | string | length == 0

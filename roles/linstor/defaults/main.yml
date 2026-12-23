@@ -116,6 +116,15 @@ linstor_drbd_min_version: "9.0"
 linstor_drbd_module_persist: true
 linstor_drbd_modules_load_file: /etc/modules-load.d/drbd.conf
 
+# Readahead of every DRBD device, in KiB, kept by a udev rule and a one-minute timer
+# (tasks/readahead.yml). Empty removes both and leaves the kernel's value, which it derives from the
+# backing device's optimal I/O size: on a ZFS zvol that is 32 MiB, so 64 MiB of readahead, and a
+# program that maps its files into memory and reads them at random then reads megabytes from disk
+# for each page it touches.
+# A file that is already open keeps the readahead it was opened with: restart its program.
+linstor_drbd_read_ahead_kb: ""
+linstor_drbd_udev_rules_file: /etc/udev/rules.d/99-ongres-drbd-readahead.rules
+
 # --- Services ----------------------------------------------------------------------------------
 linstor_satellite_service: linstor-satellite
 linstor_controller_service: linstor-controller

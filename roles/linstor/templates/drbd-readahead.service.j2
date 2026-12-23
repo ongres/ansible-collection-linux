@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Set the readahead of the DRBD devices to {{ linstor_drbd_read_ahead_kb }} KiB
+
+[Service]
+Type=oneshot
+# Writes, and logs, only a value that is different. `$$` is systemd's escape for a shell `$`.
+ExecStart=/bin/sh -c 'for f in /sys/block/drbd*/queue/read_ahead_kb; do [ -e "$$f" ] || continue; v=$$(cat "$$f"); [ "$$v" = {{ linstor_drbd_read_ahead_kb }} ] || { echo "$$f was $$v"; echo {{ linstor_drbd_read_ahead_kb }} >"$$f"; }; done'
+# Without these, systemd logs a start and a finish every minute; the lines above are kept.
+SyslogLevel=notice
+LogLevelMax=notice
