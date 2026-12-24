@@ -80,8 +80,8 @@
           {%- set out = [] -%}
           {%- for n in incus_ovn_networks -%}
           {%- for k, v in (n.config | default({})).items() -%}
-          {{- out.append({'net': (n.project | default('default')) ~ '/' ~ n.name,
-                          'key': k, 'value': v}) or '' -}}
+          {%- set _ = out.append({'net': (n.project | default('default')) ~ '/' ~ n.name,
+                                  'key': k, 'value': v}) -%}
           {%- endfor -%}
           {%- endfor -%}
           {{ out }}
