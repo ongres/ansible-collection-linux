@@ -1,0 +1,17 @@
+---
+# A node that is neither the controller nor a candidate must not run one. The package enables and
+# starts its service, so a node that has the package, from an earlier role or an install by hand, runs
+# a second controller with an empty database of its own (ibiza, 2026-10 to 2026-12). The package
+# stays: removing it is not this role's to decide.
+- name: Is the LINSTOR controller installed here?
+  ansible.builtin.stat:
+    path: "{{ item }}/{{ linstor_controller_service }}.service"
+  loop: [/usr/lib/systemd/system, /etc/systemd/system]
+  register: _linstor_stray_controller
+
+- name: Stop and disable the LINSTOR controller
+  ansible.builtin.systemd_service:
+    name: "{{ linstor_controller_service }}"
+    enabled: false
+    state: stopped
+  when: _linstor_stray_controller.results | selectattr('stat.exists') | list | length > 0

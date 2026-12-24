@@ -46,6 +46,7 @@ time. A host needs its kernel headers present, and Secure Boot either disabled o
 | `linstor_controller` | `false` | Run the controller here as a plain enabled service. **Exactly one** node should — and **none** under HA, where drbd-reactor starts it. |
 | `linstor_controller_candidate` | `linstor_controller` | Install the controller packages here. Every HA candidate needs them; the service is left alone. |
 | `linstor_entities_manage` | `linstor_controller` | Write the declared entities from here. **Exactly one** host, or members race `linstor node create`. |
+| *(neither of the two)* | | A node that is neither `linstor_controller` nor a candidate gets `linstor-controller` stopped and disabled if the package is there: it enables itself on install, and a second controller has an empty database of its own. |
 | `linstor_controller_ha` | `false` | Hand the controller to drbd-reactor. Gated on the DRBD resource existing — see [Controller HA](#controller-ha). |
 | `linstor_controller_vip` | `""` | `ADDR/PREFIX` for `ocf:heartbeat:IPaddr2`, so clients get one address instead of a list. Cannot be a Tailscale address. |
 | `linstor_controller_address` | `""` | `host:port` clients reach the controller at — the VIP under HA. Required on a node that does not run the controller itself. |

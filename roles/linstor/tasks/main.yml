@@ -180,6 +180,10 @@
     daemon_reload: true
   when: linstor_controller
 
+- name: Keep the LINSTOR controller off where none is declared
+  ansible.builtin.include_tasks: controller_off.yml
+  when: not (linstor_controller | bool or linstor_controller_candidate | bool)
+
 - name: Enable and start the LINSTOR satellite
   ansible.builtin.systemd_service:
     name: "{{ linstor_satellite_service }}"
