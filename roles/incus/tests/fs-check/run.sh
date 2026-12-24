@@ -188,6 +188,22 @@ check "a dataset with no quota is not judged"  '! full "zp0/home" >/dev/null'
 check "a roomy one has no series"              '! full "capn_roomy" >/dev/null'
 check "counted with the block filesystems"     'metric "incus_fs_full_count 2" >/dev/null'
 
+echo "== DRBD: a copy that is not up to date =="
+reset
+mount /dev/nvme0n1p2 / ext4 rw 0
+cat > "$DRBD_FIXTURE" <<'JSON'
+[{"name": "detached", "suspended": false, "devices": [{"volume": 0, "disk-state": "Diskless", "client": false}]},
+ {"name": "resyncing", "suspended": false, "devices": [{"volume": 0, "disk-state": "Inconsistent", "client": false}]},
+ {"name": "by-design", "suspended": false, "devices": [{"volume": 0, "disk-state": "Diskless", "client": true}]},
+ {"name": "healthy", "suspended": false, "devices": [{"volume": 0, "disk-state": "UpToDate", "client": false}]}]
+JSON
+run
+check "a detached disk is published"           'metric "drbd_replica_lost{resource=\"detached\",state=\"Diskless\"} 1" >/dev/null'
+check "so is one still resyncing"              'metric "drbd_replica_lost{resource=\"resyncing\",state=\"Inconsistent\"} 1" >/dev/null'
+check "diskless by design is not"              '! grep -q "^drbd_replica_lost{resource=\"by-design\"" "$PROM"'
+check "nor is a healthy one"                   '! grep -q "^drbd_replica_lost{resource=\"healthy\"" "$PROM"'
+check "and they are counted"                   'metric "drbd_replicas_lost 2" >/dev/null'
+
 echo "== DRBD: suspended I/O =="
 reset
 mount /dev/nvme0n1p2 / ext4 rw 0
