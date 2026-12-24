@@ -162,7 +162,9 @@ linstor_tls_cert: ""          # PEM on the host: this node's certificate (server
 linstor_tls_key: ""           # its private key
 linstor_tls_ca: ""            # the CA that signs every rack certificate
 linstor_tls_dir: /etc/linstor/ssl
-linstor_tls_group: linstor   # the controller's group (it runs as a dynamic user)
+# A STATIC group that may read the stores: the controller runs as a systemd DynamicUser whose
+# group (`linstor`) exists only while it runs, so a drop-in adds this one to the unit.
+linstor_tls_group: linstor-tls
 # Java will not open a key store without a password, and the configs that point at the store must
 # carry it next to the file. It protects nothing the file mode (0600 root) does not: it is NOT a
 # secret, and the only reason not to use LINSTOR's documented default `linstor` is that a

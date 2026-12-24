@@ -10,8 +10,37 @@
     quiet: true
     fail_msg: linstor_tls_satellite / linstor_tls_rest need linstor_tls_cert, linstor_tls_key and linstor_tls_ca.
 
-# The controller runs as a DYNAMIC user in group `linstor` (the packaged unit); the satellite as
-# root. Group-readable, then, and nothing for others.
+# The controller runs as a systemd DynamicUser (the packaged unit), whose group exists only while it
+# runs and whose GID is not promised to stay; the satellite runs as root. So the stores belong to a
+# static group, which a drop-in adds to the controller.
+- name: Create the group that may read the stores
+  ansible.builtin.group:
+    name: "{{ linstor_tls_group }}"
+    system: true
+
+- name: Create the controller's drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/{{ linstor_controller_service }}.service.d
+    state: directory
+    mode: "0755"
+  when: linstor_controller | bool or linstor_controller_candidate | bool
+
+- name: Let the controller read the stores
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/{{ linstor_controller_service }}.service.d/ongres-tls.conf
+    content: |
+      # Managed by Ansible (ongres.linux.linstor tls.yml): the TLS key stores' group.
+      [Service]
+      SupplementaryGroups={{ linstor_tls_group }}
+    mode: "0644"
+  register: _linstor_tls_dropin
+  when: linstor_controller | bool or linstor_controller_candidate | bool
+
+- name: Reload systemd for the drop-in
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: _linstor_tls_dropin is changed
+
 - name: Create the key store directory
   ansible.builtin.file:
     path: "{{ linstor_tls_dir }}"
@@ -51,6 +80,7 @@
       keytool -importcert -noprompt -alias rack-ca -file {{ linstor_tls_ca | quote }}
       -storetype PKCS12 -keystore truststore.p12.new -storepass:env LINSTOR_TLS_PASSWORD >/dev/null;
       chgrp {{ linstor_tls_group | quote }} keystore.p12.new truststore.p12.new;
+      chmod 0640 keystore.p12.new truststore.p12.new;
       mv keystore.p12.new keystore.p12; mv truststore.p12.new truststore.p12;
       printf %s {{ _linstor_tls_inputs.stdout | quote }} > stores.sha256
     executable: /bin/bash
@@ -59,6 +89,14 @@
   when: (_linstor_tls_built.content | default('') | b64decode) != _linstor_tls_inputs.stdout
   register: _linstor_tls_stores
   changed_when: true
+
+- name: Keep the stores readable by the controller's group only
+  ansible.builtin.file:
+    path: "{{ linstor_tls_dir }}/{{ item }}"
+    owner: root
+    group: "{{ linstor_tls_group }}"
+    mode: "0640"
+  loop: [keystore.p12, truststore.p12]
 
 - name: Configure the satellite for TLS
   ansible.builtin.template:
@@ -159,6 +197,7 @@
       set -euo pipefail;
       started=$(date -d "$(systemctl show {{ linstor_controller_service }} -p ActiveEnterTimestamp --value)" +%s);
       for f in {{ linstor_tls_dir }}/stores.sha256 {{ linstor_tls_dir }}/properties.changed
+      /etc/systemd/system/{{ linstor_controller_service }}.service.d/ongres-tls.conf
       {{ '/etc/linstor/linstor.toml' if linstor_tls_rest | bool else '' }}; do
       [ -e "$f" ] && [ "$(stat -c %Y "$f")" -gt "$started" ] && echo stale && exit 0; done; echo current
     executable: /bin/bash
