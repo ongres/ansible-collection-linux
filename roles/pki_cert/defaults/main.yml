@@ -1,0 +1,25 @@
+---
+# Leaf certificates issued by an OpenBao PKI mount and written on the host.
+#
+# Issued from the CONTROLLER (the machine running Ansible) with the operator's own OpenBao login
+# (`bao` reads BAO_TOKEN or ~/.vault-token), never with a token stored on the host: a host holds
+# its certificate and key, not the means to mint more. A run re-issues a certificate only when it is
+# missing, expires within pki_cert_renew_before, or its request changed (CN, SANs, role); otherwise
+# nothing is issued and nothing changes.
+
+# The OpenBao server, from the controller.
+pki_cert_bao_addr: ""
+pki_cert_mount: pki-rack
+pki_cert_bao_cli: bao
+
+# Directory on the host. Each certificate `n` becomes <dir>/<n>.crt, <dir>/<n>.key and
+# <dir>/<n>.request (what it was issued for), plus <dir>/ca.crt, the mount's CA.
+pki_cert_dir: /etc/ongres-pki
+pki_cert_owner: root
+pki_cert_group: root
+
+# Re-issue when the certificate expires within this many seconds (30 days).
+pki_cert_renew_before: 2592000
+
+# [{name, role, common_name, alt_names: [], ip_sans: [], ttl (optional), group (optional)}]
+pki_cert_certs: []

@@ -1,0 +1,83 @@
+---
+# ext4 filesystems that have shut themselves down, published for node_exporter's textfile collector.
+#
+# WHY IT IS IN THIS ROLE: the filesystems that do it are the ones under an Incus member — LINSTOR
+# volumes on DRBD lose their backing when the member loses quorum, and ext4 answers an unwritable
+# journal by refusing every write until it is unmounted and checked. The mount still reads `rw`
+# (plus `emergency_ro`), so nothing that watches mount options notices, and the symptom surfaces
+# instances away: on 2026-10-28 it was garm's database and Prometheus's TSDB, for 27 hours.
+#
+# NOTHING IS REPAIRED HERE. Recovery means stopping whatever uses the volume and running e2fsck,
+# which is a decision about downtime, not something a timer should take.
+#
+# NEEDS THE TEXTFILE COLLECTOR. Without
+#   node_exporter_extra_args: ["--collector.textfile.directory={{ incus_ovn_routes_textfile_dir }}"]
+# the .prom file is written and never read, which is indistinguishable from working.
+
+- name: Ensure the node_exporter textfile directory exists
+  ansible.builtin.file:
+    path: "{{ incus_ovn_routes_textfile_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Install the filesystem health checker
+  ansible.builtin.template:
+    src: incus-fs-check.sh.j2
+    dest: /usr/local/sbin/incus-fs-check
+    mode: "0755"
+
+- name: Install the filesystem health checker units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - incus-fs-check.service
+    - incus-fs-check.timer
+  register: _incus_fs_check_units
+
+- name: Reload systemd for the filesystem health checker
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: _incus_fs_check_units is changed
+
+- name: Enable the filesystem health timer
+  ansible.builtin.systemd_service:
+    name: incus-fs-check.timer
+    enabled: true
+    state: started
+
+# Publish now, so a role run leaves a reading behind rather than an empty directory until the
+# timer first fires. `changed_when: false` — a monitor observing is not a change.
+- name: Publish the filesystem health now
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/incus-fs-check
+  changed_when: false
+  check_mode: false
+
+- name: Read what the checker published
+  ansible.builtin.slurp:
+    src: "{{ incus_ovn_routes_textfile_dir }}/incus_fs.prom"
+  register: _incus_fs_check_metrics
+  failed_when: false
+  changed_when: false
+
+- name: Report that filesystem health could not be read on this host
+  ansible.builtin.debug:
+    msg: >-
+      incus-fs-check wrote incus_fs_check_success 0 — it could not read
+      {{ incus_fs_check_mounts_file }}, or found no ext4 mount in it. Check
+      `journalctl -t incus-fs-check`. The timer retries every {{ incus_fs_check_interval }}.
+  when: >-
+    'incus_fs_check_success 0' in
+    (_incus_fs_check_metrics.content | default('') | b64decode)
+
+# Already unhealthy when the role runs is worth saying in the recap too, not only to the alerting.
+- name: Report filesystems on this host that have shut down or recorded errors
+  ansible.builtin.debug:
+    msg: >-
+      {{ (_incus_fs_check_metrics.content | default('') | b64decode).splitlines()
+         | select('match', '^incus_fs_unhealthy\{') | list }}
+  when: >-
+    'incus_fs_unhealthy{' in
+    (_incus_fs_check_metrics.content | default('') | b64decode)

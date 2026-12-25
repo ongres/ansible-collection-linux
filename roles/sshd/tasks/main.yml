@@ -1,0 +1,64 @@
+---
+- name: List the key exchange algorithms this OpenSSH supports
+  ansible.builtin.command: ssh -Q kex
+  register: _sshd_supported_kex
+  changed_when: false
+  check_mode: false
+
+- name: Keep the supported algorithms, in the declared order
+  ansible.builtin.set_fact:
+    _sshd_kex: "{{ sshd_kex_algorithms | select('in', _sshd_supported_kex.stdout_lines) | list }}"
+
+- name: Refuse a key exchange list with no post-quantum algorithm left
+  ansible.builtin.assert:
+    that: >-
+      sshd_kex_algorithms | length == 0
+      or (_sshd_kex | select('search', '^(mlkem|sntrup)') | list | length > 0)
+    fail_msg: >-
+      None of the post-quantum key exchanges in sshd_kex_algorithms is supported by this OpenSSH
+      ({{ _sshd_supported_kex.stdout_lines | join(', ') }}). Upgrade OpenSSH (9.0+ has sntrup761).
+
+- name: Write the sshd drop-in
+  block:
+    - name: Make the appliance root filesystem writable
+      ansible.builtin.command: rw
+      changed_when: false
+      when: sshd_pikvm | bool
+
+    - name: Write the drop-in
+      ansible.builtin.template:
+        src: sshd.conf.j2
+        dest: "{{ sshd_dropin_path }}"
+        mode: "0644"
+        backup: false
+      register: _sshd_dropin
+
+    # Validate the WHOLE effective config, the drop-in included, before sshd is reloaded: a broken
+    # file is removed again rather than left for the next restart to trip on.
+    - name: Validate the sshd configuration
+      ansible.builtin.command: sshd -t
+      changed_when: false
+      register: _sshd_test
+      failed_when: false
+
+    - name: Remove a drop-in that sshd rejects
+      ansible.builtin.file:
+        path: "{{ sshd_dropin_path }}"
+        state: absent
+      when: _sshd_test.rc != 0
+
+    - name: Fail on an invalid configuration
+      ansible.builtin.fail:
+        msg: "sshd -t rejected the configuration, drop-in removed: {{ _sshd_test.stderr }}"
+      when: _sshd_test.rc != 0
+  always:
+    - name: Make the appliance root filesystem read-only again
+      ansible.builtin.command: ro
+      changed_when: false
+      when: sshd_pikvm | bool
+
+- name: Reload sshd
+  ansible.builtin.systemd_service:
+    name: "{{ sshd_service }}"
+    state: reloaded
+  when: _sshd_dropin is changed

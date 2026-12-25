@@ -1,0 +1,39 @@
+---
+# Bring the pool into existence: already there, importable, or created from scratch.
+#
+# Its own task file so the create COMMAND can be exercised offline with a `zpool` stub on PATH —
+# main.yml opens with an `apt` task, which is a Python module and cannot be stubbed that way, so
+# anything left in main.yml is untestable without root. Same split as properties.yml.
+
+- name: Check if ZFS pool exists
+  ansible.builtin.command:
+    cmd: zpool list {{ zfs_pool_name }}
+  register: pool_exists
+  failed_when: false
+  changed_when: false
+  check_mode: false
+
+- name: Import ZFS pool if exported
+  ansible.builtin.command:
+    cmd: zpool import {{ zfs_pool_name }}
+  register: _pool_import
+  failed_when: false
+  changed_when: _pool_import.rc == 0
+  when: pool_exists.rc != 0
+
+# zfs_pool_properties_live is merged in here as well as being reconciled by properties.yml, so a
+# host built from scratch is created WITH those properties instead of acquiring them one task
+# later. The live dict wins on a key collision, which is the right way round: it is the one that
+# would otherwise be corrected immediately afterwards.
+- name: Create ZFS pool
+  ansible.builtin.command:
+    cmd: >-
+      zpool create
+      {% for key, value in (zfs_pool_properties | combine(zfs_pool_properties_live)).items() if value is not none %}
+      -o {{ key }}={{ value }}
+      {% endfor %}
+      {% for key, value in zfs_pool_fs_properties.items() if value is not none %}
+      -O {{ key }}={{ value }}
+      {% endfor %}
+      {{ zfs_pool_name }} {{ zfs_pool_vdev_string }}
+  when: pool_exists.rc != 0 and _pool_import.rc != 0

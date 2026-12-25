@@ -1,0 +1,160 @@
+---
+# One directory. Included per item so the whole sequence can be skipped cleanly when already done.
+
+- name: Set the dataset name for {{ item.path }}
+  ansible.builtin.set_fact:
+    _zr_ds: "{{ zfs_relocate_pool }}/{{ zfs_relocate_parent }}/{{ item.name }}"
+    _zr_staging: "{{ item.path }}{{ zfs_relocate_staging_suffix }}"
+
+- name: Read the dataset's current mountpoint
+  ansible.builtin.command:
+    cmd: zfs list -H -o mountpoint {{ _zr_ds }}
+  register: _zr_existing
+  failed_when: false
+  changed_when: false
+  check_mode: false
+
+# Already relocated: the dataset exists and claims the path. Nothing below runs, so a re-run never
+# stops a service or touches data.
+- name: Relocate {{ item.path }}
+  when: _zr_existing.rc != 0 or (_zr_existing.stdout | trim) != item.path
+  block:
+    - name: Check whether {{ item.path }} exists and has content
+      ansible.builtin.stat:
+        path: "{{ item.path }}"
+      register: _zr_src
+
+    # BEFORE measuring, not after. A running containerd garbage-collects overlayfs snapshots while
+    # `du` walks them, so the directory changes underfoot and du exits 1 — which is how this failed
+    # the first time it was run for real. Everything below needs the directory quiescent anyway.
+    - name: Stop the services holding {{ item.path }}
+      ansible.builtin.systemd_service:
+        name: "{{ svc }}"
+        state: stopped
+      loop: "{{ item.services | default([]) }}"
+      loop_control:
+        loop_var: svc
+      failed_when: false          # absent or already-stopped units are not an error
+
+    - name: Measure {{ item.path }}
+      ansible.builtin.command:
+        cmd: du -sx --block-size=1 {{ item.path }}
+      register: _zr_size
+      changed_when: false
+      check_mode: false
+      # du exits 1 if anything disappeared while it walked. With the services stopped that should
+      # not happen, but the total it prints is still correct and this is only sizing a headroom
+      # check — so accept it, and fail only if there is no total to read.
+      failed_when: _zr_size.stdout | length == 0
+      when: _zr_src.stat.exists
+
+    - name: Read free space in {{ zfs_relocate_pool }}
+      ansible.builtin.command:
+        cmd: zfs list -H -p -o available {{ zfs_relocate_pool }}
+      register: _zr_avail
+      changed_when: false
+      check_mode: false
+
+    # Refuse rather than fill the pool: a half-copied image store is worse than not starting.
+    - name: Assert the pool has room for {{ item.path }}
+      ansible.builtin.assert:
+        that: (_zr_avail.stdout | int) > (_zr_size.stdout.split()[0] | int) * 1.1
+        fail_msg: >-
+          {{ zfs_relocate_pool }} has {{ (_zr_avail.stdout | int / 1024 ** 3) | round(1) }} GiB free,
+          which is not enough for {{ item.path }}
+          ({{ (_zr_size.stdout.split()[0] | int / 1024 ** 3) | round(1) }} GiB plus 10% headroom).
+        quiet: true
+      when: _zr_src.stat.exists
+
+    - name: Move {{ item.path }} aside
+      # A rename within the same filesystem: instant, and needs no free space — which matters,
+      # since the filesystem this is reclaiming is typically the one that is full.
+      ansible.builtin.command:
+        cmd: mv {{ item.path }} {{ _zr_staging }}
+        removes: "{{ item.path }}"
+        creates: "{{ _zr_staging }}"
+      when: _zr_src.stat.exists
+
+    - name: Create {{ _zr_ds }} mounted at {{ item.path }}
+      community.general.zfs:
+        name: "{{ _zr_ds }}"
+        state: present
+        extra_zfs_properties: >-
+          {{ zfs_relocate_default_properties
+             | combine(item.properties | default({}))
+             | combine({'mountpoint': item.path}) }}
+
+    - name: Copy the data onto {{ _zr_ds }}
+      # -H is not optional: container image stores are heavily hardlinked, and without it the copy
+      # can be several times the size of the original. -AX carries ACLs and xattrs (overlayfs
+      # whiteouts and SELinux/AppArmor labels live there); --numeric-ids avoids remapping.
+      ansible.builtin.command:
+        cmd: rsync -aHAX --numeric-ids --delete {{ _zr_staging }}/ {{ item.path }}/
+      when: _zr_src.stat.exists
+      changed_when: true
+
+    - name: Count files on both sides of {{ item.path }}
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          echo "$(find {{ _zr_staging }} -xdev | wc -l) $(find {{ item.path }} -xdev | wc -l)"
+        executable: /bin/bash
+      register: _zr_counts
+      changed_when: false
+      when: _zr_src.stat.exists
+
+    - name: Assert the copy of {{ item.path }} is complete
+      ansible.builtin.assert:
+        that: _zr_counts.stdout.split()[0] | int == _zr_counts.stdout.split()[1] | int
+        fail_msg: >-
+          Copy verification failed for {{ item.path }}:
+          {{ _zr_counts.stdout.split()[0] }} entries in {{ _zr_staging }} but
+          {{ _zr_counts.stdout.split()[1] }} in {{ item.path }}. The original is intact at
+          {{ _zr_staging }} and nothing has been deleted — investigate before re-running.
+        quiet: true
+      when: _zr_src.stat.exists
+
+    # THE STEP THAT ACTUALLY FREES THE SPACE, and the only destructive one. It is reached only
+    # after rsync returned 0 and the counts matched.
+    - name: Delete the original {{ _zr_staging }}
+      ansible.builtin.file:
+        path: "{{ _zr_staging }}"
+        state: absent
+      when: _zr_src.stat.exists
+
+    # Only reached when the copy was verified (or there was nothing to copy). Deliberately NOT in
+    # an `always:` — restarting docker onto a freshly created, empty dataset would let it
+    # initialise a new store while the real one sits unreferenced under .zfs-migrating, turning a
+    # clean failure into a confusing one.
+    # Reverse order on the way up: `services` is written outermost-first (a CI runner before the
+    # engine it drives), so stopping follows the list and starting walks back down it.
+    - name: Start the services for {{ item.path }} again
+      ansible.builtin.systemd_service:
+        name: "{{ svc }}"
+        state: started
+      loop: "{{ item.services | default([]) | reverse | list }}"
+      loop_control:
+        loop_var: svc
+      failed_when: false
+
+  rescue:
+    - name: Explain the state {{ item.path }} was left in
+      ansible.builtin.fail:
+        msg: |
+          Relocating {{ item.path }} to {{ _zr_ds }} failed, and the services that use it have been
+          left STOPPED on purpose — starting them now could initialise an empty store over the top
+          of data that has not been verified.
+
+          Nothing has been deleted. Depending on how far it got, the original data is either still
+          at {{ item.path }}, or at {{ _zr_staging }} with the dataset mounted (and possibly
+          partly populated) at {{ item.path }}.
+
+          To recover by hand:
+            zfs list {{ _zr_ds }}                       # does the dataset exist?
+            ls {{ _zr_staging }}                        # the original, if the rename happened
+            # to roll back completely:
+            zfs destroy {{ _zr_ds }} && mv {{ _zr_staging }} {{ item.path }}
+            systemctl start {{ item.services | default([]) | join(' ') }}
+
+          Re-running this role after fixing the cause is safe: it copies from {{ _zr_staging }}
+          again and only deletes it once the file counts match.

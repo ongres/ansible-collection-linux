@@ -2,16 +2,29 @@
 - name: Install Incus
   ansible.builtin.apt:
     name: "{{ incus_packages }}"
-    state: present
+    state: "{{ incus_package_state }}"
     update_cache: true
     cache_valid_time: 3600
 
+# The package leaves the socket listening, but a recovery that stops it (wiping /var/lib/incus
+# after a failed join) does not, and then the check below cannot reach a daemon at all.
+- name: Make sure the Incus API socket is listening
+  ansible.builtin.systemd_service:
+    name: incus.socket
+    state: started
+  when: not ansible_check_mode
+
+# A daemon that does not answer is NOT an initialized one. The CLI prints its usage to STDOUT on a
+# connection error, so judging by stdout alone read a dead daemon as "already initialized" and
+# skipped the join — caught only by the pool-source assertion further on. Fail on the exit code
+# instead; check mode still tolerates it, since there the package may not be installed yet.
 - name: Check if Incus is already initialized
   ansible.builtin.command:
     cmd: incus storage list --format csv
   register: _incus_storage_check
+  check_mode: false
   changed_when: false
-  failed_when: false
+  failed_when: _incus_storage_check.rc != 0 and not ansible_check_mode
 
 - name: Initialize Incus
   when: _incus_storage_check.stdout == ""
@@ -32,6 +45,89 @@
         path: /tmp/incus-preseed.yml
         state: absent
 
+# `incus admin init` runs only on a fresh daemon (storage list empty). If Incus was ever
+# initialized BEFORE incus_storage_source was set, Incus auto-created the pool on the wrong
+# backing (e.g. a loop file instead of the intended ZFS dataset); every later run then skips
+# init and silently accepts it. When we expect a specific source, verify the existing pool
+# actually uses it and fail loudly otherwise, rather than masking the misconfiguration.
+- name: Verify the existing storage pool is backed by the intended source
+  when:
+    - _incus_storage_check.stdout != ""
+    - incus_storage_source | length > 0
+  block:
+    - name: Read the configured source of storage pool '{{ incus_storage_pool_name }}'
+      ansible.builtin.command:
+        cmd: >-
+          incus storage get {{ incus_storage_pool_name }} source
+          {{ '--target ' + incus_cluster_server_name if incus_cluster_enabled else '' }}
+      register: _incus_pool_source
+      check_mode: false
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the pool source matches incus_storage_source
+      ansible.builtin.assert:
+        that:
+          - (_incus_pool_source.stdout | trim) == incus_storage_source
+        fail_msg: >-
+          Incus storage pool '{{ incus_storage_pool_name }}' is backed by
+          '{{ (_incus_pool_source.stdout | trim) | default('<empty>', true) }}', not the intended
+          '{{ incus_storage_source }}'. Incus was almost certainly initialized before
+          incus_storage_source was configured; init is skipped on an already-initialized daemon,
+          so the pool must be recreated on the correct backing (delete + two-step
+          `incus storage create ... --target`). Refusing to continue so the mis-backed pool is
+          not silently accepted.
+        success_msg: >-
+          Incus storage pool '{{ incus_storage_pool_name }}' is correctly backed by
+          '{{ incus_storage_source }}'.
+
+# THE SAME ARGUMENT FOR THE CLUSTER ADDRESS, and it is not hypothetical.
+#
+# `incus_cluster_address` is read ONLY by the preseed, so on an initialized daemon it is inert —
+# which means a wrong value produces no error, changes nothing, and waits. Two things use it
+# anyway: `incus_service_dns_wait_name` derives from it (so the boot-order helper would wait on
+# the wrong name), and the next member to JOIN takes it as its own address in the cluster database.
+#
+# What made this worth a check: on the rack it is written as `"{{ ansible_host }}:8443"`, and
+# `ansible_host` comes from a SECOND, dynamic inventory that only some invocations pass. Run with
+# both inventories it is the MagicDNS name; run with the static one alone it silently degrades to
+# the short hostname, and the role would have rewritten the DNS-wait helper to match. A value that
+# depends on which `-i` flags were typed, with no error either way, is exactly the kind of drift
+# that stays invisible until a join does the wrong thing.
+#
+# Compared against the LIVE member address rather than against a convention, so this stays true
+# whatever that address happens to be.
+- name: Verify this member's declared cluster address matches the running daemon
+  when:
+    - _incus_storage_check.stdout != ""
+    - incus_cluster_enabled | bool
+    - incus_cluster_address | length > 0
+  block:
+    - name: Read the address this member is bound to
+      ansible.builtin.command:
+        cmd: incus config get core.https_address
+      register: _incus_live_address
+      check_mode: false
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the declared cluster address is the one in use
+      ansible.builtin.assert:
+        that:
+          - (_incus_live_address.stdout | trim) == incus_cluster_address
+        fail_msg: >-
+          This member is bound to
+          '{{ (_incus_live_address.stdout | trim) | default('<empty>', true) }}', but
+          incus_cluster_address says '{{ incus_cluster_address }}'. The daemon is already
+          initialized, so nothing here will correct it — but incus_service_dns_wait_name derives
+          from this value, and the next member to join takes it as its own address in the cluster
+          database. If the declared value renders from `ansible_host`, check whether this run was
+          given the inventory that sets it. Refusing to continue so the wrong address is not
+          written into a boot-order helper or into a join.
+        success_msg: >-
+          This member's declared cluster address matches the running daemon
+          ('{{ incus_cluster_address }}').
+
 - name: Add users to incus-admin group
   ansible.builtin.user:
     name: "{{ item }}"
@@ -43,7 +139,9 @@
 - name: Enable HTTPS remote API
   ansible.builtin.command:
     cmd: incus config set core.https_address :8443
-  when: incus_https_enabled | bool
+  # Cluster mode already binds the API to incus_cluster_address during init;
+  # rebinding to :8443 here would fight the cluster address, so skip it.
+  when: incus_https_enabled | bool and not (incus_cluster_enabled | bool)
   changed_when: false
 
 - name: Expose metrics endpoint on loopback

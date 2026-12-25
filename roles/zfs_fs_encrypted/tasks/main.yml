@@ -12,12 +12,14 @@
   register: pool_check
   failed_when: false
   changed_when: false
+  check_mode: false
 
 - name: Check if ZFS encrypted filesystem '{{ zfs_fs_encrypted_name }}' exists
   ansible.builtin.command: zfs list {{ zfs_fs_encrypted_pool }}/{{ zfs_fs_encrypted_name }}
   register: zfs_crypt_check
   failed_when: false
   changed_when: false
+  check_mode: false
   when: pool_check.rc == 0
 
 - name: Check if ZFS encryption keyfile exists
@@ -190,6 +192,7 @@
           display-manager.service
       register: _zfs_fs_encrypted_dm
       changed_when: false
+      check_mode: false
       failed_when: false
       when:
         - zfs_fs_encrypted_gate_display_manager | bool

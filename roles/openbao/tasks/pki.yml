@@ -1,0 +1,72 @@
+---
+# PKI secrets engines: a CA held by OpenBao, issuing short-lived leaves to the hosts that ask.
+#
+# Created once: the mount, and an INTERNAL root (its private key is generated inside OpenBao and
+# cannot be exported). A root is never regenerated here, because a new one invalidates every leaf
+# already issued and every truststore that pins the old one; rotating it is a deliberate procedure.
+# Roles are plain configuration and are written every run.
+#
+#   --tags pki   (openbao_pki_mounts, see defaults/main.yml)
+
+- name: List the mounted secrets engines (PKI)
+  ansible.builtin.command:
+    cmd: "{{ openbao_install_dir }}/bao secrets list -format=json"
+  environment: &bao_env
+    BAO_ADDR: "{{ openbao_local_addr }}"
+    BAO_TOKEN: "{{ _bao_admin_token }}"
+    BAO_SKIP_VERIFY: "true"
+  register: _bao_pki_secrets_list
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Enable the missing PKI mounts
+  ansible.builtin.command:
+    cmd: >-
+      {{ openbao_install_dir }}/bao secrets enable -path={{ item.path }}
+      -max-lease-ttl={{ item.max_ttl | default('87600h') }} pki
+  environment: *bao_env
+  loop: "{{ openbao_pki_mounts }}"
+  loop_control:
+    label: "{{ item.path }}"
+  when: (item.path ~ '/') not in (_bao_pki_secrets_list.stdout | from_json)
+  changed_when: true
+
+- name: Read each mount's CA
+  ansible.builtin.command:
+    cmd: "{{ openbao_install_dir }}/bao read -field=certificate {{ item.path }}/cert/ca"
+  environment: *bao_env
+  loop: "{{ openbao_pki_mounts }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: _bao_pki_ca
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Generate the internal root where a mount has none
+  ansible.builtin.command:
+    cmd: >-
+      {{ openbao_install_dir }}/bao write -field=certificate {{ item.item.path }}/root/generate/internal
+      common_name={{ item.item.root.common_name | quote }}
+      key_type={{ item.item.root.key_type | default('ec') }}
+      key_bits={{ item.item.root.key_bits | default(384) }}
+      ttl={{ item.item.max_ttl | default('87600h') }}
+      issuer_name=root
+  environment: *bao_env
+  loop: "{{ _bao_pki_ca.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+  when: item.rc != 0 or (item.stdout | trim | length) == 0
+  changed_when: true
+
+- name: Write the PKI roles
+  ansible.builtin.command:
+    cmd: >-
+      {{ openbao_install_dir }}/bao write {{ item.0.path }}/roles/{{ item.1.name }}
+      {% for k, v in item.1.items() if k != 'name' %}{{ k }}={{ (v | join(',') if v is iterable and v is not string else (v | string | lower if v is boolean else v)) | quote }} {% endfor %}
+  environment: *bao_env
+  loop: "{{ openbao_pki_mounts | subelements('roles', skip_missing=True) }}"
+  loop_control:
+    label: "{{ item.0.path }}/roles/{{ item.1.name }}"
+  changed_when: false   # a write of the same configuration; OpenBao does not report a diff

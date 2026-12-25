@@ -1,0 +1,21 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Ensure this host's kernel routes into the Incus OVN subnets
+# THIS UNIT IS THE PERSISTENCE. The route is in neither netplan nor networkd — the nexthop is
+# allocated by Incus and resolved at run time rather than written down — so something has to put
+# it back on every boot, and this is that something. The timer beside it is drift repair, which is
+# a different job.
+After=network-online.target incus.service
+# Wants and not Requires on incus.service: on a host where incusd fails to start there is nothing
+# to route to, and failing this unit as well would only add a second red unit saying the same
+# thing. The script reports that case as check_success 0 instead.
+Wants=network-online.target incus.service
+
+[Service]
+Type=oneshot
+# Deliberately NOT RemainAfterExit: the timer triggers this same unit, and systemd will not
+# re-run a oneshot that is still "active" — the repair would fire once at boot and never again.
+ExecStart=/usr/local/sbin/incus-host-route-check
+
+[Install]
+WantedBy=multi-user.target

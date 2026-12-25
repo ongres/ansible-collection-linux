@@ -51,6 +51,7 @@
     cmd: timedatectl show --property=LocalRTC --value
   register: _chrony_local_rtc
   changed_when: false
+  check_mode: false
   when: chrony_rtc_in_utc | bool
 
 - name: Set the RTC to UTC

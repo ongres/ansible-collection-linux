@@ -1,0 +1,15 @@
+---
+# Renders the real template, so the suite tests what ships rather than a hand-substituted copy.
+- hosts: localhost
+  gather_facts: false
+  connection: local
+  vars:
+    incus_ovn_routes_textfile_dir: "{{ out_dir }}"
+    incus_inotify_max_file: "{{ maxfile }}"
+    incus_inotify_top_uids: "{{ top | default(5) }}"
+  tasks:
+    - name: Render the inotify usage checker
+      ansible.builtin.template:
+        src: "../../templates/incus-inotify-check.sh.j2"
+        dest: "{{ out_dir }}/incus-inotify-check"
+        mode: "0755"

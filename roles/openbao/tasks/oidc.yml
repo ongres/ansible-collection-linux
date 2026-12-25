@@ -1,0 +1,210 @@
+---
+# Google Workspace login, via OpenBao's built-in JWT/OIDC auth method.
+#
+# Needs a token with sudo on sys/auth — the root token, at bootstrap. Same shape
+# as audit.yml: a one-shot, deliberately-privileged step.
+#
+#   --tags oidc -e openbao_oidc_enabled=true -e openbao_oidc_token=<root>
+#
+# The client id and secret are resolved on the CONTROLLER through the `secret`
+# CLI (keybase is logged in as a person; the gateway has no keybase identity and
+# must not have one — it is the thing keybase bootstraps). They are then written
+# into OpenBao over the loopback listener.
+
+- name: Assert the OIDC inputs were supplied
+  ansible.builtin.assert:
+    that:
+      - openbao_oidc_client_id_secret | length > 0
+      - openbao_oidc_client_secret_secret | length > 0
+      - openbao_oidc_bound_domain | length > 0
+      - openbao_oidc_redirect_uris | length > 0
+    quiet: true
+    fail_msg: >-
+      openbao_oidc_token (sudo on sys/auth — the root token at bootstrap), the
+      two secret names, openbao_oidc_bound_domain and openbao_oidc_redirect_uris
+      are all required when openbao_oidc_enabled is true.
+
+# openbao_oidc_bound_domain is NOT belt-and-braces theatre. The Google OAuth
+# consent screen's "Internal" user type is what restricts login to the Workspace
+# domain, and it is a checkbox in a console this repo cannot see. Binding the
+# `hd` claim here means that if the app is ever flipped to External, the role
+# still refuses everyone outside the domain.
+- name: Resolve the client credentials on the controller
+  ansible.builtin.command:
+    cmd: "{{ openbao_secret_cli }} get {{ item }}"
+  delegate_to: localhost
+  become: false
+  register: _bao_oidc_creds
+  changed_when: false
+  no_log: true
+  # Read-only, and skipping it in --check would leave the asserts below with
+  # nothing to judge -- which is exactly the run where you want them to speak.
+  check_mode: false
+  # A missing secret is the EXPECTED first-run state, not an error to abort on.
+  # Letting it fail here would surface as a censored, unreadable failure (no_log
+  # hides the reason) instead of the assert below, which explains what to do.
+  failed_when: false
+  loop:
+    - "{{ openbao_oidc_client_id_secret }}"
+    - "{{ openbao_oidc_client_secret_secret }}"
+
+# The failure people actually hit, so it carries the whole remedy rather than a
+# pointer to a document. Google has no API for creating this client -- not
+# Terraform, not gcloud, not Ansible -- so a human has to have been to the
+# console, and this is the moment they find out.
+- name: Assert both resolved
+  ansible.builtin.assert:
+    that:
+      - _bao_oidc_creds.results | map(attribute='rc') | select('!=', 0) | list | length == 0
+      - _bao_oidc_creds.results | map(attribute='stdout') | select('equalto', '') | list | length == 0
+    quiet: true
+    fail_msg: |-
+      OIDC client credentials are missing from the secret store.
+
+      Google has no API for creating a consent-screen OAuth client -- not
+      Terraform, not gcloud, not this role -- so it is created once, by hand:
+
+        1. {{ openbao_oidc_console_url | default('https://console.cloud.google.com/auth/branding') }}
+           A fresh project shows a "Get started" button, not a form.
+        2. App name: {{ openbao_oidc_app_name | default('the project name') }}
+           Support email + contact email: mandatory, cannot be skipped.
+           AUDIENCE: INTERNAL  <- the choice that matters. External lets ANY
+           Google account on earth attempt a login against this store, and it
+           also drops the exemption from Google's app verification and paid
+           third-party security assessment.
+           Then agree to the terms and Create.
+        3. Clients -> Create client -> Application type: Web application.
+           Name it {{ openbao_oidc_app_name | default('the same') }} too, then ADD BOTH REDIRECT URIS
+           BEFORE clicking Create -- the wizard does not prompt for them, and a
+           client without them looks healthy until the first login fails:
+      {% for u in openbao_oidc_redirect_uris %}
+             {{ u }}
+      {% endfor %}
+           They are two different flows. Registering one and not the other
+           breaks only the path nobody tested.
+        4. secret put {{ openbao_oidc_client_id_secret }}
+           secret put {{ openbao_oidc_client_secret_secret }}
+
+      It is once per LIFETIME, not once per rebuild: both halves live in the
+      secret store, so recreating the host never needs a new client.
+
+# Catches the two credentials most likely to be pasted here by mistake, both of
+# which come from following a plausible-looking Google doc: a Workforce Identity
+# Federation client (projects/*/locations/*/oauthClients/*) and a service account
+# key. Neither is a relying party registered with accounts.google.com, and both
+# would fail later at the login screen rather than here.
+- name: Assert the client id is a consent-screen OAuth client
+  ansible.builtin.assert:
+    that:
+      - _bao_oidc_creds.results[0].stdout is search('\.apps\.googleusercontent\.com$')
+    quiet: true
+    fail_msg: >-
+      '{{ openbao_oidc_client_id_secret }}' does not look like a Google OAuth
+      client id -- those end in `.apps.googleusercontent.com`. A Workforce
+      Identity Federation client
+      (`projects/*/locations/global/oauthClients/*`, from
+      `gcloud iam oauth-clients create`) is a DIFFERENT object: it obtains Google
+      Cloud tokens for a workforce-pool identity and is not a relying party
+      registered with accounts.google.com. Create a Web application client on the
+      consent screen instead.
+
+- name: Enable the OIDC auth method
+  ansible.builtin.command:
+    cmd: "{{ openbao_install_dir }}/bao auth enable -path={{ openbao_oidc_path }} oidc"
+  environment: &oidc_env
+    BAO_ADDR: "{{ openbao_local_addr }}"
+    BAO_TOKEN: "{{ _bao_admin_token }}"
+    BAO_SKIP_VERIFY: "true"
+  register: _bao_oidc_enable
+  changed_when: _bao_oidc_enable.rc == 0
+  # Already enabled is the normal case on re-run, not an error.
+  failed_when:
+    - _bao_oidc_enable.rc != 0
+    - "'path is already in use' not in (_bao_oidc_enable.stderr | default(''))"
+  no_log: true
+
+# Without this the method is mounted, correct, and INVISIBLE. The UI login page
+# builds its list of methods from `sys/internal/ui/mounts`, which it reads
+# unauthenticated; mounts are `hidden` by default, so that list comes back empty
+# and the page offers only a token field. Nothing in `bao auth list`, the role,
+# or `auth_url` hints at it -- the symptom is a browser landing on
+# /ui/vault/auth?with=token with no Google button, which reads like the OIDC
+# config never applied.
+- name: Read the mount's current listing visibility
+  ansible.builtin.command:
+    cmd: "{{ openbao_install_dir }}/bao read -field=listing_visibility sys/auth/{{ openbao_oidc_path }}/tune"
+  environment: *oidc_env
+  register: _bao_oidc_tune
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  no_log: true
+
+- name: Advertise the method on the UI login page
+  ansible.builtin.command:
+    cmd: >-
+      {{ openbao_install_dir }}/bao auth tune
+      -listing-visibility={{ openbao_oidc_listing_visibility }}
+      {{ openbao_oidc_path }}/
+  environment: *oidc_env
+  when: _bao_oidc_tune.stdout | default('') | trim != openbao_oidc_listing_visibility
+  changed_when: true
+  no_log: true
+
+- name: Configure the provider
+  ansible.builtin.command:
+    argv:
+      - "{{ openbao_install_dir }}/bao"
+      - write
+      - "auth/{{ openbao_oidc_path }}/config"
+      - "oidc_discovery_url={{ openbao_oidc_discovery_url }}"
+      - "oidc_client_id={{ _bao_oidc_creds.results[0].stdout }}"
+      - "oidc_client_secret={{ _bao_oidc_creds.results[1].stdout }}"
+      - "default_role={{ openbao_oidc_default_role }}"
+  environment: *oidc_env
+  changed_when: true
+  no_log: true
+
+# One role per policy set. `user_claim: email` rather than `sub` so the audit log
+# names a person rather than an opaque Google subject id — the point of having an
+# audit device at all. It is also one of the two values (with `sub`) that Google
+# Workspace group queries require, so phase 2 does not have to change it.
+# The whole payload as JSON on stdin, NOT `bao write key=value`. The CLI's k=v
+# parser treats every value as a string, so a map field fails with:
+#   error converting input for field "bound_claims": expected type
+#   'map[string]interface {}', got unconvertible type 'string'
+# Reading the body from stdin also keeps the lists as real JSON arrays rather
+# than comma-joined strings the server has to re-split.
+#
+# role_type is explicit: the jwt backend serves both `jwt` and `oidc` roles, and
+# a role that silently comes out the wrong type fails at login, not here.
+- name: Define the roles
+  ansible.builtin.command:
+    cmd: "{{ openbao_install_dir }}/bao write auth/{{ openbao_oidc_path }}/role/{{ item.name }} -"
+    stdin: >-
+      {{ {
+           'role_type': 'oidc',
+           'user_claim': 'email',
+           'oidc_scopes': openbao_oidc_scopes,
+           'bound_claims': ({'hd': openbao_oidc_bound_domain}
+             | combine({'email': item.emails} if item.emails | default([]) | length > 0 else {})),
+           'allowed_redirect_uris': openbao_oidc_redirect_uris,
+           'token_policies': item.policies,
+           'token_ttl': item.ttl | default(openbao_oidc_token_ttl),
+           'token_max_ttl': item.max_ttl | default(openbao_oidc_token_max_ttl),
+         } | to_json }}
+  environment: *oidc_env
+  loop: "{{ openbao_oidc_roles }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: true
+
+- name: Report how to log in
+  ansible.builtin.debug:
+    msg: >-
+      OIDC is configured against {{ openbao_oidc_discovery_url }}, bound to the
+      '{{ openbao_oidc_bound_domain }}' hosted domain, with roles:
+      {{ openbao_oidc_roles | map(attribute='name') | join(', ') }}.
+      Verify BOTH paths before revoking the root token — the browser UI and
+      `bao login -method=oidc` use DIFFERENT redirect URIs, and a missing one
+      fails only on the path nobody tested.

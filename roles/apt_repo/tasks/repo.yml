@@ -4,6 +4,13 @@
     url: "{{ _repo.gpg_key_url }}"
     dest: "{{ _repo.dearmor | ternary('/tmp/' + _repo.name + '.asc', _repo.gpg_keyring_path) }}"
     mode: "0644"
+  register: _repo_key
+  # In check mode get_url only asks, with HEAD, and a keyserver's /pks/lookup
+  # refuses HEAD (405) while serving GET: the real run downloads fine. That
+  # answer, in check mode only, is not a failure; every other one still is.
+  failed_when: >-
+    _repo_key is failed
+    and not (ansible_check_mode and (_repo_key.status_code | default(0)) == 405)
 
 - name: "{{ _repo.name }} | Install gnupg (required to dearmor)"
   ansible.builtin.apt:

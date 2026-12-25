@@ -1,0 +1,138 @@
+---
+# Fail on the two things that cannot be defaulted, and fail BEFORE installing anything: a runner
+# installed with no token is a service that crash-loops in `verify` and a host that looks
+# configured.
+- name: Assert this architecture has a package to install
+  ansible.builtin.assert:
+    that: gitlab_runner_docker_arch | length > 0
+    quiet: true
+    fail_msg: >-
+      No Debian architecture mapping for '{{ ansible_architecture }}'
+      (known: {{ gitlab_runner_docker_arch_map.keys() | list | join(', ') }}). Extend
+      gitlab_runner_docker_arch_map.
+
+- name: Assert every runner has a token
+  ansible.builtin.assert:
+    that: (item.token | default('')) | length > 0
+    quiet: true
+    fail_msg: >-
+      Runner '{{ item.name | default(gitlab_runner_docker_name) }}'
+      ({{ item.url | default(gitlab_runner_docker_gitlab_url) }}) has no token. A `glrt-`
+      authentication token identifies exactly one runner: mint one in GitLab for this
+      architecture, store it, and pass it in — this role never registers a runner itself.
+  loop: "{{ gitlab_runner_docker_runners }}"
+  loop_control:
+    label: "{{ item.name | default(gitlab_runner_docker_name) }} @ {{ item.url | default(gitlab_runner_docker_gitlab_url) }}"
+  no_log: true
+
+- name: Warn when a package will not be verified
+  ansible.builtin.debug:
+    msg: >-
+      No checksum for '{{ item }}' in gitlab_runner_docker_deb_checksums, so that .deb is
+      installed unverified. Add the value from v{{ gitlab_runner_docker_version }}/release.sha256.
+  loop:
+    - "{{ gitlab_runner_docker_arch }}"
+    - helper-images
+  when: gitlab_runner_docker_deb_checksums[item] | default('') | length == 0
+
+# From GitLab's published .deb rather than an APT repository: nothing third-party ends up in
+# sources.list, and an upgrade is a change to gitlab_runner_docker_version.
+# HELPER IMAGES FIRST, and it is not cosmetic: the runner .deb declares an exact-version
+# dependency on it, so dpkg refuses the runner on its own with "Dependency is not satisfiable".
+- name: Install gitlab-runner from GitLab's published packages
+  ansible.builtin.include_role:
+    name: deb_url
+  vars:
+    deb_url_packages:
+      - name: gitlab-runner-helper-images
+        version: "{{ gitlab_runner_docker_version }}"
+        url: "{{ gitlab_runner_docker_helper_deb_url }}"
+        checksum: "{{ gitlab_runner_docker_deb_checksums['helper-images'] | default(omit, true) }}"
+      - name: gitlab-runner
+        version: "{{ gitlab_runner_docker_version }}"
+        url: "{{ gitlab_runner_docker_deb_url }}"
+        checksum: "{{ gitlab_runner_docker_deb_checksums[gitlab_runner_docker_arch] | default(omit, true) }}"
+
+# Before the service starts: docker creates a missing bind-mount source as root, or refuses it,
+# and either way the failure surfaces inside a job rather than here.
+- name: Create the runner's state directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ ([gitlab_runner_docker_builds_dir, gitlab_runner_docker_cache_dir]
+            + gitlab_runner_docker_state_dirs) | unique }}"
+
+# Templated rather than produced by `gitlab-runner register`: an authentication token needs no
+# registration call, and a rendered file is the whole configuration in one reviewable place
+# instead of state accumulated by a command.
+- name: Write the runner configuration
+  ansible.builtin.template:
+    src: config.toml.j2
+    dest: /etc/gitlab-runner/config.toml
+    owner: root
+    group: root
+    # It holds the token, and the runner runs as root.
+    mode: "0600"
+  no_log: true
+  notify: Restart gitlab-runner
+
+- name: Ensure the gitlab-runner service is enabled and running
+  ansible.builtin.service:
+    name: gitlab-runner
+    state: started
+    enabled: true
+
+# The real check that the token is valid and GitLab is reachable: `verify` asks GitLab whether
+# this runner exists, so a revoked or mistyped token fails here rather than on the first job.
+- name: Verify the runner is registered with GitLab
+  ansible.builtin.command:
+    cmd: gitlab-runner verify
+  register: _glr_verify
+  changed_when: false
+  check_mode: false
+  failed_when: _glr_verify.rc != 0
+
+# VALID IS NOT THE SAME AS RIGHT. `verify` above passes for any token GitLab recognises, so a
+# token copied from the wrong runner leaves everything green while this host answers for someone
+# else's jobs — a host registered against an amd64 entry will take amd64 work and fail it in ways
+# that look like anything but a swapped token. Asking GitLab which runner the token IS costs one
+# request and no extra credential.
+- name: Ask GitLab which runner each token identifies
+  ansible.builtin.uri:
+    url: "{{ item.url | default(gitlab_runner_docker_gitlab_url) | regex_replace('/$', '') }}/api/v4/runners/verify"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      token: "{{ item.token }}"
+    status_code: [200, 201]
+  register: _glr_identity
+  changed_when: false
+  check_mode: false
+  # The response body carries the token back: never let it reach the output.
+  no_log: true
+  loop: "{{ gitlab_runner_docker_runners }}"
+  when: item.expected_id | default('') | string | length > 0
+
+# Looped by INDEX, not over the results: a result's `item` is the runner entry, token included, and
+# a failed loop item prints it.
+- name: Assert each token belongs to the expected runner
+  ansible.builtin.assert:
+    that: _glr_r.json.id | int == _glr_runner.expected_id | int
+    quiet: true
+    fail_msg: >-
+      The token of '{{ _glr_runner.name | default(gitlab_runner_docker_name) }}'
+      ({{ _glr_runner.url | default(gitlab_runner_docker_gitlab_url) }}) belongs to runner
+      {{ _glr_r.json.id | default('unknown') }}, not {{ _glr_runner.expected_id }}. The service is
+      running and registered — against the WRONG runner, so it will take that runner's jobs. Store
+      the right token for {{ gitlab_runner_docker_arch }} and re-run; pause the other runner in
+      GitLab meanwhile.
+  vars:
+    _glr_r: "{{ _glr_identity.results[item] }}"
+    _glr_runner: "{{ gitlab_runner_docker_runners[item] }}"
+  loop: "{{ range(gitlab_runner_docker_runners | length) | list }}"
+  loop_control:
+    label: "{{ _glr_runner.name | default(gitlab_runner_docker_name) }} @ {{ _glr_runner.url | default(gitlab_runner_docker_gitlab_url) }}"
+  when: _glr_r.skipped is not defined

@@ -1,0 +1,154 @@
+---
+# OVN on THIS HOST: the packages, the ovn-central RAFT DB (central nodes) and the ovn-controller
+# Geneve encapsulation (all nodes). Nothing here talks to Incus.
+#
+# Split out of ovn.yml and run BEFORE install.yml, because a JOINING member needs it first: when the
+# cluster has a project with `features.networks` (CAPN's), the join creates that project locally and
+# incusd refuses with "OVN is required for projects with features.networks enabled" on a host whose
+# OVS is not up yet. ovn.yml used to run after the join, so the join could never succeed — found
+# joining ibiza, 2026-10-29; eros's rejoin a month earlier predated a networked project.
+
+- name: Derive OVN connection settings
+  ansible.builtin.set_fact:
+    _incus_ovn_nb: >-
+      {{ incus_ovn_northbound_connection if (incus_ovn_northbound_connection | length > 0)
+         else ('unix:/run/ovn/ovnnb_db.sock' if incus_ovn_db_local_only
+               else (incus_ovn_central_addresses | map('regex_replace', '^', 'tcp:') | map('regex_replace', '$', ':6641') | join(','))) }}
+    _incus_ovn_sb: >-
+      {{ incus_ovn_southbound_connection if (incus_ovn_southbound_connection | length > 0)
+         else ('unix:/run/ovn/ovnsb_db.sock'
+               if (incus_ovn_db_local_only or (incus_ovn_central_addresses | length == 1 and incus_ovn_central))
+               else (incus_ovn_central_addresses | map('regex_replace', '^', 'tcp:') | map('regex_replace', '$', ':6642') | join(','))) }}
+    _incus_ovn_encap_ip: >-
+      {{ incus_ovn_encap_address if (incus_ovn_encap_address | length > 0)
+         else (incus_ovn_local_address if (incus_ovn_local_address | length > 0) else '127.0.0.1') }}
+
+# ovsdb clients are leader-only by default, and a single unix socket gives them nothing else to
+# try — so on a RAFT follower every client fails with "database connection failed ()". Verified on
+# hardware 2026-09-11: OK on the leader, FAIL on both followers.
+- name: Assert the OVN databases are single-central when they are local-only
+  ansible.builtin.assert:
+    that:
+      - incus_ovn_central
+      - incus_ovn_central_addresses | length <= 1
+    fail_msg: >-
+      incus_ovn_db_local_only works only for a SINGLE ovn-central. ovsdb clients are leader-only,
+      so a unix-socket client on a RAFT follower cannot reach the database and has no other
+      address to fall back to. For a clustered central, leave it false and put
+      incus_ovn_local_address on a trusted network (Tailscale), keeping the Geneve data plane on
+      the LAN via incus_ovn_encap_address.
+  when: incus_ovn_db_local_only
+
+# --- Packages ---
+- name: Install OVN host packages (all members)
+  ansible.builtin.apt:
+    name: "{{ incus_ovn_host_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install OVN central packages
+  ansible.builtin.apt:
+    name: "{{ incus_ovn_central_packages }}"
+    state: present
+  when: incus_ovn_central
+
+# --- OVN central RAFT DB (central nodes) ---
+- name: Configure ovn-central options
+  ansible.builtin.template:
+    src: ovn-central.j2
+    dest: /etc/default/ovn-central
+    mode: "0644"
+  register: _incus_ovn_central_conf
+  when: incus_ovn_central
+
+- name: Restart ovn-central after config change
+  ansible.builtin.systemd_service:
+    name: ovn-central
+    state: restarted
+    enabled: true
+  when: incus_ovn_central and _incus_ovn_central_conf is changed
+
+- name: Ensure ovn-central is enabled and running
+  ansible.builtin.systemd_service:
+    name: ovn-central
+    state: started
+    enabled: true
+  when: incus_ovn_central
+
+# --- A host that is NOT a central, but still runs one ---
+# OVN RAFT has no non-voting members: every server can be elected leader. So a host that must
+# never lead the databases cannot be a server at all — and turning one off is a LEAVE, not a stop.
+# A stopped server stays in the cluster's membership as a dead voter, raising the majority without
+# adding anyone who can vote for it: exactly how a reinstalled member's old identity was left behind
+# in both databases on this role's first rack, cutting it to zero fault tolerance unnoticed.
+- name: Read whether ovn-central is running on a non-central host
+  ansible.builtin.command:
+    cmd: systemctl is-active ovn-central
+  register: _incus_ovn_central_active
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: not incus_ovn_central
+
+- name: Leave the OVN RAFT clusters, then stop ovn-central
+  when:
+    - not incus_ovn_central
+    - (_incus_ovn_central_active.stdout | default('') | trim) == 'active'
+  block:
+    - name: Leave the {{ item.db }} cluster
+      ansible.builtin.command:
+        cmd: ovn-appctl -t /var/run/ovn/{{ item.ctl }} cluster/leave {{ item.db }}
+      loop: "{{ _incus_ovn_dbs }}"
+      changed_when: true
+
+    # The departure is committed by the REMAINING servers; until then the leaving one is still
+    # counted. Stopping early would strand it exactly as a plain stop would.
+    - name: Wait until the {{ item.db }} departure is committed
+      ansible.builtin.command:
+        cmd: ovn-appctl -t /var/run/ovn/{{ item.ctl }} cluster/status {{ item.db }}
+      register: _incus_ovn_leave_status
+      until: >-
+        _incus_ovn_leave_status.rc != 0
+        or 'left cluster' in _incus_ovn_leave_status.stdout
+      retries: 30
+      delay: 2
+      changed_when: false
+      failed_when: false
+      loop: "{{ _incus_ovn_dbs }}"
+      # Nothing was left in check mode, and a skipped command has no rc for `until` to read.
+      when: not ansible_check_mode
+
+    - name: Stop and disable ovn-central
+      ansible.builtin.systemd_service:
+        name: ovn-central
+        state: stopped
+        enabled: false
+  vars:
+    _incus_ovn_dbs:
+      - { ctl: ovnnb_db.ctl, db: OVN_Northbound }
+      - { ctl: ovnsb_db.ctl, db: OVN_Southbound }
+
+# --- ovn-controller encapsulation (all members) ---
+- name: Ensure ovn-host is enabled and running
+  ansible.builtin.systemd_service:
+    name: ovn-host
+    state: started
+    enabled: true
+
+- name: Read current OVS ovn-remote
+  ansible.builtin.command:
+    cmd: ovs-vsctl --if-exists get open_vswitch . external_ids:ovn-remote
+  register: _incus_ovs_remote
+  check_mode: false
+  changed_when: false
+
+- name: Configure Open vSwitch for OVN
+  ansible.builtin.command:
+    cmd: >-
+      ovs-vsctl set open_vswitch .
+      external_ids:ovn-remote={{ _incus_ovn_sb }}
+      external_ids:ovn-encap-type=geneve
+      external_ids:ovn-encap-ip={{ _incus_ovn_encap_ip }}
+  when: (_incus_ovs_remote.stdout | trim | trim('"')) != _incus_ovn_sb
+  changed_when: true

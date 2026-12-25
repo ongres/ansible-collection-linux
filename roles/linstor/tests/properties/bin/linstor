@@ -1,0 +1,10 @@
+#!/bin/bash
+# linstor stub for the resource-group properties suite. Every invocation is logged, so the suite
+# asserts on the ARGUMENTS the role passes; the `list` calls answer from fixtures in the shape the
+# real client returns (`-m --output-version v1`: a list of API replies, each a list of entities).
+printf '%s\n' "$*" >> "${CALLS:-/dev/null}"
+case " $* " in
+  *" resource-group list "*) cat "${RG_JSON:?}" ;;
+  *" -m "*" list "*)         echo '[[]]' ;;
+  *) : ;;
+esac

@@ -6,6 +6,7 @@
   ansible.builtin.command: which fwupdmgr
   register: fwupdmgr_check
   changed_when: false
+  check_mode: false
   failed_when: false
 
 - name: Manage firmware
@@ -19,6 +20,7 @@
       ansible.builtin.command: fwupdmgr get-updates --json --no-unreported-check
       register: _firmware_upgrade_updates
       changed_when: false
+      check_mode: false
       failed_when: false
 
     # fwupd exits non-zero and prints a human message when there is

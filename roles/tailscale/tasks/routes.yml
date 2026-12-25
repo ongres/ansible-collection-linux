@@ -1,0 +1,126 @@
+---
+# Reconcile the subnet routes this host advertises to the tailnet.
+#
+# WHY THIS IS NOT `tailscale_up_args`. `tailscale up` runs exactly once, on the join, and every
+# host that matters here joined long ago — on the rack, at PiKVM autoinstall time. An
+# `--advertise-routes` added to the join arguments after that is a string nobody ever passes to a
+# command nobody ever runs again. `tailscale set` changes one preference on a live daemon, which is
+# the only thing that can work on an already-joined node, so routes get their own reconcile.
+#
+# It runs on EVERY play, compares against what the daemon actually holds, and reports changed only
+# when it moved something.
+
+- name: Reconcile the advertised subnet routes
+  # The precondition lives HERE, on the file that depends on it, rather than only on the include in
+  # main.yml — so the distinction between "undefined, do not manage" and "[], manage and clear" is
+  # exercised by the same tests that exercise everything else this file does.
+  when: (tailscale_advertise_routes | default(None)) is not none
+  block:
+    - name: Read the subnet routes Tailscale currently advertises
+      ansible.builtin.command:
+        cmd: tailscale debug prefs
+      register: _tailscale_prefs_raw
+      changed_when: false
+      failed_when: false
+      # A read: check mode must run it too, or the assertion below sees an empty answer.
+      check_mode: false
+
+    # A daemon that will not answer is NOT evidence that nothing is advertised. Acting on that silence
+    # would let an empty declaration look like agreement and quietly withdraw a live route.
+    - name: Require the Tailscale preferences to be readable before changing them
+      ansible.builtin.assert:
+        that:
+          - _tailscale_prefs_raw.rc == 0
+          - (_tailscale_prefs_raw.stdout | default('')) | length > 0
+        quiet: true
+        fail_msg: |
+          Could not read this host's Tailscale preferences, so the advertised routes cannot be
+          reconciled: `tailscale debug prefs` exited {{ _tailscale_prefs_raw.rc }}.
+          {{ (_tailscale_prefs_raw.stderr | default('')) | trim }}
+          Refusing to continue rather than treat an unanswered daemon as "advertises nothing".
+
+    - name: Compare the advertised routes against what this host declares
+      vars:
+        _prefs: "{{ _tailscale_prefs_raw.stdout | from_json }}"
+      ansible.builtin.set_fact:
+        # `AdvertiseRoutes` is null when nothing is advertised, hence the `true` — which converts null,
+        # not just undefined. Sorted on both sides: the set is what matters, the order is not.
+        _tailscale_routes_have: "{{ (_prefs.AdvertiseRoutes | default([], true)) | unique | sort }}"
+        _tailscale_routes_want: "{{ tailscale_advertise_routes | unique | sort }}"
+
+    # `--advertise-exit-node` is STORED IN THIS VERY PREFERENCE, as 0.0.0.0/0 plus ::/0. So a host that
+    # is an exit node and declares `tailscale_advertise_routes: []` is asking, without knowing it, to
+    # stop being one — and it would stop silently, at the next unrelated play. Say so instead.
+    - name: Refuse to withdraw an exit-node advertisement as a side effect
+      vars:
+        _default_routes: "{{ _tailscale_routes_have | select('in', ['0.0.0.0/0', '::/0']) | list }}"
+      ansible.builtin.assert:
+        that:
+          - _default_routes | difference(_tailscale_routes_want) | length == 0
+        quiet: true
+        fail_msg: |
+          This host advertises {{ _default_routes | join(' and ') }} — it is an EXIT NODE — and
+          `tailscale_advertise_routes` does not include {{ _default_routes | difference(_tailscale_routes_want) | join(' and ') }}.
+          Applying this declaration would stop it being an exit node.
+
+          If that is intended, say so explicitly by declaring the routes you want it to keep; if it is
+          not, add {{ _default_routes | join(' and ') }} to the list, or leave
+          `tailscale_advertise_routes` undefined so this role does not manage routes on this host.
+
+    - name: Read this host's IP forwarding settings
+      ansible.builtin.command:
+        cmd: cat /proc/sys/net/ipv4/ip_forward /proc/sys/net/ipv6/conf/all/forwarding
+      register: _tailscale_forwarding
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: _tailscale_routes_want | length > 0
+
+    # A subnet router that cannot forward advertises a route to a black hole: the tailnet sends it
+    # traffic, the kernel drops it, and the symptom is a timeout with no error anywhere. Asserted and
+    # not set, because sysctls on these hosts belong to ongres.linux.sysctl — one owner per setting.
+    # IPv6 is only required when an IPv6 route is actually declared.
+    - name: Require IP forwarding on a subnet router
+      vars:
+        _fwd: "{{ _tailscale_forwarding.stdout_lines | default([]) }}"
+        _want_v6: "{{ _tailscale_routes_want | select('search', ':') | list | length > 0 }}"
+      ansible.builtin.assert:
+        that:
+          - _fwd | length == 2
+          - _fwd[0] | trim == '1'
+          - (not _want_v6) or (_fwd[1] | trim == '1')
+        quiet: true
+        fail_msg: |
+          This host declares subnet routes ({{ _tailscale_routes_want | join(', ') }}) but is not
+          forwarding: net.ipv4.ip_forward={{ _fwd[0] | default('(unreadable)') }},
+          net.ipv6.conf.all.forwarding={{ _fwd[1] | default('(unreadable)') }}.
+
+          Declare it in `sysctl_extra` (ongres.linux.sysctl owns sysctls on these hosts) and re-run:
+            sysctl_extra:
+              - name: net.ipv4.ip_forward
+                value: "1"
+          Do NOT rely on it already being 1 — Docker sets it as a side effect and would take it away
+          again the day Docker is removed.
+      when: _tailscale_routes_want | length > 0
+
+    - name: Apply the advertised subnet routes
+      # An empty value is how `tailscale set` is told to advertise nothing, so this one command covers
+      # adding, changing and withdrawing.
+      ansible.builtin.command:
+        cmd: "tailscale set --advertise-routes={{ _tailscale_routes_want | join(',') }}"
+      when: _tailscale_routes_have != _tailscale_routes_want
+      changed_when: true
+      register: _tailscale_routes_set
+
+    # Advertising is only this host's half. Until someone approves the route in the admin console the
+    # tailnet ignores it entirely, and the failure looks exactly like a routing problem on this host.
+    - name: Report that a newly advertised route still needs approval
+      ansible.builtin.debug:
+        msg: >-
+          Now advertising {{ _tailscale_routes_want | join(', ') }}
+          (was {{ (_tailscale_routes_have | join(', ')) | default('nothing', true) }}).
+          APPROVE IT at https://login.tailscale.com/admin/machines — an unapproved route is inert,
+          and clients need `tailscale set --accept-routes=true` to use it.
+      when:
+        - _tailscale_routes_set is changed
+        - _tailscale_routes_want | length > 0

@@ -1,0 +1,51 @@
+{# Managed by Ansible (ongres.linux.netplan_bridge) — do not edit on the host.
+   Netplan merges /etc/netplan/*.yaml in lexicographic order and later files win, so the
+   ethernets: block below overrides any DHCP the installer's 00- file set on a bridge port, and
+   keeps a disabled interface down whatever that file says about it. #}
+{% set _ports = (netplan_bridges | map(attribute='interfaces', default=[]) | map('list') | sum(start=[]) | unique | sort) if netplan_bridge_manage_ports else [] %}
+network:
+  version: 2
+{% if _ports | length > 0 or netplan_bridge_disabled_interfaces | length > 0 %}
+  ethernets:
+{% for port in _ports %}
+    {{ port }}:
+      dhcp4: false
+      dhcp6: false
+      accept-ra: false
+      optional: true
+{% endfor %}
+{% for nic in netplan_bridge_disabled_interfaces | unique | sort %}
+    {{ nic }}:
+      dhcp4: false
+      dhcp6: false
+      accept-ra: false
+      link-local: []
+      activation-mode: "off"
+      optional: true
+{% endfor %}
+{% endif %}
+  bridges:
+{% for br in netplan_bridges %}
+    {{ br.name }}:
+      interfaces: [{{ (br.interfaces | default([])) | join(', ') }}]
+      dhcp4: {{ (br.dhcp4 | default(false)) | lower }}
+      dhcp6: {{ (br.dhcp6 | default(false)) | lower }}
+      accept-ra: {{ (br.accept_ra | default(false)) | lower }}
+      optional: {{ (br.optional | default(true)) | lower }}
+{% if br.macaddress is defined %}
+      macaddress: {{ br.macaddress | lower }}
+{% endif %}
+{% if br.link_local is defined %}
+      link-local: {{ br.link_local | to_json }}
+{% endif %}
+{% if br.addresses is defined and br.addresses | length > 0 %}
+      addresses: {{ br.addresses | to_json }}
+{% endif %}
+{% if br.routes is defined and br.routes | length > 0 %}
+      routes: {{ br.routes | to_json }}
+{% endif %}
+{% if br.nameservers is defined %}
+      nameservers: {{ br.nameservers | to_json }}
+{% endif %}
+      parameters: {{ br.parameters | default({'stp': false, 'forward-delay': 0}) | to_json }}
+{% endfor %}

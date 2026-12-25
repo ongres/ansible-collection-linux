@@ -1,0 +1,198 @@
+---
+# Points Incus at the OVN northbound DB and, on one designated node (incus_ovn_manage_networks),
+# creates the physical uplink and the OVN overlay networks. Follows the Incus "How to set up OVN"
+# guide. The host half — packages, ovn-central, OVS encapsulation, and the `_incus_ovn_*` facts used
+# below — is ovn_host.yml, which main.yml runs before Incus is installed or joined.
+
+# --- Incus integration ---
+- name: Read current Incus OVN northbound connection
+  ansible.builtin.command:
+    cmd: incus config get network.ovn.northbound_connection
+  register: _incus_ovn_nb_current
+  check_mode: false
+  changed_when: false
+
+# network.ovn.northbound_connection is a CLUSTER-WIDE key: setting it makes incusd notify every
+# peer, and each peer validates it by connecting to its OWN OVS. So it cannot be set until every
+# member has Open vSwitch running — set it from one host, and run that host last. Setting it per
+# host fails on the first one with:
+#   Error: failed to notify peer <peer>:8443: Failed to connect to OVS: ...
+#   /run/openvswitch/db.sock: connect: no such file or directory
+# Measured on a three-member rack, 2026-09-11. On a standalone host there are no peers, so the
+# designated-node gate does not apply.
+- name: Set Incus OVN northbound connection
+  ansible.builtin.command:
+    cmd: incus config set network.ovn.northbound_connection {{ _incus_ovn_nb }}
+  when:
+    - (_incus_ovn_nb_current.stdout | trim) != (_incus_ovn_nb | trim)
+    - incus_ovn_manage_networks or not incus_cluster_enabled
+  changed_when: true
+
+# --- Uplink + OVN networks (one designated node) ---
+- name: Manage OVN uplink and overlay networks
+  when: incus_ovn_manage_networks and (incus_ovn_uplink_name | length > 0)
+  block:
+    # --all-projects, and the maps are keyed "<project>/<name>". A network can live in a project
+    # other than `default` — which is how a restricted client certificate scoped to that project
+    # can manage the network's load balancer — and without this the listing simply would not see
+    # it, so every run would try to create a network that already exists.
+    - name: List existing Incus networks
+      ansible.builtin.command:
+        cmd: incus network list --all-projects --format json
+      register: _incus_networks
+      check_mode: false
+      changed_when: false
+
+    # Map "<project>/<name>" -> status ("Pending" until finalized, then "Created") and -> live
+    # config. Keyed by project as well as name because two projects may each hold a network of the
+    # same name, and collapsing them would let one project's state answer for the other's.
+    #
+    # ROLE-PREFIXED task vars: a host fact of the same name outranks a task's `vars:`, so a bare
+    # `_keys` here was silently replaced by privileged_user's (a list of SSH keys) whenever it ran
+    # earlier in the play — the map then held no network at all, and the creates below ran against
+    # an uplink that already existed ("Network is not in pending state").
+    - name: Compute network status and config maps
+      ansible.builtin.set_fact:
+        _incus_net_status: "{{ dict(_incus_net_keys | zip(_incus_net_list | map(attribute='status') | list)) }}"
+        _incus_net_config: "{{ dict(_incus_net_keys | zip(_incus_net_list | map(attribute='config', default={}) | list)) }}"
+      vars:
+        _incus_net_list: "{{ _incus_networks.stdout | from_json }}"
+        _incus_net_keys: >-
+          {{ _incus_net_list | map(attribute='project', default='default') | list
+             | zip(_incus_net_list | map(attribute='name') | list)
+             | map('join', '/') | list }}
+
+    # Every create below is guarded on ABSENCE, so editing incus_ovn_uplink_config or a network's
+    # config after the network exists would otherwise do nothing and still report success — the
+    # same shape as the storage-pool bug where a wrong first result froze in place invisibly. Flatten
+    # what is declared so it can be compared against what is live.
+    - name: Flatten the declared network configuration
+      ansible.builtin.set_fact:
+        _incus_net_declared: "{{ _declared_uplink + _declared_overlays }}"
+      vars:
+        # `net` is the map key, i.e. "<project>/<name>". The uplink is always in `default` — it
+        # is a physical network shared into every project that names it as an uplink — while an
+        # overlay lives wherever it is declared.
+        _declared_uplink: >-
+          {{ incus_ovn_uplink_config | dict2items
+             | map('combine', {'net': 'default/' ~ incus_ovn_uplink_name}) | list }}
+        _declared_overlays: >-
+          {%- set out = [] -%}
+          {%- for n in incus_ovn_networks -%}
+          {%- for k, v in (n.config | default({})).items() -%}
+          {%- set _ = out.append({'net': (n.project | default('default')) ~ '/' ~ n.name,
+                                  'key': k, 'value': v}) -%}
+          {%- endfor -%}
+          {%- endfor -%}
+          {{ out }}
+
+    - name: Collect drift between the declared and live network configuration
+      ansible.builtin.set_fact:
+        _incus_net_drift: >-
+          {{ _incus_net_drift | default([])
+             + [item.net ~ ' ' ~ item.key ~ ': declared ' ~ item.value
+                ~ ', live ' ~ _incus_net_config.get(item.net, {}).get(item.key, '(unset)')] }}
+      when:
+        - item.net in _incus_net_status
+        - _incus_net_config.get(item.net, {}).get(item.key, '(unset)') | string != item.value | string
+      loop: "{{ _incus_net_declared }}"
+      loop_control:
+        label: "{{ item.net }}/{{ item.key }}"
+
+    # Reconciling automatically would be wrong: several of these keys cannot usefully change in
+    # place. Moving ipv4.ovn.ranges, for one, does not move the address an existing OVN network
+    # already holds in volatile.network.ipv4.address — the overlay has to be re-created to draw
+    # from the new range. So report and stop, the way capn_shape_guard does.
+    - name: Refuse to run against a network whose configuration has drifted
+      ansible.builtin.fail:
+        msg: |
+          The declared OVN network configuration differs from what is live, and every create in
+          this role is guarded on absence — so applying would change nothing and report success.
+
+          {% for d in _incus_net_drift %}  - {{ d }}
+          {% endfor %}
+          These are not reconciled in place because several cannot be: changing ipv4.ovn.ranges
+          does not move an address a network already holds. To apply the change, delete the
+          affected networks and let this role re-create them (ON THE MEMBER THAT OWNS THEM, and
+          note incusd caches its OVN client — restart incus there if a delete hangs):
+
+          {% for n in incus_ovn_networks %}  incus network delete {{ n.name }} --project {{ n.project | default('default') }}
+          {% endfor %}  incus network delete {{ incus_ovn_uplink_name }}
+            # re-run this role, then restart ovn-controller on every member or no chassis registers
+
+          Deleting an OVN network takes every instance on it with it. Check `incus network show`
+          for what is attached first.
+      when: _incus_net_drift | default([]) | length > 0
+
+    - name: Create pending uplink on each member
+      ansible.builtin.command:
+        cmd: >-
+          incus network create {{ incus_ovn_uplink_name }} --type=physical
+          parent={{ item.parent }} --target={{ item.name }}
+      loop: "{{ incus_ovn_uplink_members }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: ('default/' ~ incus_ovn_uplink_name) not in _incus_net_status
+      changed_when: true
+
+    - name: Finalize uplink network cluster-wide
+      ansible.builtin.command:
+        cmd: >-
+          incus network create {{ incus_ovn_uplink_name }} --type=physical
+          {% for k, v in incus_ovn_uplink_config.items() %}{{ k }}={{ v }} {% endfor %}
+      when: _incus_net_status.get('default/' ~ incus_ovn_uplink_name, '') != 'Created'
+      changed_when: true
+
+    # `--project` so an overlay can live outside `default`. That is not cosmetic: a restricted
+    # client certificate is scoped to PROJECTS, with no per-network grant, so a controller that
+    # must manage this network's load balancer can only be given permission by putting the network
+    # in the project that certificate already holds. The uplink stays in `default` and is shared in.
+    - name: Create OVN overlay networks
+      ansible.builtin.command:
+        cmd: >-
+          incus network create {{ item.name }} --type=ovn network={{ incus_ovn_uplink_name }}
+          --project {{ item.project | default('default') }}
+          {% for k, v in (item.config | default({})).items() %}{{ k }}={{ v }} {% endfor %}
+      loop: "{{ incus_ovn_networks }}"
+      loop_control:
+        label: "{{ item.project | default('default') }}/{{ item.name }}"
+      when: ((item.project | default('default')) ~ '/' ~ item.name) not in _incus_net_status
+      changed_when: true
+
+    # Logical-router static routes and gateway-chassis priorities, after the networks exist. Same
+    # one-member gate as the networks themselves: these live in the shared northbound database.
+    - name: Apply OVN logical router static routes and gateway priorities
+      ansible.builtin.include_tasks: ovn_routes.yml
+      when: _incus_ovn_nb_networks | length > 0
+
+# --- The host's own routes into the OVN subnets (EVERY member) --------------------------------
+# Deliberately OUTSIDE the `incus_ovn_manage_networks` block above. Everything in that block writes
+# to state every member shares — the uplink, the networks, the logical-router routes — so exactly
+# one member may do it. A kernel route is the opposite: it lives in one host's own routing table
+# and is worth nothing to its peers, so every member has to install its own.
+#
+# Reads no shared state either, which is why it can run on a member that manages nothing: the
+# network's uplink address is readable from any member of the cluster.
+- name: Ensure this host routes into the OVN subnets
+  ansible.builtin.include_tasks: host_routes.yml
+  # NOT gated on incus_ovn_networks. That list is cluster-wide state declared only on the seed, so
+  # gating on it skipped this silently on every joining member — the hosts it most needed to run
+  # on. The checker asks the daemon instead, which every member can do.
+  when: incus_ovn_host_routes | bool
+
+# --- Watching the OVN logical-router routes (EVERY member) ------------------------------------
+# Also outside the block, and for the same reason one level up: a checker installed only on the
+# managing member shares its fate with the thing it watches, so the one failure it can never report
+# is "that member is gone" — which is both the likeliest way to lose a route and the moment the
+# rack most needs someone told. WRITING stays single-member above; watching does not.
+#
+# This one IS gated on the declaration, unlike host_routes.yml, because the declaration is the only
+# thing that says what the routes are meant to be — Incus exposes no config key for them, so there
+# is nothing to ask the daemon. Declare incus_ovn_networks in a GROUP rather than on the managing
+# host and every member can check; declare it on one host and the others will be skipped here, which
+# is visible in the play rather than silently green.
+- name: Watch the declared OVN logical router routes and gateway priorities
+  ansible.builtin.include_tasks: ovn_route_monitor.yml
+  when:
+    - incus_ovn_routes_monitor | bool
+    - _incus_ovn_nb_networks | length > 0

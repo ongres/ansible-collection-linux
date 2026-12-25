@@ -1,0 +1,44 @@
+---
+# Kubernetes bootstrap-host CLIs, installed as single binaries into /usr/local/bin:
+#   - kubectl    — cluster CLI
+#   - kind       — ephemeral bootstrap cluster (kind -> pivot)
+#   - clusterctl — Cluster API management; MUST be >= 1.11 for the CAPI v1beta2 contract
+#                  that cluster-api-provider-incus v0.9.x targets.
+# Idempotent per tool: the binary is (re)downloaded only when its reported version does not
+# match the pinned version.
+k8s_tools_kubectl_version: v1.36.1
+k8s_tools_kind_version: v0.32.0
+k8s_tools_clusterctl_version: v1.13.4
+# helm/helmfile ship as tarballs (archive: true). helm pinned to the 3.x line (helmfile 1.x
+# is safest with helm 3). Plain semver (no leading v) — the URLs add v where the tag needs it.
+k8s_tools_helm_version: 3.21.3
+k8s_tools_helmfile_version: 1.7.2
+
+# GOARCH-style arch of this host.
+k8s_tools_arch: "{{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'amd64' }}"
+
+k8s_tools:
+  - name: kubectl
+    version: "{{ k8s_tools_kubectl_version }}"
+    version_cmd: "kubectl version --client -o yaml"
+    url: "https://dl.k8s.io/release/{{ k8s_tools_kubectl_version }}/bin/linux/{{ k8s_tools_arch }}/kubectl"
+  - name: kind
+    version: "{{ k8s_tools_kind_version }}"
+    version_cmd: "kind version"
+    url: "https://kind.sigs.k8s.io/dl/{{ k8s_tools_kind_version }}/kind-linux-{{ k8s_tools_arch }}"
+  - name: clusterctl
+    version: "{{ k8s_tools_clusterctl_version }}"
+    version_cmd: "clusterctl version"
+    url: "https://github.com/kubernetes-sigs/cluster-api/releases/download/{{ k8s_tools_clusterctl_version }}/clusterctl-linux-{{ k8s_tools_arch }}"
+  - name: helm
+    version: "{{ k8s_tools_helm_version }}"
+    version_cmd: "helm version --short"
+    url: "https://get.helm.sh/helm-v{{ k8s_tools_helm_version }}-linux-{{ k8s_tools_arch }}.tar.gz"
+    archive: true
+    archive_member: "linux-{{ k8s_tools_arch }}/helm"
+  - name: helmfile
+    version: "{{ k8s_tools_helmfile_version }}"
+    version_cmd: "helmfile version"
+    url: "https://github.com/helmfile/helmfile/releases/download/v{{ k8s_tools_helmfile_version }}/helmfile_{{ k8s_tools_helmfile_version }}_linux_{{ k8s_tools_arch }}.tar.gz"
+    archive: true
+    archive_member: "helmfile"

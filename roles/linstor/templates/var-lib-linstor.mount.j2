@@ -1,0 +1,9 @@
+# Managed by Ansible (ongres.linux.linstor). The filesystem the drbd-reactor promoter mounts
+# before it starts linstor-controller, so the controller's database follows whichever node is
+# active. NOT enabled: enabling it would mount the resource at boot on every candidate.
+[Unit]
+Description=Filesystem for the LINSTOR controller
+
+[Mount]
+What=/dev/drbd/by-res/{{ linstor_controller_ha_resource }}/0
+Where=/var/lib/linstor

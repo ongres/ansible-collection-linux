@@ -1,0 +1,22 @@
+---
+# The member's user-assignable roles, declared exactly (incus_cluster_member_roles). Runs on every
+# member, after it has joined, against its own entry — a role is member state, so no single writer
+# is needed.
+- name: Read this member's cluster roles
+  ansible.builtin.command:
+    cmd: incus cluster show {{ incus_cluster_server_name }}
+  register: _incus_member_show
+  check_mode: false
+  changed_when: false
+
+- name: Add the declared member roles
+  ansible.builtin.command:
+    cmd: incus cluster role add {{ incus_cluster_server_name }} {{ item }}
+  loop: "{{ incus_cluster_member_roles | difference(_incus_member_roles) }}"
+  changed_when: true
+
+- name: Remove assignable member roles that are not declared
+  ansible.builtin.command:
+    cmd: incus cluster role remove {{ incus_cluster_server_name }} {{ item }}
+  loop: "{{ _incus_assignable_roles | intersect(_incus_member_roles) | difference(incus_cluster_member_roles) }}"
+  changed_when: true

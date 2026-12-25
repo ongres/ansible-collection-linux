@@ -1,0 +1,79 @@
+---
+# Per-uid inotify instance usage, published for node_exporter's textfile collector.
+#
+# WHY IT IS IN THIS ROLE and not in ongres.linux.sysctl, which is where the limit is set: the
+# failure is specific to a host running containers. `fs.inotify.max_user_instances` is charged per
+# HOST uid, and every unprivileged Incus instance on a member shares one idmap base — so all of a
+# member's Kubernetes nodes and CI job pods draw on a single pool, and exhausting it presents as a
+# node that will not join, three layers from the cause. A desktop with the same limit never
+# approaches it.
+#
+# NOTHING IS REPAIRED HERE, which is the difference from host_routes.yml: there is no safe
+# automatic response to running out (raising the ceiling from a timer would hide the growth that
+# caused it). So this is a monitor only, the units are timer-driven rather than WantedBy
+# multi-user.target, and the interesting output is a ratio over time rather than a single reading.
+#
+# NEEDS THE TEXTFILE COLLECTOR. Without
+#   node_exporter_extra_args: ["--collector.textfile.directory={{ incus_ovn_routes_textfile_dir }}"]
+# the .prom file is written and never read, which is indistinguishable from working.
+
+- name: Ensure the node_exporter textfile directory exists
+  ansible.builtin.file:
+    path: "{{ incus_ovn_routes_textfile_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Install the inotify usage checker
+  ansible.builtin.template:
+    src: incus-inotify-check.sh.j2
+    dest: /usr/local/sbin/incus-inotify-check
+    mode: "0755"
+
+- name: Install the inotify usage checker units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - incus-inotify-check.service
+    - incus-inotify-check.timer
+  register: _incus_inotify_units
+
+- name: Reload systemd for the inotify usage checker
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: _incus_inotify_units is changed
+
+- name: Enable the inotify usage timer
+  ansible.builtin.systemd_service:
+    name: incus-inotify-check.timer
+    enabled: true
+    state: started
+
+# Publish now, so a role run leaves a reading behind rather than an empty directory until the
+# timer first fires. `changed_when: false` — a monitor observing is not a change.
+- name: Publish the inotify usage now
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/incus-inotify-check
+  changed_when: false
+  check_mode: false
+
+- name: Read what the checker published
+  ansible.builtin.slurp:
+    src: "{{ incus_ovn_routes_textfile_dir }}/incus_inotify.prom"
+  register: _incus_inotify_metrics
+  failed_when: false
+  changed_when: false
+
+# The checker reports failure as a metric and exits 0, so a broken monitor never takes a play down
+# with it. Surface it anyway: a green recap over a checker that read nothing would be a lie.
+- name: Report that inotify usage could not be read on this host
+  ansible.builtin.debug:
+    msg: >-
+      incus-inotify-check wrote incus_inotify_check_success 0 — it could not read
+      {{ incus_inotify_max_file }}, or the /proc walk returned nothing. Check
+      `journalctl -t incus-inotify-check`. The timer retries every
+      {{ incus_inotify_check_interval }}.
+  when: >-
+    'incus_inotify_check_success 0' in
+    (_incus_inotify_metrics.content | default('') | b64decode)

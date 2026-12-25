@@ -1,0 +1,228 @@
+---
+- name: Assert required binaries are on PATH
+  ansible.builtin.shell: "command -v {{ item }}"
+  changed_when: false
+  loop: "{{ capn_bootstrap_required_binaries }}"
+  loop_control:
+    label: "{{ item }}"
+
+- name: Check the Docker service is active
+  ansible.builtin.command: systemctl is-active docker
+  register: _capn_prep_docker
+  changed_when: false
+  check_mode: false
+  failed_when: _capn_prep_docker.stdout != "active"
+  when: capn_bootstrap_require_docker
+
+- name: Read Incus images in the {{ capn_bootstrap_project }} project
+  ansible.builtin.command: "incus image list --project {{ capn_bootstrap_project }} --format csv --columns l"
+  register: _capn_prep_images
+  changed_when: false
+  check_mode: false
+  when: capn_bootstrap_image_alias | length > 0
+
+- name: Assert the kubeadm node image is present
+  ansible.builtin.assert:
+    that: capn_bootstrap_image_alias in _capn_prep_images.stdout
+    quiet: true
+    fail_msg: >-
+      Image '{{ capn_bootstrap_image_alias }}' not found in project '{{ capn_bootstrap_project }}'.
+      Build it first with the ongres.linux.capn_image_builder role.
+  when: capn_bootstrap_image_alias | length > 0
+
+- name: Read the Incus trust store
+  ansible.builtin.command: incus config trust list --format csv
+  register: _capn_prep_trust
+  changed_when: false
+  check_mode: false
+  when: capn_bootstrap_trust_name | length > 0
+
+- name: Assert the CAPN trust certificate is present
+  ansible.builtin.assert:
+    that: capn_bootstrap_trust_name in _capn_prep_trust.stdout
+    quiet: true
+    fail_msg: >-
+      Trust certificate '{{ capn_bootstrap_trust_name }}' not found in the Incus trust store.
+      Apply eros.yaml incus_trusted_certificates via the ongres.linux.incus role.
+  when: capn_bootstrap_trust_name | length > 0
+
+# ---------------------------------------------------------------- Incus storage prerequisites
+# Asserted rather than applied. This role's job is to refuse a build whose prerequisites are
+# missing, and applying Incus configuration from here would put a second writer on state
+# ongres.linux.incus already owns — including keys that are CLUSTER-WIDE, where two writers is the
+# failure this rack has already had once. The fail messages name the role that does own it.
+
+- name: Read the storage pool configuration
+  ansible.builtin.command: "incus storage show {{ capn_bootstrap_pool_name }}"
+  register: _capn_prep_pool
+  changed_when: false
+  check_mode: false
+  when: capn_bootstrap_pool_config | length > 0
+
+- name: Assert the storage pool carries the configuration the node shape needs
+  ansible.builtin.assert:
+    # Normalised to LOWERCASE STRINGS on both sides. Incus quotes these, so the value is usually
+    # already "true" — but an unquoted YAML `true` parses to the boolean, whose `| string` is
+    # "True" with a capital T, and the comparison then fails for a pool that is correctly
+    # configured. A check that reads false for a correct pool is worse than no check at all.
+    that: >-
+      ((_capn_prep_pool.stdout | from_yaml).config | default({}))[item.key] | default('')
+      | string | lower == item.value | string | lower
+    quiet: true
+    fail_msg: >-
+      Storage pool '{{ capn_bootstrap_pool_name }}' has
+      {{ item.key }}={{ ((_capn_prep_pool.stdout | from_yaml).config | default({}))[item.key]
+                         | default('(unset)') }},
+      but this cluster's node shape needs {{ item.key }}={{ item.value }}.
+      It is declared in host_vars as incus_storage_pool_config and applied by the
+      ongres.linux.incus role — run that against this host first.
+      NB `volume.*` keys are defaults applied when a volume is CREATED, so setting one now does
+      not retrofit volumes that already exist; the nodes have to be built after it.
+  loop: "{{ capn_bootstrap_pool_config | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}={{ item.value }}"
+  when: capn_bootstrap_pool_config | length > 0
+
+- name: Read the custom storage volumes the node shape depends on
+  ansible.builtin.command: >-
+    incus storage volume show {{ item.pool | default(capn_bootstrap_pool_name) }}
+    {{ item.name }} --project {{ item.project | default('default') }}
+    {{ ('--target ' ~ capn_bootstrap_cluster_member) if capn_bootstrap_cluster_member | length > 0 else '' }}
+  register: _capn_prep_volumes
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  loop: "{{ capn_bootstrap_volume_config }}"
+  loop_control:
+    label: "{{ item.project | default('default') }}/{{ item.name }}"
+
+# One assert per VOLUME rather than per key: `subelements` walks a dotted attribute path and
+# cannot expand a dict. The message lists every key that is wrong, so nothing is lost by it.
+#
+# Compared as normalised `key=value` strings and set-differenced, rather than by looking each key
+# up in the live dict. Lowercased on both sides for the same reason as the pool check above: an
+# unquoted YAML `true` parses to a boolean whose `| string` is "True", and a check that reads false
+# for a correctly-configured volume is worse than no check at all.
+- name: Assert each custom volume carries the configuration the node shape needs
+  ansible.builtin.assert:
+    that:
+      - item.rc == 0
+      - _missing_keys | length == 0
+    quiet: true
+    fail_msg: >-
+      {% if item.rc != 0 %}Custom volume
+      '{{ item.item.project | default('default') }}/{{ item.item.name }}' could not be read:
+      {{ item.stderr | default('') | trim }}.{% else %}Custom volume
+      '{{ item.item.project | default('default') }}/{{ item.item.name }}' does not carry the
+      configuration this cluster's node shape needs —
+      {% for k in _missing_keys %}{{ k }} is '{{ _live[k] | default('(unset)') }}', needs
+      '{{ item.item.config[k] }}'{{ "; " if not loop.last }}{% endfor %}.{% endif %}
+      It is declared in host_vars as incus_storage_volumes and applied by the ongres.linux.incus
+      role — run that against this host first. `security.shifted` CANNOT be changed while an
+      instance has the volume attached, so the window is now, between the teardown and the build.
+  vars:
+    _live: "{{ ((item.stdout | default('{}')) | from_yaml).config | default({}, true) }}"
+    _want: >-
+      {{ item.item.config | default({}) | dict2items
+         | map(attribute='key') | zip(item.item.config | default({}) | dict2items
+                                      | map(attribute='value') | map('string') | map('lower'))
+         | map('join', '=') | list }}
+    _have: >-
+      {{ _live | dict2items
+         | map(attribute='key') | zip(_live | dict2items
+                                      | map(attribute='value') | map('string') | map('lower'))
+         | map('join', '=') | list }}
+    # The COMPARISON is lowercased; the MESSAGE is not. Reporting a normalised value back at
+    # someone who wrote `128GiB` as `128gib` invites them to go looking for a second problem.
+    # Config keys never contain '=', so splitting on the first one is safe.
+    _missing_keys: >-
+      {{ _want | difference(_have) | map('regex_replace', '=.*$', '') | list }}
+  loop: "{{ _capn_prep_volumes.results }}"
+  loop_control:
+    label: "{{ item.item.project | default('default') }}/{{ item.item.name }}"
+
+- name: Ensure the work directory exists
+  ansible.builtin.file:
+    path: "{{ capn_bootstrap_workdir }}"
+    state: directory
+    mode: "0700"
+
+# STAGED AS ONE ARCHIVE, not as a directory copy. `copy` with a directory source does a round trip
+# per file — a stat, a transfer and a module run for each of them — which over the tailnet made
+# this the slowest step of every stage (58 files on 2026-10-16). Instead: one reproducible
+# .tar.gz built on the controller (files/reproducible_tgz.py: same files, same bytes), ONE `copy`
+# that changes only when a manifest did, and an extract that runs only then.
+#
+# THE TREE IS REPLACED WHOLE, which is also what removes a file deleted or renamed in the source.
+# `copy` adds and updates but never removes, and the later stages apply manifests BY PATH from
+# here, so a stale file is one wrong path away from being applied — that used to need a find on
+# both sides and a prune. Extracting into a fresh directory and swapping it in leaves nothing that
+# is not in the source. The staging directory is derived entirely from the source: do not keep
+# hand-written files there.
+#
+# The archive's checksum is written beside the tree only AFTER the swap, and the extract runs
+# whenever it differs from the archive's — so a run that dies between the copy and the swap
+# re-extracts next time instead of trusting a tree it never finished.
+- name: Stage the cluster manifests
+  when: capn_bootstrap_manifests_src | length > 0
+  block:
+    - name: Create a scratch file for the manifest archive on the controller
+      ansible.builtin.tempfile:
+        suffix: .tar.gz
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+      register: _capn_prep_tgz
+
+    - name: Build a reproducible archive of the cluster manifests
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ role_path }}/files/reproducible_tgz.py"
+          - "{{ capn_bootstrap_manifests_src }}"
+          - "{{ _capn_prep_tgz.path }}"
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+
+    - name: Copy the manifest archive to the host
+      ansible.builtin.copy:
+        src: "{{ _capn_prep_tgz.path }}"
+        dest: "{{ capn_bootstrap_workdir }}/clusters.tar.gz"
+        mode: "0600"
+      register: _capn_prep_copy
+
+    - name: Extract the manifests and swap them in, if the staged tree is not this archive
+      ansible.builtin.shell: |
+        set -eu
+        d={{ capn_bootstrap_workdir | quote }}
+        want={{ _capn_prep_copy.checksum | quote }}
+        if [ -d "$d/clusters" ] && [ "$(cat "$d/clusters.sha1" 2>/dev/null)" = "$want" ]; then
+            echo unchanged; exit 0
+        fi
+        rm -rf "$d/clusters.new" "$d/clusters.old"
+        mkdir -m 0755 "$d/clusters.new"
+        tar -xzf "$d/clusters.tar.gz" -C "$d/clusters.new" --no-same-owner --no-same-permissions
+        if [ -e "$d/clusters" ]; then mv "$d/clusters" "$d/clusters.old"; fi
+        mv "$d/clusters.new" "$d/clusters"
+        rm -rf "$d/clusters.old"
+        printf '%s\n' "$want" > "$d/clusters.sha1"
+        echo staged
+      register: _capn_prep_extract
+      changed_when: "'staged' in _capn_prep_extract.stdout"
+      # Not in check mode: the copy above did not happen, so it has no checksum, and its `changed`
+      # already says whether the staged tree would be replaced.
+      when: not ansible_check_mode
+
+  always:
+    - name: Remove the scratch archive on the controller
+      ansible.builtin.file:
+        path: "{{ _capn_prep_tgz.path }}"
+        state: absent
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+      when: _capn_prep_tgz.path is defined

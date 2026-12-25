@@ -1,0 +1,97 @@
+---
+# Resolve _pikvm_authkey for the first-boot Tailscale join, trying, in order:
+# an explicit key, an OAuth-minted key, then an interactive prompt.
+
+- name: Start with the explicit auth key (if any)
+  ansible.builtin.set_fact:
+    _pikvm_authkey: "{{ pikvm_tailscale_authkey }}"
+
+# Tier 2: mint a single-use, pre-approved key via a Tailscale OAuth client. The
+# API calls run on the control node so the client secret never reaches kvm01.
+- name: Mint a Tailscale auth key via the OAuth client
+  when:
+    - _pikvm_authkey | length == 0
+    - pikvm_tailscale_oauth_client_id | length > 0
+    - pikvm_tailscale_oauth_client_secret | length > 0
+  delegate_to: localhost
+  become: false
+  block:
+    - name: OAuth clients require tags on minted keys
+      ansible.builtin.assert:
+        that: pikvm_tailscale_tags | length > 0
+        fail_msg: "pikvm_tailscale_tags must be set (e.g. ['tag:server']) to mint keys via OAuth."
+
+    - name: Get a Tailscale API access token
+      ansible.builtin.uri:
+        url: "https://api.tailscale.com/api/v2/oauth/token"
+        method: POST
+        body_format: form-urlencoded
+        body:
+          client_id: "{{ pikvm_tailscale_oauth_client_id }}"
+          client_secret: "{{ pikvm_tailscale_oauth_client_secret }}"
+          grant_type: client_credentials
+      register: _pikvm_ts_token
+      no_log: true
+
+    - name: Mint the auth key
+      ansible.builtin.uri:
+        url: "https://api.tailscale.com/api/v2/tailnet/-/keys"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ _pikvm_ts_token.json.access_token }}"
+        body_format: json
+        body:
+          description: "pikvm bootstrap {{ pikvm_target }}"
+          expirySeconds: "{{ pikvm_tailscale_key_expiry | int }}"
+          capabilities:
+            devices:
+              create:
+                reusable: false
+                ephemeral: false
+                preauthorized: true
+                tags: "{{ pikvm_tailscale_tags }}"
+      register: _pikvm_ts_minted
+      no_log: true
+
+    - name: Use the minted key
+      ansible.builtin.set_fact:
+        _pikvm_authkey: "{{ _pikvm_ts_minted.json.key }}"
+      no_log: true
+
+    - name: Minting a tagged key adds those tags to `tailscale up`
+      ansible.builtin.set_fact:
+        _pikvm_ts_up_args: "--advertise-tags={{ pikvm_tailscale_tags | join(',') }} {{ pikvm_tailscale_up_args }}"
+
+# Tier 3: no key and no OAuth client — guide the operator to make one by hand.
+- name: Prompt the operator for a Tailscale auth key
+  when: _pikvm_authkey | length == 0
+  delegate_to: localhost
+  become: false
+  block:
+    - name: Try to open the Tailscale keys page (best effort)
+      ansible.builtin.command:
+        argv: [xdg-open, "{{ pikvm_tailscale_keys_url }}"]
+      changed_when: false
+      failed_when: false
+
+    - name: Paste a one-off auth key
+      ansible.builtin.pause:
+        prompt: |
+
+          A Tailscale auth key is needed to join {{ pikvm_target }} to the tailnet.
+          Create a one-off, pre-approved key here (opened in your browser if possible):
+
+              {{ pikvm_tailscale_keys_url }}
+
+          Paste the key (tskey-auth-...) and press Enter
+      register: _pikvm_key_prompt
+
+    - name: Use the pasted key
+      ansible.builtin.set_fact:
+        _pikvm_authkey: "{{ _pikvm_key_prompt.user_input | trim }}"
+      no_log: true
+
+- name: A usable auth key was obtained
+  ansible.builtin.assert:
+    that: _pikvm_authkey | length > 0
+    fail_msg: "No Tailscale auth key was provided, minted, or entered."

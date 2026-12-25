@@ -1,0 +1,9 @@
+---
+# Kernel modules that must never load. Each gets `install <m> /bin/false` (a plain `blacklist`
+# only stops alias-based autoloading: another module's dependency, e.g. bonding → tls, still
+# loads it) plus `blacklist <m>`. A module that is loaded and unused is unloaded; one in use is
+# reported and stays until the next reboot.
+kernel_module_blocklist: []
+kernel_module_blocklist_path: /etc/modprobe.d/ongres-blocklist.conf
+# A PiKVM appliance keeps its root filesystem read-only: wrap the write in its `rw`/`ro` helpers.
+kernel_module_blocklist_pikvm: false

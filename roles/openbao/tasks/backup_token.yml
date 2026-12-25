@@ -1,0 +1,66 @@
+---
+# Mints the token backup.yml uses, and stores it. Previously a hand-run pair of
+# commands split across two machines -- `bao` on the host, `secret` on the
+# controller -- which is exactly the kind of step that gets half-done.
+#
+# The token can do ONE thing: read sys/storage/raft/snapshot. It is not an admin
+# credential and must not become one; if a future backup needs more, add a path
+# to the policy rather than widening the token.
+
+- name: Write the snapshot-read policy
+  ansible.builtin.command:
+    cmd: "{{ openbao_install_dir }}/bao policy write {{ openbao_backup_token_policy }} -"
+    stdin: |
+      path "sys/storage/raft/snapshot" {
+        capabilities = ["read"]
+      }
+  environment: &bt_env
+    BAO_ADDR: "{{ openbao_local_addr }}"
+    BAO_TOKEN: "{{ _bao_admin_token }}"
+    BAO_SKIP_VERIFY: "true"
+  changed_when: true
+  no_log: true
+
+# -orphan so it does not die with the token that created it -- which is the root
+# token, and the whole plan is to revoke that. A child token would be revoked
+# along with its parent and the backup would start failing at exactly the moment
+# nobody was looking.
+#
+# -period rather than a TTL because OpenBao's default max_lease_ttl (768h) caps
+# any ordinary token. A periodic token has no max TTL, but it DOES die if it is
+# not renewed inside each period; see the renewal task below.
+- name: Create the backup token
+  ansible.builtin.command:
+    cmd: >-
+      {{ openbao_install_dir }}/bao token create
+      -policy={{ openbao_backup_token_policy }}
+      -orphan -period={{ openbao_backup_token_period }} -field=token
+  environment: *bt_env
+  register: _bao_backup_token
+  changed_when: true
+  no_log: true
+
+- name: Assert something came back
+  ansible.builtin.assert:
+    that:
+      - _bao_backup_token.stdout | default('') | trim | length > 0
+    quiet: true
+    fail_msg: "Token creation returned nothing — refusing to store an empty secret."
+
+- name: Store it through the secret interface (on the controller)
+  ansible.builtin.command:
+    cmd: "{{ openbao_secret_cli }} put {{ openbao_backup_secret_token_name }}"
+    stdin: "{{ _bao_backup_token.stdout | trim }}"
+  delegate_to: localhost
+  become: false
+  changed_when: true
+  no_log: true
+
+- name: Report
+  ansible.builtin.debug:
+    msg: >-
+      Stored a snapshot-read token as '{{ openbao_backup_secret_token_name }}',
+      periodic at {{ openbao_backup_token_period }}. It has no max TTL but DOES
+      expire if not renewed within each period, and nothing renews it
+      automatically yet — run `--tags backup-token-renew` on a schedule, or put
+      it on a calendar. A backup that silently stops is the worst failure here.

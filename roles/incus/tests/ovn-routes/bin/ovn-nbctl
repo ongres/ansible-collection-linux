@@ -1,0 +1,13 @@
+#!/bin/bash
+# Records every call, and answers lr-route-list from $LISTING.
+printf '%s\n' "$*" >> "$CALLS"
+for a in "$@"; do
+  case "$a" in
+    lr-route-list) cat "$LISTING"; exit 0 ;;
+    ha-chassis-group-list) cat "${GW_LISTING:-/dev/null}"; exit 0 ;;
+    ha-chassis-group-add-chassis) exit 0 ;;
+    lr-route-add|lrp-set-gateway-chassis) exit 0 ;;
+    lr-route-del) exit 0 ;;
+  esac
+done
+exit 0

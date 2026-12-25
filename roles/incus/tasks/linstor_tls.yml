@@ -1,0 +1,46 @@
+---
+# Incus's LINSTOR client over HTTPS with a client certificate. The four keys change in ONE
+# `incus config set`: an https:// connection without the certificates, or the certificates
+# against the old http:// one, is a pool Incus cannot reach. Cluster-wide keys, so the inventory
+# runs this from one member (the same rule as storage.linstor.controller_connection).
+# Values are PEM read from files on the host; the key is never logged.
+
+- name: Read the LINSTOR client certificate files
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  loop:
+    - "{{ incus_linstor_tls.ca_cert }}"
+    - "{{ incus_linstor_tls.client_cert }}"
+    - "{{ incus_linstor_tls.client_key }}"
+  register: _incus_linstor_tls_files
+  no_log: true
+
+- name: Read the current LINSTOR connection keys
+  ansible.builtin.command:
+    cmd: "incus config get {{ item }}"
+  loop:
+    - storage.linstor.controller_connection
+    - storage.linstor.ca_cert
+    - storage.linstor.client_cert
+    - storage.linstor.client_key
+  register: _incus_linstor_tls_current
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Set the LINSTOR connection and its certificates together
+  ansible.builtin.command:
+    argv:
+      - incus
+      - config
+      - set
+      - "storage.linstor.controller_connection={{ incus_linstor_tls.connection }}"
+      - "storage.linstor.ca_cert={{ _want[0] }}"
+      - "storage.linstor.client_cert={{ _want[1] }}"
+      - "storage.linstor.client_key={{ _want[2] }}"
+  vars:
+    _want: "{{ _incus_linstor_tls_files.results | map(attribute='content') | map('b64decode') | map('trim') | list }}"
+    _have: "{{ _incus_linstor_tls_current.results | map(attribute='stdout') | map('trim') | list }}"
+  when: _have != ([incus_linstor_tls.connection] + _want)
+  changed_when: true
+  no_log: true

@@ -1,0 +1,16 @@
+# Managed by Ansible (ongres.linux.nftables_guard)
+[Unit]
+Description=Port guard (nftables table inet {{ nftables_guard_table }})
+DefaultDependencies=no
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f {{ nftables_guard_file }}
+ExecReload=/usr/sbin/nft -f {{ nftables_guard_file }}
+ExecStop=-/usr/sbin/nft delete table inet {{ nftables_guard_table }}
+
+[Install]
+WantedBy=sysinit.target

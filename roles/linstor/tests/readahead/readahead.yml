@@ -1,0 +1,11 @@
+---
+# The role's own task file and templates, without the installation around them.
+- hosts: target
+  gather_facts: false
+  tasks:
+    - name: Keep the readahead
+      ansible.builtin.include_role:
+        name: linstor
+        tasks_from: readahead
+      vars:
+        linstor_drbd_read_ahead_kb: "{{ test_kb }}"

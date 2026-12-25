@@ -1,0 +1,48 @@
+---
+argument_specs:
+  main:
+    short_description: Login accounts with sudo, keys and passwords, optionally pruned
+    description:
+      - Creates the accounts in privileged_users (or the one described by the privileged_user_*
+        scalars). An entry's shape is what identity/rendered/ansible.json gives per device.
+    options:
+      privileged_users:
+        type: list
+        elements: dict
+        default: []
+        options:
+          name: {type: str, required: true}
+          password: {type: str, no_log: true, description: A crypt hash.}
+          password_secret:
+            type: str
+            description: A secret holding the hash, read on the controller with privileged_user_secret_command.
+          ssh_keys: {type: raw, description: A key or a list of keys.}
+          shell: {type: str}
+          group: {type: str}
+          groups:
+            type: list
+            elements: str
+            description: Supplementary groups; `sudo` in it is what gives sudo.
+          passwordless_sudo: {type: bool}
+          home: {type: str}
+          create_home: {type: bool}
+          uid: {type: raw}
+          tier: {type: str, description: The identity tier that gave the account (informational).}
+          via: {type: str, description: Why the account exists (informational).}
+      privileged_user_scalar_fallback: {type: bool, default: true}
+      privileged_user_name: {type: str, default: admin}
+      privileged_user_password: {type: str, default: "", no_log: true}
+      privileged_user_ssh_keys: {type: raw, default: []}
+      privileged_user_shell: {type: str, default: /bin/bash}
+      privileged_user_group: {type: str}
+      privileged_user_groups: {type: list, elements: str, default: [sudo]}
+      privileged_user_passwordless_sudo: {type: bool, default: false}
+      privileged_user_home: {type: str}
+      privileged_user_create_home: {type: bool, default: true}
+      privileged_user_uid: {type: raw, default: ""}
+      privileged_user_secret_command: {type: str, default: secret get}
+      privileged_user_exclusive_keys: {type: bool, default: false}
+      privileged_user_marker_group: {type: str, default: ""}
+      privileged_user_prune: {type: bool, default: false}
+      privileged_user_prune_remove_home: {type: bool, default: false}
+      privileged_user_prune_protect: {type: list, elements: str, default: [root, ansible, ubuntu, csi]}

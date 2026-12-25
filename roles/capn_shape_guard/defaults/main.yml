@@ -1,0 +1,56 @@
+---
+# Refuse to change the DEPLOYMENT SHAPE of an existing CAPI/CAPN cluster.
+#
+# A cluster's node `instanceType` (and what follows from it: the Incus profile, the image source,
+# the kubeadm KubeletConfiguration, the usable StorageClass) is fixed when the cluster is created
+# and cannot be rolled in place. This role compares the shape a playbook is about to apply against
+# the shape that is actually deployed, and fails with the re-create procedure when they differ.
+#
+# It reads LIVE INCUS rather than trusting a state file, because Incus stays readable when the
+# cluster's own API is down and it cannot be left stale by a run that failed half way. A stamp file
+# is kept as well, but only to carry the parts of the shape Incus cannot show from outside.
+
+# The cluster whose shape is being checked (CAPI Cluster name; instances are `<name>-*`). Required.
+capn_shape_cluster: ""
+# Incus project the cluster's instances live in.
+capn_shape_project: capn
+
+# --- The desired shape (from the cluster's cluster-vars.yaml) ---
+# virtual-machine | container. Required.
+capn_shape_instance_type: ""
+# container only: CAPN's privileged kubeadm profile (true) or the user-namespaced one (false).
+capn_shape_privileged: true
+# Informational, recorded in the stamp so a change is caught: the StorageClass this cluster's
+# PVC-backed workloads use.
+capn_shape_storage_class: ""
+
+# --- Stamp ---
+# Where the shape stamp is kept. One file per cluster, written only when capn_shape_record is true
+# (the apply stage), removed by the teardown playbook AFTER the instances are provably gone.
+capn_shape_state_dir: /var/lib/capi-bootstrap/state
+capn_shape_record: false
+
+# --- Prerequisites to assert before creating anything ---
+# Unprivileged container nodes are only supported from this Incus version.
+capn_shape_min_incus_unprivileged: "6.10"
+# A StorageClass that requires a node able to run an iSCSI initiator and format a block device —
+# i.e. a virtual-machine. Naming one on a container cluster is refused.
+capn_shape_vm_only_storage_classes:
+  - zfs-block
+
+# --- What the failure message tells the operator to run ---
+capn_shape_teardown_playbook: playbooks/k8s-teardown.yml
+# The teardown arguments to print. mgmt is destroyed by a different play — a self-hosted cluster
+# cannot delete itself — and that play refuses `-e cluster=mgmt`, so telling an operator to pass it
+# would send them into a refusal.
+capn_shape_teardown_args: >-
+  {{ '-e destroy_mgmt=true -e destroy_confirm=mgmt'
+     if capn_shape_cluster == 'mgmt'
+     else '-e cluster=' ~ capn_shape_cluster ~ ' -e destroy_confirm=' ~ capn_shape_cluster }}
+# Extra guidance printed with the procedure. mgmt needs it: that play refuses `-e cluster=mgmt`,
+# and every workload cluster must be gone before mgmt is, because mgmt manages them.
+capn_shape_teardown_note: >-
+  {{ 'NB mgmt is destroyed by a SEPARATE play in that file, because a self-hosted cluster cannot
+      delete itself, and every workload cluster must be torn down FIRST — mgmt manages them.'
+     if capn_shape_cluster == 'mgmt' else '' }}
+capn_shape_zfs_dataset: zp0/k8s

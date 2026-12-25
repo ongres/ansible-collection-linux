@@ -1,0 +1,40 @@
+{# Managed by Ansible (ongres.linux.incus). ovn-central RAFT DB + northd options.
+   The first address in incus_ovn_central_addresses is the RAFT bootstrap node; the
+   others point their cluster-remote-addr at it.
+
+   incus_ovn_db_local_only=true (SINGLE CENTRAL ONLY) keeps the databases off the network
+   entirely: no --db-{nb,sb}-addr and no insecure remote, so ovsdb-server binds only its
+   unix sockets. It cannot be used with a RAFT cluster because ovsdb clients are
+   leader-only and a follower's socket then serves nobody. Otherwise the client ports
+   6641/6642 listen in PLAINTEXT on incus_ovn_local_address — keep that on a trusted
+   network, and use incus_ovn_encap_address to keep the Geneve data plane on the LAN. #}
+{% set _first = incus_ovn_central_addresses[0] %}
+{# The member to JOIN through: the first declared address that is not this host. Only consulted
+   when this host is not the bootstrap member. #}
+{% set _remote = (incus_ovn_central_addresses | reject('equalto', incus_ovn_local_address) | list + [_first]) | first %}
+{% if incus_ovn_db_local_only %}
+{% set _nb = 'unix:/run/ovn/ovnnb_db.sock' %}
+{% set _sb = 'unix:/run/ovn/ovnsb_db.sock' %}
+{% else %}
+{% set _nb = incus_ovn_central_addresses | map('regex_replace', '^', 'tcp:') | map('regex_replace', '$', ':6641') | join(',') %}
+{% set _sb = incus_ovn_central_addresses | map('regex_replace', '^', 'tcp:') | map('regex_replace', '$', ':6642') | join(',') %}
+{% endif %}
+OVN_CTL_OPTS=" \
+{% if not incus_ovn_db_local_only %}
+    --db-nb-addr={{ incus_ovn_local_address }} \
+    --db-nb-create-insecure-remote=yes \
+    --db-sb-addr={{ incus_ovn_local_address }} \
+    --db-sb-create-insecure-remote=yes \
+{% endif %}
+    --db-nb-cluster-local-addr={{ incus_ovn_local_address }} \
+    --db-sb-cluster-local-addr={{ incus_ovn_local_address }} \
+{# `| bool` is not decoration. This value arrives as a STRING from its own default expression, and
+   from `-e incus_ovn_central_bootstrap=false` on the command line — and a non-empty string is
+   truthy in Jinja, so `not "false"` is False and the host would bootstrap while being told not to.
+   Exactly the same trap as `-e some_flag=false` silently enabling a `when:`. #}
+{% if not (incus_ovn_central_bootstrap | bool) %}
+    --db-nb-cluster-remote-addr={{ _remote }} \
+    --db-sb-cluster-remote-addr={{ _remote }} \
+{% endif %}
+    --ovn-northd-nb-db={{ _nb }} \
+    --ovn-northd-sb-db={{ _sb }}"

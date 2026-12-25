@@ -1,0 +1,71 @@
+---
+# Restoring a snapshot needs an initialised, UNSEALED OpenBao, and the restored
+# data is encrypted with the ORIGINAL barrier key — so recovery needs a threshold
+# of the ORIGINAL unseal shards, not just this file. That is the property that
+# makes storing the snapshot in keybase acceptable; it is also the step that
+# makes disaster recovery a human, multi-party operation. Plan for it.
+
+- name: Assert the restore inputs were supplied
+  ansible.builtin.assert:
+    that:
+      - openbao_backup_secret_name | length > 0
+      - openbao_token | length > 0
+    quiet: true
+    fail_msg: openbao_backup_secret_name and openbao_token are required to restore.
+
+- name: Confirm OpenBao is initialised and unsealed
+  ansible.builtin.command:
+    cmd: "{{ openbao_install_dir }}/bao status -format=json"
+  environment:
+    BAO_ADDR: "{{ openbao_local_addr }}"
+    BAO_SKIP_VERIFY: "true"
+  register: _bao_rstatus
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: Refuse to restore into a sealed or uninitialised instance
+  ansible.builtin.assert:
+    that:
+      - _bao_rstatus.stdout | length > 0
+      - (_bao_rstatus.stdout | from_json).initialized | default(false)
+      - not ((_bao_rstatus.stdout | from_json).sealed | default(true))
+    quiet: true
+    fail_msg: >-
+      OpenBao must be initialised and unsealed before a snapshot restore. Unseal
+      it with a threshold of the ORIGINAL shards first
+      (`bao operator unseal`), then re-run with -e openbao_restore_enabled=true.
+
+- name: Fetch the snapshot from the secret interface (on the controller)
+  ansible.builtin.command:
+    cmd: "{{ openbao_secret_cli }} get {{ openbao_backup_secret_name }}"
+  delegate_to: localhost
+  become: false
+  register: _bao_restore_blob
+  changed_when: false
+  no_log: true
+
+- name: Assert something came back
+  ansible.builtin.assert:
+    that: _bao_restore_blob.stdout | length > 0
+    quiet: true
+    fail_msg: "Secret '{{ openbao_backup_secret_name }}' resolved empty — refusing to continue."
+
+- name: Restore the snapshot
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -euo pipefail
+      umask 077
+      tmp="$(mktemp -d)"
+      trap 'rm -rf "$tmp"' EXIT
+      base64 -d | gzip -dc > "$tmp/snap.bao"
+      # -force: the snapshot's barrier key differs from this fresh cluster's.
+      {{ openbao_install_dir }}/bao operator raft snapshot restore -force "$tmp/snap.bao"
+    stdin: "{{ _bao_restore_blob.stdout }}"
+  environment:
+    BAO_ADDR: "{{ openbao_local_addr }}"
+    BAO_TOKEN: "{{ openbao_token }}"
+    BAO_SKIP_VERIFY: "true"
+  no_log: true
+  changed_when: true

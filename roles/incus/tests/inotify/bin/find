@@ -1,0 +1,14 @@
+#!/bin/sh
+# Stub for the /proc walk. It feeds the uid list from $UIDS — but first it REFUSES any call that is
+# not the one the checker is supposed to make, because a stub that agrees with whatever the code
+# does proves nothing. Both halves matter: dropping the -lname filter would count every open file
+# descriptor on the host, and dropping %U would group by something that is not the uid at all.
+case "$*" in
+  *"-lname anon_inode:*inotify*"*) : ;;
+  *) echo "find stub: not filtering on inotify links: $*" >&2; exit 1 ;;
+esac
+case "$*" in
+  *"-printf %U\n"*) : ;;
+  *) echo "find stub: not printing the owning uid: $*" >&2; exit 1 ;;
+esac
+printf '%b' "${UIDS:-}"

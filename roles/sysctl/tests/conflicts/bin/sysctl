@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stub: the role reloads with `sysctl --system` whenever it writes. Record the call so the suite
+# can tell "wrote and reloaded" from "refused before writing", and never touch the real kernel.
+echo "$*" >> "${CALLS:-/dev/null}"
+exit 0

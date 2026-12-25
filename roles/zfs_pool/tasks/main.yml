@@ -7,30 +7,39 @@
     update_cache: true
     cache_valid_time: 3600
 
-- name: Check if ZFS pool exists
-  ansible.builtin.command:
-    cmd: zpool list {{ zfs_pool_name }}
-  register: pool_exists
-  failed_when: false
-  changed_when: false
+- name: Ensure the ZFS pool exists
+  ansible.builtin.import_tasks: create.yml
 
-- name: Import ZFS pool if exported
-  ansible.builtin.command:
-    cmd: zpool import {{ zfs_pool_name }}
-  register: _pool_import
-  failed_when: false
-  changed_when: _pool_import.rc == 0
-  when: pool_exists.rc != 0
+# AFTER the create, and on every run — this is the path for a pool that ALREADY EXISTS, which on
+# every host this role has ever run against is the only path there is. `zfs_pool_properties` is
+# consumed solely by `zpool create`, so declaring a property there and expecting it to land on a
+# live pool is a silent no-op: the create task is skipped, the run reports `ok`, and nothing on the
+# host changed.
+- name: Reconcile the pool properties that can be set on a live pool
+  ansible.builtin.include_tasks: properties.yml
+  when: zfs_pool_properties_live | length > 0
 
-- name: Create ZFS pool
-  ansible.builtin.command:
-    cmd: >-
-      zpool create
-      {% for key, value in zfs_pool_properties.items() if value is not none %}
-      -o {{ key }}={{ value }}
-      {% endfor %}
-      {% for key, value in zfs_pool_fs_properties.items() if value is not none %}
-      -O {{ key }}={{ value }}
-      {% endfor %}
-      {{ zfs_pool_name }} {{ zfs_pool_vdev_string }}
-  when: pool_exists.rc != 0 and _pool_import.rc != 0
+# --- ARC cap (optional) ------------------------------------------------------------------
+# zfs_arc_max is a MODULE parameter, not a sysctl: it is set persistently in modprobe.d (read at
+# module load) and can be changed live through /sys, so do both — no reboot needed, and the value
+# survives one. Skipped entirely when zfs_pool_arc_max_bytes is 0, which keeps existing hosts
+# on ZFS's own default.
+- name: Pin the ZFS ARC maximum (persistent, module parameter)
+  ansible.builtin.copy:
+    dest: /etc/modprobe.d/zfs-arc.conf
+    content: |
+      # Managed by Ansible (ongres.linux.zfs_pool). ARC counts as used memory, so an uncapped ARC
+      # shrinks the memory a hypervisor sees as free — see the role defaults.
+      options zfs zfs_arc_max={{ zfs_pool_arc_max_bytes }}
+    owner: root
+    group: root
+    mode: "0644"
+  when: zfs_pool_arc_max_bytes | int > 0
+
+- name: Apply the ZFS ARC maximum to the running kernel
+  ansible.builtin.copy:
+    dest: /sys/module/zfs/parameters/zfs_arc_max
+    content: "{{ zfs_pool_arc_max_bytes | int }}"
+    unsafe_writes: true
+  changed_when: true
+  when: zfs_pool_arc_max_bytes | int > 0

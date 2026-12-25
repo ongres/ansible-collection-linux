@@ -1,0 +1,89 @@
+---
+# PiKVM REST API endpoint. Defaults to the appliance itself (self-signed cert).
+pikvm_api_base: "https://127.0.0.1"
+# API credentials — required. Best supplied from a secret store via the inventory.
+pikvm_api_user: ""
+pikvm_api_password: ""
+
+# Base ISOs this PiKVM can install from, keyed by a label that each install target
+# references via its `iso`. Each entry: { file, url, checksum? }. If `file` is not
+# already in the MSD store it is downloaded from `url`; `checksum` is optional and
+# passed to get_url (e.g. "sha256:<SHA256SUMS-url>").
+pikvm_isos: {}
+# PiKVM mass-storage directory: base ISOs are downloaded here and crafted ISOs written here.
+pikvm_msd_dir: "/var/lib/kvmd/msd"
+# Scratch directory on the appliance for building the crafted ISO.
+pikvm_work_dir: "/tmp/pikvm_autoinstall"
+
+# One reusable crafted ISO is kept per base ISO (named <base-stem>-autoinstall.iso):
+# built fully once, then each subsequent run only appends the new target's autoinstall
+# seed as a small session (seconds, vs. rewriting the whole image).
+# Force a full rebuild instead of the fast session append (e.g. base ISO or
+# pikvm_kernel_args changed, or a fast-updated image won't boot).
+pikvm_force_rebuild: false
+
+# Absolute directory holding <host>/autoinstall.yaml on the control node (set in inventory).
+pikvm_autoinstall_dir: ""
+# Hosts this PiKVM can install, mapped to their switch port: { host: { port: N } }.
+pikvm_install_targets: {}
+# The host to install this run — pass at runtime with -e pikvm_target=<host>.
+pikvm_target: ""
+
+# GRUB boot-loader menu timeout (seconds) in the crafted ISO. 0 boots the default
+# entry immediately — appropriate for an unattended install.
+pikvm_grub_timeout: 0
+
+# Kernel arguments appended to the installer so it runs unattended from the
+# NoCloud seed embedded at /nocloud on the crafted ISO. The datasource is quoted
+# because `;` is a command separator in GRUB — without the quotes GRUB truncates
+# the kernel line at the semicolon and the seed path (s=...) is lost.
+pikvm_kernel_args: 'autoinstall "ds=nocloud;s=/cdrom/nocloud/"'
+
+# The target is rebooted by sending Magic SysRq keys over the emulated keyboard
+# (Alt+SysRq+<key>) rather than cutting power. The default set is sync, remount
+# read-only, reboot — the bits enabled in Ubuntu's default kernel.sysrq=176 mask.
+# Each key is sent as a chord Alt+PrintScreen+<key> with a pause between them.
+pikvm_sysrq_keys:
+  - KeyS   # sync filesystems
+  - KeyU   # remount filesystems read-only
+  - KeyB   # reboot immediately
+pikvm_sysrq_pause: 3   # seconds between SysRq chords
+
+# After the reboot, optionally drive the firmware boot menu over the emulated
+# keyboard to boot the target from the PiKVM USB. Set `boot_keys` per target in
+# pikvm_install_targets to a list of PiKVM key names (web KeyboardEvent.code, e.g.
+# ArrowDown, Enter); if unset, this step is skipped. Keys are sent once the video
+# signal returns after the reset, spaced by boot_key_delay.
+pikvm_boot_key_delay: 0.5        # seconds between boot-menu key taps (per target: boot_key_delay)
+pikvm_boot_settle: 2             # seconds to wait after the video returns before sending keys
+pikvm_boot_reset_retries: 30     # ~Ns: wait for the video to drop after the reboot
+pikvm_boot_online_retries: 120   # ~Ns: wait for the video to return (POST)
+
+# Request a first-boot Tailscale join for the target: the crafted autoinstall gets
+# a cloud-init runcmd that installs tailscale and runs `tailscale up`, so the target
+# is reachable over Tailscale before its own playbook runs. Enable per target in
+# pikvm_install_targets (tailscale: true), or force with -e pikvm_tailscale=true.
+# Passing pikvm_tailscale_authkey also implies a join.
+pikvm_tailscale: false
+
+# The auth key is resolved (only when a join is requested) in this order:
+#   1. pikvm_tailscale_authkey  — an explicit key, best passed at runtime via -e.
+#   2. minted via a Tailscale OAuth client, if client id+secret are set below.
+#   3. interactive prompt that shows (and tries to open) the key-creation page.
+pikvm_tailscale_authkey: ""
+# Extra args appended to `tailscale up`. The hostname is always set to the target
+# name so the MagicDNS name matches the inventory.
+pikvm_tailscale_up_args: ""
+# OAuth client for unattended key minting (https://login.tailscale.com/admin/settings/oauth,
+# scope auth_keys). Keys minted this way MUST carry a tag (Tailscale requirement).
+pikvm_tailscale_oauth_client_id: ""
+pikvm_tailscale_oauth_client_secret: ""
+pikvm_tailscale_tags: []          # e.g. ["tag:server"]; required when minting via OAuth
+pikvm_tailscale_key_expiry: 3600  # seconds; minted keys are single-use + pre-approved
+# Where to send the operator to create a key by hand (tier 3).
+pikvm_tailscale_keys_url: "https://login.tailscale.com/admin/settings/keys"
+
+# Disable Wi-Fi and Bluetooth on the installed target (a boot-time systemd unit
+# blocks both radios via rfkill). On by default — these are headless rack servers;
+# set false for a host that needs them.
+pikvm_disable_radios: true

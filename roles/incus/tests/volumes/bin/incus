@@ -1,0 +1,18 @@
+#!/bin/bash
+# Stub `incus` for the custom-volume task tests. Every invocation is appended to $CALLS so a test
+# can assert on the ARGUMENTS as well as the outcome — which is the point for `--target`.
+#
+#   POOLS_JSON   -> `incus storage list --format json`
+#   VOLS_JSON    -> `incus storage volume list <pool> ... --format json`
+#
+# The JSON shapes are copied from a live rack (2026-09-30), not invented: a volume on a LOCAL
+# driver reports "location":"<member>", one on a REMOTE driver reports "location":"". That
+# difference is the entire subject of these tests, so it must not be a guess.
+printf '%s\n' "$*" >> "${CALLS:-/dev/null}"
+case "$*" in
+  "storage list --format json")            printf '%s\n' "${POOLS_JSON:-[]}" ;;
+  "storage volume list "*"--format json")  printf '%s\n' "${VOLS_JSON:-[]}" ;;
+  "storage volume create "*)               exit 0 ;;
+  "query -X PUT "*)                        exit 0 ;;
+  *) echo "stub incus: unexpected args: $*" >&2; exit 64 ;;
+esac

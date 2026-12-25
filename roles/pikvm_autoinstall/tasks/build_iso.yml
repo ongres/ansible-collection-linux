@@ -1,0 +1,145 @@
+---
+- name: Ensure the work directory exists
+  ansible.builtin.file:
+    path: "{{ pikvm_work_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Stage the autoinstall config as cloud-init user-data
+  ansible.builtin.copy:
+    src: "{{ _pikvm_src }}"
+    dest: "{{ pikvm_work_dir }}/user-data"
+    mode: "0644"
+
+# Append first-boot late-commands to the autoinstall. late-commands run during the
+# install (installer-agnostic — unlike cloud-init user-data, which the desktop
+# installer disables on the target). tailscaled isn't running in the installer
+# chroot, so we drop one-shot systemd units that act on first boot instead. Files
+# are written base64-decoded to sidestep quoting through the sh/curtin layers.
+- name: Add first-boot late-commands (radios / Tailscale)
+  when: (pikvm_disable_radios | bool) or (_pikvm_authkey | default('') | length > 0)
+  no_log: true          # the Tailscale command carries the auth key (inside base64)
+  block:
+    - name: Read the staged user-data
+      ansible.builtin.slurp:
+        src: "{{ pikvm_work_dir }}/user-data"
+      register: _pikvm_ud_raw
+
+    - name: Merge the late-commands into the autoinstall
+      ansible.builtin.set_fact:
+        _pikvm_ud_joined: >-
+          {{ (_pikvm_ud_raw.content | b64decode | from_yaml)
+             | combine({'autoinstall': {'late-commands': _pikvm_late}}, recursive=True) }}
+      vars:
+        _tt: "curtin in-target --target=/target --"
+        _existing_late: "{{ (_pikvm_ud_raw.content | b64decode | from_yaml).autoinstall['late-commands'] | default([]) }}"
+        _radios_late:
+          - "{{ _tt }} bash -c \"echo {{ lookup('template', 'disable-radios.sh.j2') | b64encode }} | base64 -d > /usr/local/sbin/disable-radios.sh; chmod 0755 /usr/local/sbin/disable-radios.sh\""
+          - "{{ _tt }} bash -c \"echo {{ lookup('template', 'disable-radios.service.j2') | b64encode }} | base64 -d > /etc/systemd/system/disable-radios.service\""
+          - "{{ _tt }} systemctl enable disable-radios.service"
+        _ts_late:
+          - "{{ _tt }} bash -c \"echo {{ lookup('template', 'tailscale-autojoin.sh.j2') | b64encode }} | base64 -d > /usr/local/sbin/tailscale-autojoin.sh; chmod 0755 /usr/local/sbin/tailscale-autojoin.sh\""
+          - "{{ _tt }} bash -c \"echo {{ lookup('template', 'tailscale-autojoin.service.j2') | b64encode }} | base64 -d > /etc/systemd/system/tailscale-autojoin.service\""
+          - "{{ _tt }} systemctl enable tailscale-autojoin.service"
+        _pikvm_late: "{{ _existing_late
+          + (pikvm_disable_radios | bool | ternary(_radios_late, []))
+          + ((_pikvm_authkey | default('') | length > 0) | ternary(_ts_late, [])) }}"
+
+    - name: Write user-data with the late-commands
+      ansible.builtin.copy:
+        dest: "{{ pikvm_work_dir }}/user-data"
+        mode: "0644"
+        content: "#cloud-config\n{{ _pikvm_ud_joined | to_nice_yaml(indent=2) }}"
+
+- name: Check whether the crafted ISO already exists
+  ansible.builtin.stat:
+    path: "{{ _pikvm_iso_path }}"
+    get_checksum: false      # do NOT hash a ~4 GB file just to test existence
+    get_mime: false
+    get_attributes: false
+  register: _pikvm_iso_stat
+
+- name: Decide build mode
+  ansible.builtin.set_fact:
+    _pikvm_full_build: "{{ pikvm_force_rebuild | bool or not _pikvm_iso_stat.stat.exists }}"
+
+# Full build: copy the whole base ISO and inject grub + seed. Slow (~4 GB); done
+# once, or when forced. Subsequent runs take the fast path below.
+- name: Full build of the crafted ISO
+  when: _pikvm_full_build
+  block:
+    - name: Remove any stale crafted ISO
+      ansible.builtin.file:
+        path: "{{ _pikvm_iso_path }}"
+        state: absent
+
+    - name: Create an empty cloud-init meta-data
+      ansible.builtin.copy:
+        content: ""
+        dest: "{{ pikvm_work_dir }}/meta-data"
+        mode: "0644"
+
+    - name: Extract the stock GRUB config from the base ISO
+      ansible.builtin.command:
+        argv:
+          - xorriso
+          - -osirrox
+          - "on"
+          - -indev
+          - "{{ _pikvm_base_path }}"
+          - -extract
+          - /boot/grub/grub.cfg
+          - "{{ pikvm_work_dir }}/grub.cfg"
+      changed_when: true
+
+    - name: Inject the autoinstall kernel arguments into every GRUB linux line
+      ansible.builtin.replace:
+        path: "{{ pikvm_work_dir }}/grub.cfg"
+        regexp: '^(\s*linux\s+\S+)(.*)$'
+        replace: '\1 {{ pikvm_kernel_args }}\2'
+
+    - name: Set the GRUB boot-loader timeout
+      ansible.builtin.replace:
+        path: "{{ pikvm_work_dir }}/grub.cfg"
+        regexp: '^(\s*set\s+timeout=)\d+'
+        replace: '\g<1>{{ pikvm_grub_timeout }}'
+
+    - name: Remaster the ISO with the autoinstall seed (replaying the source boot setup)
+      ansible.builtin.command:
+        argv:
+          - xorriso
+          - -indev
+          - "{{ _pikvm_base_path }}"
+          - -outdev
+          - "{{ _pikvm_iso_path }}"
+          - -boot_image
+          - any
+          - replay
+          - -map
+          - "{{ pikvm_work_dir }}/grub.cfg"
+          - /boot/grub/grub.cfg
+          - -map
+          - "{{ pikvm_work_dir }}/user-data"
+          - /nocloud/user-data
+          - -map
+          - "{{ pikvm_work_dir }}/meta-data"
+          - /nocloud/meta-data
+      changed_when: true
+
+# Fast path: append a small session that replaces only /nocloud/user-data. Writes
+# a few hundred KiB instead of rewriting the whole image. grub.cfg is unchanged
+# across targets, so it does not need re-injecting.
+- name: Re-seed the crafted ISO with the target's autoinstall (fast session append)
+  when: not _pikvm_full_build
+  ansible.builtin.command:
+    argv:
+      - xorriso
+      - -dev
+      - "{{ _pikvm_iso_path }}"
+      - -boot_image
+      - any
+      - keep
+      - -map
+      - "{{ pikvm_work_dir }}/user-data"
+      - /nocloud/user-data
+  changed_when: true

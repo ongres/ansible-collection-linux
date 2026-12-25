@@ -1,0 +1,16 @@
+---
+# Drives roles/incus/tasks/volumes.yml directly, so what is tested is what ships.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    incus_storage_pool_name: default
+    incus_cluster_enabled: true
+    incus_cluster_server_name: eros
+    incus_storage_pools_manage: true
+    incus_remote_storage_drivers: [ceph, cephfs, cephobject, linstor, truenas, powerflex, pure]
+    incus_storage_volumes: []
+  tasks:
+    - ansible.builtin.include_role:
+        name: ongres.linux.incus
+        tasks_from: volumes.yml

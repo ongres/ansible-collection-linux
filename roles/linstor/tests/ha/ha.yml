@@ -1,0 +1,16 @@
+---
+# Drives roles/linstor/tasks/ha.yml directly, so what is tested is what ships. `systemctl` is a
+# stub on PATH (ansible.builtin.systemd_service shells out to it), and every path the task file
+# writes is a variable pointed into a temp directory, so this runs anywhere as an ordinary user.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    linstor_controller_service: linstor-controller
+    linstor_controller_ha_service: drbd-reactor
+    linstor_controller_ha_resource: linstor_db
+    linstor_controller_vip: ""
+  tasks:
+    - ansible.builtin.include_role:
+        name: ongres.linux.linstor
+        tasks_from: ha.yml

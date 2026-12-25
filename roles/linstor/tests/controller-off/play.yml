@@ -1,0 +1,9 @@
+---
+# The role's own task file, without the installation around it.
+- hosts: target
+  gather_facts: false
+  tasks:
+    - name: Keep the controller off
+      ansible.builtin.include_role:
+        name: linstor
+        tasks_from: controller_off

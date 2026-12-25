@@ -1,0 +1,52 @@
+---
+# Applies incus_projects idempotently. Each project is created if missing, then its
+# full definition (config + description) is pushed via `incus project edit` only when
+# it differs from the running definition, so re-runs report no change. The built-in
+# "default" project always exists; list it here only if you want to reconfigure it.
+
+- name: List existing Incus projects
+  ansible.builtin.command:
+    cmd: incus project list --format json
+  register: _incus_projects_existing
+  check_mode: false
+  changed_when: false
+
+- name: Compute existing project names
+  ansible.builtin.set_fact:
+    _incus_project_names: "{{ _incus_projects_existing.stdout | from_json | map(attribute='name') | list }}"
+
+- name: Create missing Incus projects
+  ansible.builtin.command:
+    cmd: incus project create {{ item.name }}
+  loop: "{{ incus_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: item.name not in _incus_project_names
+  changed_when: true
+
+- name: Read current Incus project definitions
+  ansible.builtin.command:
+    cmd: incus project show {{ item.name }}
+  loop: "{{ incus_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _incus_project_show
+  check_mode: false
+  changed_when: false
+
+- name: Apply Incus project definitions
+  ansible.builtin.shell:
+    cmd: incus project edit {{ item.item.name }}
+    stdin: "{{ _desired | to_nice_yaml }}"
+  loop: "{{ _incus_project_show.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  vars:
+    _current: "{{ item.stdout | from_yaml }}"
+    _desired:
+      config: "{{ item.item.config | default({}) }}"
+      description: "{{ item.item.description | default('') }}"
+  when: >-
+    (_current.config | default({})) != _desired.config or
+    (_current.description | default('')) != _desired.description
+  changed_when: true

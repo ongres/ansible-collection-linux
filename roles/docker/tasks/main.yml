@@ -1,0 +1,79 @@
+---
+# Ensure the keyring directory exists before apt_repo writes Docker's GPG key there.
+- name: Ensure APT keyrings directory exists
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+# Docker's official APT repository (docker.com) from the apt_repo catalog.
+- name: Configure Docker's official APT repository
+  ansible.builtin.include_role:
+    name: apt_repo
+  vars:
+    apt_repos_enable:
+      - docker-ce
+
+# Written BEFORE the packages, so the daemon's very first start already honours it. No restart
+# follows a change: `ip-forward-no-drop` only acts when dockerd starts, and restarting the daemon
+# on a CI host kills the jobs it runs. The live policy is corrected further down instead.
+- name: Ensure the Docker configuration directory exists
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    mode: "0755"
+
+- name: Configure the Docker daemon
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    content: |
+      {{ ({'ip-forward-no-drop': true} if docker_ip_forward_no_drop | bool else {})
+         | combine(docker_daemon_config) | to_nice_json(indent=2) }}
+    mode: "0644"
+
+- name: Install Docker Engine, CLI, containerd, and plugins
+  ansible.builtin.apt:
+    name: "{{ docker_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure the Docker service is enabled and running
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+
+# After the service is up, since the policy is what dockerd changes when it starts: a DROP left
+# by an earlier start (or by the packages' own first start) is put back here.
+- name: Stop the FORWARD policy from dropping forwarded traffic
+  ansible.builtin.iptables:
+    chain: FORWARD
+    policy: ACCEPT
+    ip_version: "{{ item }}"
+  loop: [ipv4, ipv6]
+  when: docker_ip_forward_no_drop | bool
+
+- name: Add users to the docker group
+  ansible.builtin.user:
+    name: "{{ item }}"
+    groups: docker
+    append: true
+  loop: "{{ docker_users }}"
+  when: docker_users | length > 0
+
+# Cross-architecture builds and runs, on hosts that ask for them. Separate file because it is a
+# capability rather than part of installing Docker, and because it pulls ~160 MB of emulators that
+# a host which only runs native images should never see.
+- name: Set up cross-architecture builds and runs
+  ansible.builtin.include_tasks: multiarch.yml
+  vars:
+    # The platforms that actually need an emulator. This host's own is dropped: it is served by
+    # the kernel's native ELF loader, has no binfmt registration to find, and asserting one would
+    # fail on a correctly configured host.
+    _docker_foreign_platforms: >-
+      {{ docker_multiarch_platforms | reject('equalto', docker_native_platform) | list }}
+  when: docker_multiarch | bool
+
+- name: Schedule the prune of unused images and build cache
+  ansible.builtin.include_tasks: prune.yml

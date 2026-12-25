@@ -1,0 +1,100 @@
+---
+# Applies incus_profiles idempotently. Each profile is created if missing, then its
+# full definition (config + devices + description) is pushed via `incus profile edit`
+# only when it differs from the running definition, so re-runs report no change.
+#
+# PER-PROJECT. A profile lives in exactly one project, and `project` is therefore part of its
+# identity: the same name in two projects is two profiles. It matters here because a profile can
+# only name a NETWORK that exists in its own project — a profile in `default` naming a network
+# that lives elsewhere fails validation outright ("Failed to load network ... for project
+# default") — so a network that has been moved into a project takes the profiles that use it
+# with it.
+#
+# Runs AFTER ovn.yml for that reason: the network a profile names has to exist first.
+
+- name: List existing Incus profiles
+  ansible.builtin.command:
+    cmd: >-
+      incus profile list --project {{ item }} --format csv --columns n
+  loop: "{{ incus_profiles | map(attribute='project', default='default') | unique | list }}"
+  loop_control:
+    label: "{{ item }}"
+  register: _incus_profiles_existing
+  check_mode: false
+  changed_when: false
+
+- name: Create missing Incus profiles
+  ansible.builtin.command:
+    cmd: >-
+      incus profile create {{ item.name }}
+      --project {{ item.project | default('default') }}
+  loop: "{{ incus_profiles }}"
+  loop_control:
+    label: "{{ item.project | default('default') }}/{{ item.name }}"
+  # Existence is checked WITHIN the profile's own project: the same name in another project is a
+  # different profile, and treating it as present would leave this one uncreated.
+  when: >-
+    item.name not in (_incus_profiles_existing.results
+                      | selectattr('item', 'eq', item.project | default('default'))
+                      | map(attribute='stdout_lines') | first | default([], true))
+  changed_when: true
+
+- name: Read current Incus profile definitions
+  ansible.builtin.command:
+    cmd: >-
+      incus profile show {{ item.name }}
+      --project {{ item.project | default('default') }}
+  loop: "{{ incus_profiles }}"
+  loop_control:
+    label: "{{ item.project | default('default') }}/{{ item.name }}"
+  register: _incus_profile_show
+  check_mode: false
+  changed_when: false
+
+- name: Apply Incus profile definitions
+  ansible.builtin.shell:
+    cmd: >-
+      incus profile edit {{ item.item.name }}
+      --project {{ item.item.project | default('default') }}
+    stdin: "{{ _desired | to_nice_yaml }}"
+  loop: "{{ _incus_profile_show.results }}"
+  loop_control:
+    label: "{{ item.item.project | default('default') }}/{{ item.item.name }}"
+  vars:
+    _current: "{{ item.stdout | from_yaml }}"
+    _desired:
+      config: "{{ item.item.config | default({}) }}"
+      description: "{{ item.item.description | default('') }}"
+      devices: "{{ item.item.devices | default({}) }}"
+  when: >-
+    (_current.config | default({})) != _desired.config or
+    (_current.devices | default({})) != _desired.devices or
+    (_current.description | default('')) != _desired.description
+  changed_when: true
+  register: _incus_profile_edit
+  # Some keys (raw.qemu.conf, limits.memory.hugepages, …) cannot be applied to a RUNNING
+  # instance. Incus still writes the profile — it says so: "profile change still saved" — and
+  # then exits non-zero because it could not push the change into the live instances. Treating
+  # that as a failure would make this role unrunnable on a host with running VMs, and rerunning
+  # it would report no change (the profile already matches), hiding the real state.
+  #
+  # So it is tolerated, and the next task says out loud which instances still carry the OLD
+  # config. They pick it up on their next start; nothing here restarts them, because on a
+  # Kubernetes rack that is a node roll and belongs to whoever is watching the workload.
+  failed_when: >-
+    _incus_profile_edit.rc is defined and _incus_profile_edit.rc != 0 and
+    'profile change still saved' not in (_incus_profile_edit.stderr | default(''))
+
+- name: Report profiles whose change awaits an instance restart
+  ansible.builtin.debug:
+    msg: >-
+      Profile '{{ item.item.item.project | default('default') }}/{{ item.item.item.name }}' was
+      saved, but running instances keep their previous
+      configuration until they are restarted:
+      {{ item.stderr_lines | select('match', '^ - ') | list | join('; ') | default('see incus output', true) }}
+  loop: "{{ _incus_profile_edit.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.item.name | default('') }}"
+  when:
+    - not (item.skipped | default(false))
+    - item.rc | default(0) != 0

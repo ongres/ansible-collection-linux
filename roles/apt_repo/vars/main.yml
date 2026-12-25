@@ -2,13 +2,25 @@
 # Built-in catalog of well-known APT repositories.
 # Users select from this catalog via apt_repos_enable.
 # Each entry needs: gpg_key_url, gpg_keyring_path, dearmor, repo, and optionally filename.
+# Debian's architecture name for this host. `ansible_facts['architecture']` is the KERNEL name
+# (x86_64, aarch64) and apt wants the Debian name (amd64, arm64).
+#
+# Always map it. A repo written with `arch=aarch64` or `Architectures: aarch64` resolves to a
+# binary-aarch64/ path no Debian archive publishes: apt fetches nothing, reports no candidate, and
+# leaves the installed version in place without failing — so the source file looks correct and the
+# package never moves.
+apt_repo_deb_arch: >-
+  {{ {'x86_64': 'amd64', 'aarch64': 'arm64', 'armv7l': 'armhf',
+      'ppc64le': 'ppc64el', 'riscv64': 'riscv64', 's390x': 's390x'}
+     .get(ansible_facts['architecture'], ansible_facts['architecture']) }}
+
 apt_repos_catalog:
   gh-cli:
     gpg_key_url: "https://cli.github.com/packages/githubcli-archive-keyring.gpg"
     gpg_keyring_path: "/etc/apt/keyrings/githubcli-archive-keyring.gpg"
     dearmor: false
     repo: >-
-      deb [arch={{ ansible_facts['architecture'] | regex_replace('x86_64', 'amd64') }}
+      deb [arch={{ apt_repo_deb_arch }}
       signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg]
       https://cli.github.com/packages stable main
 
@@ -46,6 +58,16 @@ apt_repos_catalog:
       deb [signed-by=/etc/apt/keyrings/grafana.asc]
       https://apt.grafana.com stable main
 
+  docker-ce:
+    gpg_key_url: "https://download.docker.com/linux/ubuntu/gpg"
+    gpg_keyring_path: "/etc/apt/keyrings/docker.asc"
+    dearmor: false
+    repo: >-
+      deb [arch={{ apt_repo_deb_arch }}
+      signed-by=/etc/apt/keyrings/docker.asc]
+      https://download.docker.com/linux/ubuntu
+      {{ ansible_facts['distribution_release'] }} stable
+
   incus-lts:
     gpg_key_url: "https://pkgs.zabbly.com/key.asc"
     gpg_keyring_path: "/etc/apt/keyrings/zabbly.asc"
@@ -54,10 +76,10 @@ apt_repos_catalog:
     sources: |
       Enabled: yes
       Types: deb
-      URIs: https://pkgs.zabbly.com/incus/lts-6.0
+      URIs: https://pkgs.zabbly.com/incus/{{ apt_repo_incus_channel }}
       Suites: {{ ansible_facts['distribution_release'] }}
       Components: main
-      Architectures: {{ ansible_facts['architecture'] | regex_replace('x86_64', 'amd64') }}
+      Architectures: {{ apt_repo_deb_arch }}
       Signed-By: /etc/apt/keyrings/zabbly.asc
 
   # All keys below are ASCII-armored and stored at .asc paths, which apt
@@ -156,3 +178,28 @@ apt_repos_catalog:
       Package: thunderbird*
       Pin: release o=LP-PPA-mozillateam
       Pin-Priority: 1000
+
+  # DRBD 9 and LINSTOR, from LINBIT's own PPA.
+  #
+  # THERE IS NO DISTRIBUTION ALTERNATIVE, which is the whole reason a third-party repository is
+  # justified here: DRBD 9 was never merged upstream, so the kernel's in-tree module is 8.4.x
+  # forever, and consumers that need 9 (Incus's `linstor` storage driver reads
+  # /sys/module/drbd/version and refuses below 9.0) cannot be satisfied by waiting for the archive.
+  # `drbd-utils` alone IS in the Ubuntu archive, but the utils must match the module, so take both
+  # from here.
+  #
+  # `drbd-dkms` is Architecture: all — it is SOURCE, built against the running kernel at install
+  # time — so a host needs its kernel headers present, and Secure Boot either off or a MOK
+  # enrolled, or the module will build and then refuse to load.
+  #
+  # Fingerprint from Launchpad's own API rather than from documentation:
+  #   https://api.launchpad.net/devel/~linbit/+archive/ubuntu/linbit-drbd9-stack
+  linbit-drbd9:
+    gpg_key_url: >-
+      https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xCC1B5A793C04BB3905AD837734893610CEAA9512
+    gpg_keyring_path: "/etc/apt/keyrings/linbit-drbd9-stack.asc"
+    dearmor: false
+    repo: >-
+      deb [signed-by=/etc/apt/keyrings/linbit-drbd9-stack.asc]
+      https://ppa.launchpadcontent.net/linbit/linbit-drbd9-stack/ubuntu
+      {{ ansible_facts['distribution_release'] }} main

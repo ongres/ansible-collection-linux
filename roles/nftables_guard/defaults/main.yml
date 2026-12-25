@@ -1,0 +1,17 @@
+---
+# Ports to fence off: only the listed source interfaces and IPv4 CIDRs reach them, every other
+# packet to the port is dropped (IPv6 included, unless it arrives on an allowed interface).
+#   - name: linstor-rest      # comment only
+#     proto: tcp              # tcp | udp
+#     port: 3370
+#     allow_ifaces: [lo, tailscale0]
+#     allow_cidrs: [192.168.0.202/32]
+# Empty: the table is removed.
+nftables_guard_ports: []
+
+# A table of its OWN, loaded by a unit of its own. Never Ubuntu's nftables.service: its
+# /etc/nftables.conf starts with `flush ruleset`, which would wipe the rules Docker, Incus and
+# Tailscale keep in their own tables.
+nftables_guard_table: ongres_guard
+nftables_guard_file: /etc/nftables-guard.nft
+nftables_guard_service: nftables-guard

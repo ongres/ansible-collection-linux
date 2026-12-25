@@ -1,0 +1,99 @@
+---
+# A HOST-LEVEL gitlab-runner with the docker executor, for jobs that need a Docker daemon rather
+# than a Kubernetes pod. Deliberately independent of any cluster on the same host: it survives a
+# cluster teardown, a node rebuild and an autoscaler replacement, because none of those touch it.
+#
+# The counterpart is the kubernetes-executor runner deployed INTO a cluster (see the `main`
+# cluster's gitlab-runner release). Which jobs reach which runner is decided by the TAGS on the
+# runner in GitLab, never here.
+
+# Installed from GitLab's published .deb via the deb_url role rather than an APT repository:
+# no third-party repo or GPG key to manage, and the version below is the whole upgrade procedure.
+gitlab_runner_docker_version: "19.3.1"
+gitlab_runner_docker_deb_base: >-
+  https://gitlab-runner-downloads.s3.dualstack.us-east-1.amazonaws.com/v{{
+  gitlab_runner_docker_version }}/deb
+gitlab_runner_docker_deb_url: >-
+  {{ gitlab_runner_docker_deb_base }}/gitlab-runner_{{ gitlab_runner_docker_arch }}.deb
+# TWO packages, not one: since 19.x the runner .deb declares
+# `Depends: gitlab-runner-helper-images (= <version>-1)` — the helper images it uses to clone and
+# upload artifacts — and dpkg refuses the runner alone. Architecture-independent, so one URL.
+gitlab_runner_docker_helper_deb_url: >-
+  {{ gitlab_runner_docker_deb_base }}/gitlab-runner-helper-images.deb
+# Published by GitLab at <release>/release.sha256, keyed by the file's own name. Absent means the
+# download is not verified, so add the entry when adopting a new version or architecture.
+gitlab_runner_docker_deb_checksums:
+  arm64: "sha256:8f000f589a1892bb5909b6dffeae315f0a34dc1f52df334ffa7b08da44773d4e"
+  helper-images: "sha256:8c25f4effa571198c8542d2269cc0d6987bb1d73263e6eaf6362c00a3347a347"
+
+# Debian architecture names, not the kernel's: `uname -m` says aarch64 where dpkg says arm64.
+gitlab_runner_docker_arch_map:
+  aarch64: arm64
+  x86_64: amd64
+gitlab_runner_docker_arch: "{{ gitlab_runner_docker_arch_map[ansible_architecture] | default('') }}"
+
+gitlab_runner_docker_gitlab_url: "https://gitlab.com/"
+# The `glrt-` AUTHENTICATION token of one runner, from the host's own secret store. Required:
+# the role refuses to write a configuration without it rather than registering nothing.
+gitlab_runner_docker_token: ""
+# What this runner calls itself in GitLab's runner list. Its identity — the tags that decide
+# which jobs reach it — belongs to the token, not to this.
+gitlab_runner_docker_name: "{{ inventory_hostname }}-docker-{{ gitlab_runner_docker_arch }}"
+
+# WHICH RUNNER THIS TOKEN MUST BE. Optional, and worth setting: a token being VALID says nothing
+# about which runner it identifies, so a token pasted from the wrong entry gives a completely
+# green run — service active, `verify` passing — while the host answers for another
+# architecture's jobs. This is the only cheap check that catches it, because GitLab returns the
+# runner id for a token without needing an API credential of its own.
+#
+# Empty skips the check. Set it to the id shown in GitLab's runner list; if a runner is ever
+# deleted and re-created, this is the value to update.
+gitlab_runner_docker_expected_id: ""
+# Jobs THIS runner takes at once, inside the host-wide `concurrent` below. 0 is no cap of its own.
+gitlab_runner_docker_limit: 0
+
+# MORE RUNNERS ON THE SAME SERVICE, each its own [[runners]] entry: typically a token from another
+# GitLab instance, since a `glrt-` token is valid only where it was minted. Each item takes
+# `token` (required), `url`, `name`, `expected_id` and `limit`, defaulting to the scalar settings
+# above; the docker settings below (dirs, volumes, environment, image) are shared by all of them.
+# `concurrent` stays the HOST's total across every runner, so give an extra runner a `limit` when
+# it must not crowd out the first.
+gitlab_runner_docker_extra_runners: []
+# What the template and the checks iterate: the runner the scalar settings describe, then the extras.
+gitlab_runner_docker_runners: >-
+  {{ [{'name': gitlab_runner_docker_name, 'url': gitlab_runner_docker_gitlab_url,
+       'token': gitlab_runner_docker_token, 'expected_id': gitlab_runner_docker_expected_id,
+       'limit': gitlab_runner_docker_limit}]
+     + gitlab_runner_docker_extra_runners }}
+
+# HOW MANY JOBS AT ONCE — for the whole HOST, across every runner above — and the number that needs the most thought on a shared host. These jobs
+# are plain host processes: they are NOT bounded by the Kubernetes scheduler, and NOT admitted by
+# the Incus placement scriptlet, so nothing stops them competing with the node instances of a
+# cluster on the same machine for memory. Keep it low where the host also runs a cluster.
+gitlab_runner_docker_concurrent: 2
+gitlab_runner_docker_check_interval: 0
+gitlab_runner_docker_output_limit: 102400
+gitlab_runner_docker_connection_max_age: "15m0s"
+gitlab_runner_docker_session_timeout: 1800
+
+# Where builds and the job cache live. Off /var by default; a project whose CI expects a specific
+# path (a build framework with its own HOME convention) sets these in host_vars.
+gitlab_runner_docker_builds_dir: /var/lib/gitlab-runner/builds
+gitlab_runner_docker_cache_dir: /var/lib/gitlab-runner/cache
+# Directories created before the service starts, since a bind mount of a missing path makes
+# docker create it root-owned, or fail.
+gitlab_runner_docker_state_dirs: []
+# Jobs that set GIT_CLONE_PATH need this; without it the runner rejects the variable.
+gitlab_runner_docker_custom_build_dir: true
+
+# The image a job gets when its .gitlab-ci.yml names none.
+gitlab_runner_docker_default_image: "docker:20.10.12"
+gitlab_runner_docker_pull_policy: ["always"]
+# PRIVILEGED, AND THE HOST DAEMON'S SOCKET. Both, because that is what a pipeline building images
+# needs and what the runner this replaces already granted. It means a job has root-equivalent
+# control of the host's Docker daemon — the same trust boundary as any docker-socket CI, and the
+# reason a runner like this belongs on a build host rather than beside anything sensitive.
+gitlab_runner_docker_privileged: true
+gitlab_runner_docker_mount_host_socket: true
+gitlab_runner_docker_volumes: []
+gitlab_runner_docker_environment: []

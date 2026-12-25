@@ -1,0 +1,15 @@
+---
+# Keeps the periodic backup token alive. Cheap, idempotent, and safe to attach to
+# whatever already runs the backup — a periodic token that misses one window is
+# dead, and the only symptom is a backup that quietly stops.
+
+- name: Renew the backup token against itself
+  ansible.builtin.command:
+    cmd: "{{ openbao_install_dir }}/bao token renew -self"
+  environment:
+    BAO_ADDR: "{{ openbao_local_addr }}"
+    BAO_TOKEN: "{{ openbao_token }}"
+    BAO_SKIP_VERIFY: "true"
+  register: _bao_renew
+  changed_when: _bao_renew.rc == 0
+  no_log: true

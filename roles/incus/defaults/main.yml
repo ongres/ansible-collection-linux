@@ -13,6 +13,32 @@ incus_package_source: auto
 incus_packages:
   - incus
 
+# Which Zabbly SERIES to install when the Zabbly repository is used, or
+# empty for the series apt_repo defaults to (lts-6.0). Zabbly publishes
+# one repository per series (lts-6.0, lts-7.0, stable) and their release
+# coverage differs -- lts-6.0 has no Ubuntu 26.04 build while lts-7.0
+# does -- so this is a per-host choice made in host_vars, and naming a
+# channel is an explicit request for that series: it selects Zabbly even
+# where the distribution has its own (older) package. It is an error to
+# combine it with incus_package_source "distro". Check the suite exists
+# first:
+#   curl -sI https://pkgs.zabbly.com/incus/<channel>/dists/<codename>/Release
+#
+# NB Incus schema upgrades are ONE WAY. Moving a host from 6.0 to 7.0
+# cannot be undone by reinstalling the older package; the database has
+# already been migrated.
+incus_zabbly_channel: ""
+
+# apt state for the Incus packages, derived from the channel.
+#
+# Naming a channel means "track this series", and only `latest` makes that true: `state: present`
+# acts only when the package is ABSENT, so on a host that already carries Incus it would configure
+# the repo, leave the daemon on its existing series, and report success.
+#
+# With no channel the distro package is used and `present` is right — apt and unattended-upgrades
+# own its version, not this role.
+incus_package_state: "{{ 'latest' if incus_zabbly_channel | length > 0 else 'present' }}"
+
 # Users to add to the incus-admin group (grants full access to the Incus daemon)
 incus_admin_users: []
 
@@ -44,3 +70,438 @@ incus_https_enabled: false
 # which this role does not manage
 incus_metrics_enabled: false
 incus_metrics_address: "127.0.0.1:8444"
+
+# Arbitrary daemon (server) configuration, applied idempotently as `incus config set <k> <v>`
+# (see https://linuxcontainers.org/incus/docs/main/server_config/). For keys the role has no
+# dedicated variable for — most notably the Prometheus metrics listener:
+#
+#   incus_config:
+#     core.metrics_address: ":8444"     # /1.0/metrics; needs a `metrics`-type trust cert
+#
+# NB member-specific keys (core.https_address, core.metrics_address, storage.*) are read and
+# written for THIS host, so set them per host rather than once per cluster. Do not set
+# core.https_address here — clustering and incus_https_enabled already own it.
+incus_config: {}
+
+# --- Service startup ordering (opt-in) ---
+# When the cluster/API address is a DNS name resolved by Tailscale MagicDNS, incusd must
+# not start before tailscaled is up and the name resolves, or it fails to bind at boot
+# (Incus init aborts on an unresolvable core/cluster https_address). Enable to install a
+# systemd drop-in ordering incus.service After tailscaled.service plus a helper that blocks
+# (bounded) until incus_service_dns_wait_name resolves. Off by default: only needed when
+# the address is a Tailscale MagicDNS name (pointless for IP-literal addresses).
+incus_service_wait_for_dns: false
+# Name the startup helper waits to resolve. Defaults to the host portion of
+# incus_cluster_address (its :port stripped).
+incus_service_dns_wait_name: "{{ incus_cluster_address | regex_replace(':[0-9]+$', '') }}"
+# Upper bound (seconds) on the resolve-wait; after it incusd starts anyway, so a tailscaled
+# failure cannot hang boot indefinitely.
+incus_service_dns_wait_timeout: 60
+
+# Clustering. When enabled, the host is bootstrapped as the FIRST member of a new
+# Incus cluster (further members join later with a token). Cluster mode binds the
+# HTTPS API to incus_cluster_address, so it implies the remote API is exposed;
+# incus_https_enabled is therefore ignored while clustering is on.
+incus_cluster_enabled: false
+incus_cluster_server_name: "{{ inventory_hostname }}"
+# Address:port this member listens on for cluster + API traffic. Must be a routable
+# address other members can reach (e.g. the Tailscale IP). Required when clustering.
+incus_cluster_address: ""
+
+# Join an EXISTING cluster instead of bootstrapping a new one. Set on every member
+# except the seed. When true the member joins the cluster reachable at
+# incus_cluster_join_address using a one-time token minted on an existing member with
+# `incus cluster add <this server_name>`. incus_cluster_enabled must also be true.
+# Exactly one member bootstraps (join=false); the rest join.
+incus_cluster_join: false
+# address:port of an existing cluster member to join (required when joining).
+incus_cluster_join_address: ""
+# One-time join token from `incus cluster add <name>` on an existing member
+# (required when joining). Treat as a secret; source it from the secret store.
+incus_cluster_join_token: ""
+
+# The USER-ASSIGNABLE roles this member holds — `database-client`, `event-hub`, `ovn-chassis` —
+# declared exactly: a missing one is added, an undeclared one removed. The automatic database roles
+# (database, database-leader, database-standby) are Incus's own and never touched.
+# `database-client` keeps a member out of the database for good: never a voter, never a stand-by.
+incus_cluster_member_roles: []
+
+# EXTRA member-specific config for a cluster-wide entity, sent in the preseed's member_config.
+# Each item: {entity, name, key, value}.
+#
+# Two entries are derived and need no declaration: the storage pool's `source` (from
+# incus_storage_source) and a physical uplink's `parent` (from incus_ovn_uplink_members). This is
+# for anything else a future cluster-wide entity makes member-specific.
+#
+# It matters ONLY on a joining member, and only for entities that already exist in the cluster:
+# `incus admin init` creates them locally as it joins and refuses any whose per-member half it was
+# not given.
+incus_cluster_member_config: []
+
+# Instance flavor profiles, applied idempotently on every run (in addition to the
+# "default" profile created at init). Each item: {name, description?, config?, devices?}.
+# config/devices mirror `incus profile show` (e.g. limits.cpu, limits.memory, a root
+# disk device with size). Profiles stack at launch: `--profile default --profile ct-small`.
+# Flavor profiles, applied idempotently. Each item: {name, project?, description?, config?,
+# devices?}. `project` defaults to `default` and is part of a profile's IDENTITY — the same name in
+# two projects is two profiles. It exists because a profile can only name a NETWORK that lives in
+# its own project, so a network moved into a project takes its profiles with it.
+incus_profiles: []
+
+# Incus projects, applied idempotently (in addition to the built-in "default" project).
+# Each item: {name, description?, config?}. config mirrors `incus project show` (e.g.
+# features.*, restricted.*, limits.*). Use a dedicated project to isolate a workload
+# class (e.g. Kubernetes node VMs) from other instances on the same cluster.
+incus_projects: []
+
+# Custom storage volumes, applied idempotently. Each item:
+# {name, pool?, project?, type?, description?, config?}.
+#   pool     defaults to incus_storage_pool_name
+#   project  defaults to "default" (volumes are per-project wherever the project sets
+#            features.storage.volumes: true, so this is part of the volume's identity)
+#   type     CONTENT type, fixed at creation: "filesystem" (default) or "block"
+#   config   mirrors `incus storage volume show` (e.g. size: 64GiB for a quota)
+#
+# A `filesystem` volume can be attached to SEVERAL instances at once — shared over virtiofs to
+# VMs, bind-mounted into containers — which is how a host-shared directory is handed to every
+# instance on this member. A `block` volume cannot be shared that way.
+# CLUSTER-WIDE configuration keys on the storage pool, e.g.:
+#
+#   incus_storage_pool_config:
+#     volume.zfs.delegate: "true"   # unprivileged containers can see their own ZFS dataset
+#
+# `volume.*` keys are DEFAULTS FOR NEW VOLUMES and do not retrofit existing ones. Declare this on
+# ONE cluster member only — these keys are cluster-wide, and writing them from several members at
+# once is how network.ovn.northbound_connection broke this role before. Member-local keys
+# (`source`, `size`) are refused: the backing store is incus_storage_source's job.
+incus_storage_pool_config: {}
+
+# Pool keys that belong to a member rather than the cluster, and so cannot go in
+# incus_storage_pool_config. Override only if a future Incus adds another.
+_incus_pool_member_local_keys:
+  - source
+  - size
+
+# ADDITIONAL storage pools, beyond the single one the preseed creates. Each item:
+# {name, driver, config?}.
+#
+# The preseed cannot do this job: install.yml runs it only on a daemon with no storage pool, so
+# anything added there reaches a host once, at init, and never again — a second pool declared later
+# would silently never appear. These are applied idempotently against the live daemon instead.
+#
+# Cluster-wide, so exactly one member should apply them; see incus_storage_pools_manage. Intended
+# for REMOTE drivers (linstor, ceph), where the backing store belongs to an external system and
+# there is no member-local `source` to supply — those keys are refused here, as in
+# incus_storage_pool_config.
+#
+#   incus_storage_pools:
+#     - name: pv
+#       driver: linstor
+#       config:
+#         linstor.resource_group: rackpv
+incus_storage_pools: []
+# Whether THIS member applies them. Same rule as every other cluster-wide entity in this role:
+# exactly one member, or two of them race.
+incus_storage_pools_manage: false
+
+# DRIVERS WHOSE VOLUMES ARE CLUSTER-WIDE rather than member-local. On these a custom volume exists
+# once for the whole cluster and its `location` comes back EMPTY, so `--target` is meaningless and
+# every member-scoped filter in volumes.yml has to be switched off — see the header there for what
+# happens if it is not (all three members racing to create, and a config PUT that never converges).
+#
+# Taken from the drivers Incus itself reports `Remote: true` for.
+incus_remote_storage_drivers:
+  - ceph
+  - cephfs
+  - cephobject
+  - linstor
+  - truenas
+  - powerflex
+  - pure
+
+# WHETHER THIS MEMBER WRITES CLUSTER-WIDE VOLUMES. Applies ONLY to volumes on a remote driver: a
+# member-local volume must be created by every member, for itself, and is unaffected by this.
+#
+# Defaults to following incus_storage_pools_manage, so the one member that writes cluster-wide
+# pools also writes the volumes on them — two designated writers for the same class of object would
+# be one too many.
+incus_storage_volumes_manage: "{{ incus_storage_pools_manage }}"
+
+incus_storage_volumes: []
+
+# Client certificates to add to the daemon trust store, applied idempotently (matched
+# by name). Each item: {name, certificate, projects?, restricted?, type?}. `certificate`
+# is the PEM public cert (the private key stays in the secret store, never here); set
+# `restricted: true` with `projects: [<name>]` to scope an external controller to one
+# project. Requires the remote API to be reachable (cluster mode binds it to
+# incus_cluster_address).
+incus_trusted_certificates: []
+
+# --- OVN networking (opt-in) ---
+# When enabled, installs OVN/Open vSwitch, points Incus at the OVN northbound database,
+# and (optionally, on one designated node) creates an uplink + OVN overlay networks so
+# instances on any cluster member share a virtual L2/L3 independent of physical wiring.
+# The OVN control plane (ovn-central RAFT + ovn-controller encapsulation) is real host
+# plumbing driven by explicit vars (not inventory auto-discovery) to keep the role
+# generic; validate on hardware. DBs are configured insecure (TCP, no TLS) — run OVN
+# traffic over a trusted network (e.g. Tailscale) or add TLS as a hardening follow-up.
+incus_ovn_enabled: false
+
+# Packages: ovn-host (+ Open vSwitch) on every member; ovn-central on central nodes only.
+incus_ovn_host_packages:
+  - ovn-host
+  - openvswitch-switch
+incus_ovn_central_packages:
+  - ovn-central
+
+# Is THIS host an OVN central (RAFT NB/SB DB + northd) node?
+incus_ovn_central: false
+# This host's address for OVN DB binding + Geneve encapsulation (e.g. its Tailscale/LAN
+# IP). Required when incus_ovn_enabled; empty falls back to 127.0.0.1 for encapsulation.
+incus_ovn_local_address: ""
+# Addresses of ALL ovn-central nodes in stable order; the first is the RAFT bootstrap.
+# A single-central setup is just one address. Used to template /etc/default/ovn-central
+# and to derive the northbound/southbound connection strings.
+incus_ovn_central_addresses: []
+
+# WHICH MEMBER BOOTSTRAPS THE RAFT CLUSTER, as opposed to joining it.
+#
+# It used to be positional — whoever held the first address in incus_ovn_central_addresses got no
+# --db-*-cluster-remote-addr and therefore bootstrapped. That is right exactly once, when the
+# cluster is first formed, and wrong every time afterwards: a REBUILT member that happens to be
+# first bootstraps a BRAND NEW cluster of one instead of rejoining the one that still exists, and
+# nothing complains. It comes up healthy, reports itself leader, and serves an EMPTY northbound
+# database — so every consumer on that host sees no networks and no logical routers, while the
+# other members carry on with the real one.
+#
+# Measured on this rack 2026-09-29, when eros was reinstalled: `cluster/status OVN_Northbound` on
+# it showed Role: leader, Term: 2, its own address, and `ovn-nbctl lr-list` returned nothing while
+# thanatos listed the real router.
+#
+# So set it FALSE on a member that is rejoining, whatever its position in the list. The default
+# preserves the historical behaviour for a cluster being formed for the first time.
+incus_ovn_central_bootstrap: >-
+  {{ incus_ovn_local_address == (incus_ovn_central_addresses[0] | default('')) }}
+# SINGLE-CENTRAL ONLY. Keep the OVN databases off the network: bind only their local unix
+# sockets, so nothing listens on 6641/6642 at all. Without this, ovn-central is started
+# with --db-{nb,sb}-create-insecure-remote=yes, which opens those ports in PLAINTEXT on
+# incus_ovn_local_address — i.e. to that whole subnet — and anything that reaches them can
+# rewrite the virtual network.
+#
+# NOT usable with a RAFT cluster, and the reason is not obvious: ovsdb clients are
+# leader-only by default, so a client on a FOLLOWER gets "database connection failed ()"
+# with no redirect to try. Measured on a three-member rack 2026-09-11 — the unix socket
+# worked on the leader and failed on both followers. A clustered deployment therefore needs
+# real client remotes; put them on a trusted network (see incus_ovn_encap_address, which
+# lets the Geneve data plane stay on a fast LAN while the databases ride Tailscale).
+# Asserted against incus_ovn_central_addresses | length > 1.
+incus_ovn_db_local_only: false
+
+# Geneve tunnel endpoint for THIS host (ovn-encap-ip), when it should differ from
+# incus_ovn_local_address. Empty = use incus_ovn_local_address.
+#
+# Why split them: incus_ovn_local_address binds the OVN databases and the RAFT ports, which
+# is control-plane traffic that wants an authenticated, encrypted transport (e.g. Tailscale),
+# while ovn-encap-ip carries every instance packet between members and wants the fastest path
+# with the largest MTU (the physical LAN). Geneve over WireGuard pays a second encapsulation
+# and drops the usable MTU far enough that a CNI inside the instances has to shrink again.
+incus_ovn_encap_address: ""
+
+# Overrides for the derived connection strings (leave empty to derive from the addresses
+# above: tcp:<addr>:6641 for NB, tcp:<addr>:6642 for SB, or the local unix socket when a
+# single central node is also this host).
+incus_ovn_northbound_connection: ""
+incus_ovn_southbound_connection: ""
+
+# Uplink + OVN network creation is a cluster-level, run-once operation: enable it on ONE
+# designated node. The uplink is a physical network with a member-specific parent NIC.
+incus_ovn_manage_networks: false
+incus_ovn_uplink_name: ""          # e.g. "UPLINK"; empty = don't manage networks
+# Per-member parent interface for the uplink: list of {name: <server_name>, parent: <nic>}.
+incus_ovn_uplink_members: []
+# Cluster-wide uplink config (ipv4.gateway, ipv4.ovn.ranges, dns.nameservers, ...).
+incus_ovn_uplink_config: {}
+# OVN overlay networks attached to the uplink. Each: {name, config?, routes?, gateway_priority?}.
+#   project optional; which Incus project OWNS the network (default: `default`). A network in a
+#           project other than `default` is how a RESTRICTED client certificate — which is scoped
+#           to projects, with no per-network grant — can be allowed to manage that network's load
+#           balancer. Note a project's `features.networks` must be true, and Incus refuses to
+#           enable it on a project that is not empty.
+#   config  e.g. ipv4.address: 10.100.0.1/24, ipv4.nat: "true"
+#   routes  optional list of {destination, nexthop} static routes on the network's OVN LOGICAL
+#           ROUTER, for anything the instances must reach that the uplink's default gateway does
+#           not know — a tailnet, say. Incus has no config key for these, so they are applied with
+#           `ovn-nbctl` and would otherwise be undeclared state that nothing restores. A network
+#           declaring `routes` MUST also declare `ipv4.address`: that address is how its logical
+#           router is identified (Incus names the router from an internal id it does not publish).
+#   gateway_priority
+#           optional map of Incus member name -> HA chassis priority (0-32767; OVN rejects anything
+#           higher) for the network's gateway chassis group, i.e. WHICH MEMBER carries the
+#           network's external traffic. Incus writes a stable-random priority per member every
+#           time the network starts on it, so a value set by hand lasts until that member's next
+#           Incus restart or reboot. Same `ipv4.address` requirement as `routes`. Equal values are
+#           honest HA, but not a tie: OVN then picks the chassis whose NAME (the OVS system-id)
+#           sorts highest.
+incus_ovn_networks: []
+
+# Watch the declared OVN routes between role runs. They live in the northbound database, which no
+# Incus config key describes: the role restores one on its next run, but nothing notices in
+# between, and a missing route surfaces as a NAME RESOLUTION failure somewhere else entirely.
+#
+# The same timer re-applies the declared gateway_priority values, which Incus itself overwrites
+# whenever a member restarts: metrics incus_ovn_gateway_priority_match and
+# incus_ovn_gateway_priority_repairs_total.
+#
+# The timer re-adds a missing route and COUNTS the repair — a route can take out cluster
+# management, so waiting for a human is worse than fixing it, and the counter is what keeps the fix
+# from being silent. Alert on incus_ovn_route_repairs_total increasing, and on
+# incus_ovn_route_check_timestamp_seconds going stale, which is how a dead checker shows up.
+#
+# Needs node_exporter's textfile collector pointed at incus_ovn_routes_textfile_dir:
+#   node_exporter_extra_args: ["--collector.textfile.directory=/var/lib/prometheus/node-exporter"]
+incus_ovn_routes_monitor: true
+incus_ovn_routes_check_interval: 10min
+incus_ovn_routes_textfile_dir: /var/lib/prometheus/node-exporter
+incus_ovn_routes_state_file: /var/lib/incus-ovn-routes.tsv
+incus_ovn_gateway_priority_state_file: /var/lib/incus-ovn-gateway-priority.tsv
+# WHICH MEMBER MAY REPAIR A GATEWAY PRIORITY. Routes are repaired from anywhere — `lr-route-add
+# --may-exist` is idempotent, members racing is harmless, and the case that matters is the managing
+# member being the thing that is missing. A gateway priority is different: it is a SET, each member
+# rewrites entries for all members, and the rule that a member with no entry must not have one
+# recreated only holds while one writer owns it. So repair follows the writer by default, and every
+# other member still REPORTS drift — which is the half worth having everywhere.
+incus_ovn_gateway_priority_repair: "{{ incus_ovn_manage_networks }}"
+
+# THE ROUTE IN THE OTHER DIRECTION: the HOST's own kernel route into each OVN network's subnet.
+#
+# An OVN network is not on any bridge the host is attached to, so the host cannot reach its
+# instances at all without a route to the subnet via the network's uplink address. Everything that
+# talks to those instances FROM the host needs it — on this rack that is every `kubectl` against a
+# cluster whose API is on OVN, which means losing it breaks the path you would use to diagnose it,
+# with a symptom (timeouts to the subnet) that reads as a cluster fault rather than a routing one.
+#
+# PER-HOST, unlike incus_ovn_networks[].routes: those live in the shared northbound database and
+# are written by one member, this is a kernel route and every member needs its own.
+#
+# NOT DECLARED, DERIVED. The destination is the network's own `ipv4.address`; the nexthop is its
+# `volatile.network.ipv4.address`, which INCUS allocates — so it is resolved at check time rather
+# than written down. A value Incus owns, copied into a file Incus never reads, is correct only
+# until the network is next recreated.
+#
+# This is also why it is not netplan. The host's LAN interface is DHCP-managed and typically
+# undescribed by the playbook that uses this role; taking it over to add one static route means
+# re-rendering the connection the host is reached through, to store a value that is not a fact
+# about the LAN in the first place.
+#
+# Persistence is the SERVICE (WantedBy=multi-user.target, so it runs at boot). The timer is drift
+# repair on top, and shares incus_ovn_routes_check_interval.
+#
+# Nothing declares WHICH subnets: the checker asks `incus network list` for the OVN networks and
+# both addresses it needs. That is what lets it work on a joining member, which declares no
+# cluster-wide state of its own and therefore has an empty incus_ovn_networks.
+incus_ovn_host_routes: true
+# Holds only the repair counter, so it survives a reboot and the counter does not reset to zero.
+incus_ovn_host_routes_state_file: /var/lib/incus-ovn-host-routes.count
+
+# PER-UID INOTIFY USAGE, which is a limit shared by every instance on a member and watched by
+# nobody. `fs.inotify.max_user_instances` is charged per HOST uid, and unprivileged instances share
+# one idmap base (1000000, absent security.idmap.isolated) — so a member's Kubernetes nodes and CI
+# job pods all draw on the same pool.
+#
+# Exhausting it names itself nowhere: containerd's CRI plugin fails with "failed to create fsnotify
+# watcher: too many open files", no containerd.sock appears, and `kubeadm join` dies in preflight
+# complaining about the container runtime. The machine sits in Provisioned. That is 2026-09-24,
+# found by dissecting a node rather than by looking at a graph.
+#
+# A MONITOR ONLY. There is no safe automatic response — raising the ceiling from a timer would
+# conceal the growth that caused it — so this publishes and stops. Alert on
+# incus_inotify_instances_used_max / incus_inotify_instances_max, and on
+# incus_inotify_check_timestamp_seconds going stale, which is how a dead checker shows up.
+#
+# Shares incus_ovn_routes_textfile_dir, so it needs the same node_exporter flag:
+#   node_exporter_extra_args: ["--collector.textfile.directory=/var/lib/prometheus/node-exporter"]
+incus_inotify_monitor: true
+incus_inotify_check_interval: 10min
+# Only the busiest few uids get a series each: the uid set on a container host churns as instances
+# come and go, and an unbounded label is how a 10k series budget disappears. The scalar
+# incus_inotify_instances_used_max exists so an alert does not depend on this number.
+incus_inotify_top_uids: 5
+# A variable so the offline tests can point it at a fixture rather than the running kernel.
+incus_inotify_max_file: /proc/sys/fs/inotify/max_user_instances
+
+# EXT4 FILESYSTEMS THAT HAVE SHUT THEMSELVES DOWN. When ext4 cannot write its journal — a LINSTOR
+# volume whose DRBD lost quorum, a failing disk — it refuses every write until it is unmounted and
+# checked, while its mount options still say `rw` (plus `emergency_ro`). node_filesystem_readonly
+# stays 0. On 2026-10-28 that silently stopped garm and Prometheus on the rack for 27 hours.
+#
+# A MONITOR ONLY: recovery is a stop, an e2fsck and a start, which is a decision about downtime.
+# Alert on incus_fs_unhealthy, and on incus_fs_check_timestamp_seconds going stale.
+#
+# Shares incus_ovn_routes_textfile_dir, so it needs the same node_exporter flag:
+#   node_exporter_extra_args: ["--collector.textfile.directory=/var/lib/prometheus/node-exporter"]
+incus_fs_check_monitor: true
+incus_fs_check_interval: 1min
+# Variables so the offline tests can point them at fixtures rather than the running kernel.
+incus_fs_check_mounts_file: /proc/self/mounts
+incus_fs_check_ext4_sysfs: /sys/fs/ext4
+#
+# THE SAME TIMER ALSO PUBLISHES (2026-11-24), see the template's header:
+#   incus_fs_full{device,mountpoint,fstype}  a filesystem at or above incus_fs_check_full_ratio —
+#       a mount of one of incus_fs_check_full_fstypes (df, as root: node_exporter is refused the
+#       Incus custom volumes), or a ZFS dataset against its quota/refquota. Only those over exist.
+#   incus_zpool_used_ratio{pool}             every ZFS pool, always.
+#   drbd_resource_suspended{resource,reason} a DRBD resource whose I/O is suspended.
+# Absent tools are skipped; a tool that fails or outlives incus_fs_check_command_timeout (seconds)
+# makes the run report incus_fs_check_success 0.
+incus_fs_check_full_ratio: 0.9
+incus_fs_check_full_fstypes: [ext2, ext3, ext4, xfs, btrfs, vfat, f2fs]
+incus_fs_check_command_timeout: 20
+incus_fs_check_df: df
+incus_fs_check_zpool: zpool
+incus_fs_check_zfs: zfs
+incus_fs_check_drbdsetup: drbdsetup
+
+# Resource-aware instance placement via a Starlark scriptlet (cluster scheduler).
+# Only meaningful in a cluster, but harmless to set on a single member.
+incus_placement_enabled: false
+# Inline scriptlet override. Empty string = render the role's placement.star.j2 template.
+incus_placement_scriptlet: ""
+# Free-RAM headroom (MiB) the bundled placement.star.j2 keeps on each member: a
+# candidate must have the instance's own memory need PLUS this much free, or it is
+# skipped. Placement fails if no member qualifies (so the cluster is not oversubscribed).
+incus_placement_min_free_ram_mb: 1024
+# Disk gate (reservation model) for placement.star.j2: it sums each instance's root-disk size
+# CAP on a candidate member — across ALL projects (get_instances(member, "")) — and requires the
+# new instance's cap to leave incus_placement_min_free_disk_mb free under the budget, failing
+# closed like the RAM check. incus_placement_pool_budget_gb == 0 (default) DISABLES the disk gate;
+# set it per host to the usable pool size MINUS non-instance consumers (OS datasets, image store).
+incus_placement_pool_budget_gb: 0
+# PER-MEMBER override of the budget above, as {member_name: gb}. The scriptlet is cluster-wide --
+# rendered from one member and applied to all -- so the scalar is unavoidably one member's pool
+# size governing everybody's. Members absent from this map fall back to the scalar, so {} is
+# exactly the old behaviour. An over-tight budget fails QUIETLY: the gate is a `continue`, so the
+# member simply stops being a candidate rather than reporting anything.
+incus_placement_pool_budget_gb_by_member: {}
+incus_placement_min_free_disk_mb: 10240
+
+# Anti-affinity key for placement.star.j2. Instances whose (expanded) config carries this key are
+# spread across members by its VALUE — the member holding the fewest of the same group wins, ahead
+# of free RAM. Instances without the key are unaffected.
+#
+# Set it on a machine template rather than a profile when the point is to spread THAT pool: CAPN's
+# LXCMachineSpec.Config reaches instance config, so a KubeadmControlPlane's template can declare
+# `user.placement-group: <cluster>-cp` and get one replica per host without CAPI failure domains,
+# which this provider does not implement. Empty string disables the gate entirely.
+incus_placement_spread_key: "user.placement-group"
+
+# Members placement.star.j2 never chooses for a FLOATING instance. Incus also runs the scriptlet for
+# a targeted placement, with the target as the only candidate, so these still run every instance
+# explicitly targeted at them — their own pinned pools — and receive nothing that floats: a
+# satellite kept out of the cluster's quorums.
+incus_placement_targeted_only_members: []
+
+# LINSTOR over HTTPS with a client certificate (tasks/linstor_tls.yml), set from ONE member since
+# the keys are cluster-wide. Empty: not managed. Files are PEM on the host this runs on.
+#   {connection: "https://192.168.0.29:3371", ca_cert: /etc/ongres-pki/ca.crt,
+#    client_cert: /etc/ongres-pki/incus.crt, client_key: /etc/ongres-pki/incus.key}
+incus_linstor_tls: {}

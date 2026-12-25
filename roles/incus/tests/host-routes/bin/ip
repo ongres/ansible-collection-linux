@@ -1,0 +1,13 @@
+#!/bin/bash
+# Stub `ip`. IP_ROUTE_SHOW is what `ip -4 route show <dest>` prints; IP_REPLACE_RC is the exit
+# status of `ip route replace`, and every replace attempt is appended to $CALLS.
+if [ "${1:-}" = "-4" ] && [ "${2:-}" = "route" ] && [ "${3:-}" = "show" ]; then
+  printf '%s' "${IP_ROUTE_SHOW:-}"
+  [ -n "${IP_ROUTE_SHOW:-}" ] && printf '\n'
+  exit 0
+fi
+if [ "${1:-}" = "route" ] && [ "${2:-}" = "replace" ]; then
+  echo "replace $3 via $5" >> "${CALLS:-/dev/null}"
+  exit "${IP_REPLACE_RC:-0}"
+fi
+echo "stub ip: unexpected args: $*" >&2; exit 64

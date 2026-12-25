@@ -1,0 +1,107 @@
+---
+# The OVN route CHECKER: records what is declared, installs the timer that watches it between role
+# runs, and primes the metrics. Runs on EVERY member.
+#
+# WHY EVERY MEMBER, when ovn_routes.yml runs on one. Those are different verbs. The routes live in
+# the shared northbound database, so exactly one member may WRITE them — three writers racing is
+# the bug that broke network.ovn.northbound_connection earlier in this work. Watching has the
+# opposite requirement: a checker installed only on the managing member shares its fate with the
+# thing it watches, so the failure it can never see is "that member is gone", which is both the
+# likeliest way to lose a route and the moment the rack most needs someone told.
+#
+# WHY THE DECLARATION IS PROPAGATED, NOT DERIVED. The obvious-looking fix is for each member to read
+# the desired routes out of the northbound database, the way host_routes.yml asks the daemon. It
+# cannot work here: that database is the thing being checked, so deriving the expectation from it
+# makes the comparison tautological — a route that has vanished is "correctly" derived as absent and
+# the checker reports success. Incus exposes no config key for logical-router static routes (see
+# ovn_routes.yml), so the declaration is a human artefact and must reach every member as one:
+# declare incus_ovn_networks in a group, not on the managing host.
+#
+# REPAIR IS SPLIT. Route repair is `lr-route-add --may-exist`, idempotent, so every member may do it
+# and the case that matters is the managing member being what is missing. Gateway priority is a SET
+# rather than an add, each member rewrites entries for all members, and ovn_routes.yml encodes a
+# rule that a member with no entry must not have one recreated — so that half stays with the writer,
+# via incus_ovn_gateway_priority_repair. Every member still REPORTS priority drift.
+
+- name: Resolve the logical router for each declared OVN network
+  ansible.builtin.include_tasks: ovn_lr_map.yml
+
+# ---- between-run detection -----------------------------------------------------------------
+# Everything above runs only when the role runs. These routes are undeclared state as far as Incus
+# is concerned, so the interesting failure is losing one BETWEEN runs — and its symptom is a name
+# that stops resolving, which sends you looking at DNS.
+
+- name: Record the resolved routes for the checker
+  ansible.builtin.copy:
+    dest: "{{ incus_ovn_routes_state_file }}"
+    mode: "0644"
+    # network<TAB>router<TAB>destination<TAB>nexthop — the router resolved here, so the checker
+    # never has to repeat the address-matching that finds it.
+    content: |
+      {% for n in _incus_ovn_routed_networks %}
+      {% for r in n.routes %}
+      {{ n.name }}	{{ _incus_ovn_lr_map[n.name] }}	{{ r.destination }}	{{ r.nexthop }}
+      {% endfor %}
+      {% endfor %}
+  when: incus_ovn_routes_monitor | bool
+
+# The priorities go wrong between runs by DESIGN, not by accident: Incus rewrites its own value for
+# a member whenever the network starts there, so every member restart undoes the declaration.
+# network<TAB>group<TAB>member<TAB>priority — the MEMBER, not its chassis: the checker resolves
+# that at check time, so a reinstalled host with a new system-id is still found.
+- name: Record the declared gateway priorities for the checker
+  ansible.builtin.copy:
+    dest: "{{ incus_ovn_gateway_priority_state_file }}"
+    mode: "0644"
+    content: |
+      {% for r in _incus_ovn_gw_rows %}
+      {{ r.network }}	{{ r.group }}	{{ r.member }}	{{ r.priority }}
+      {% endfor %}
+  when: incus_ovn_routes_monitor | bool
+
+- name: Ensure the node_exporter textfile directory exists
+  ansible.builtin.file:
+    path: "{{ incus_ovn_routes_textfile_dir }}"
+    state: directory
+    mode: "0755"
+  when: incus_ovn_routes_monitor | bool
+
+- name: Install the OVN route checker
+  ansible.builtin.template:
+    src: ovn-route-check.sh.j2
+    dest: /usr/local/sbin/incus-ovn-route-check
+    mode: "0755"
+  when: incus_ovn_routes_monitor | bool
+
+- name: Install the OVN route checker units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - incus-ovn-route-check.service
+    - incus-ovn-route-check.timer
+  register: _incus_ovn_check_units
+  when: incus_ovn_routes_monitor | bool
+
+- name: Reload systemd for the OVN route checker
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when:
+    - incus_ovn_routes_monitor | bool
+    - _incus_ovn_check_units is changed
+
+- name: Enable the OVN route checker timer
+  ansible.builtin.systemd_service:
+    name: incus-ovn-route-check.timer
+    enabled: true
+    state: started
+  when: incus_ovn_routes_monitor | bool
+
+# Run it once now so the metric exists immediately, rather than appearing up to one interval later
+# and looking like a gap in the data.
+- name: Prime the OVN route metrics
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/incus-ovn-route-check
+  changed_when: false
+  when: incus_ovn_routes_monitor | bool

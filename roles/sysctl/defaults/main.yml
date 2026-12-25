@@ -1,11 +1,53 @@
 ---
-# Sysctl tunables applied by default (opinionated defaults)
-sysctl_default:
-  # Increase inotify max_user_instances from the Linux default of 128 to 512.
-  # Prevents "too many open files" errors with multi-node kind clusters,
-  # Docker-heavy workloads, IDEs, and file watchers.
-  - name: fs.inotify.max_user_instances
-    value: "512"
+# Sysctl tunables this role writes. BOTH LISTS ARE EMPTY BY DEFAULT, and that is deliberate.
+#
+# This role's file is `99-ongres-linux.conf`, which sorts after almost every file a package ships
+# in /etc/sysctl.d and /usr/lib/sysctl.d — so anything declared here does not merely "set" a value,
+# it OVERRULES whatever the distribution, the kernel packaging or a daemon asked for, silently and
+# on every host the role touches.
+#
+# It used to ship `fs.inotify.max_user_instances = 512`, a desktop-shaped default ("kind clusters,
+# Docker, IDEs, file watchers"). On every Incus host that quietly overrode incus-base's own
+# /usr/lib/sysctl.d/50-incus.conf, which asks for 1048576 — a factor of 2048 — and the bill came
+# due on 2026-09-24 as a Kubernetes node that could not join: containerd's CRI plugin died on
+# `too many open files`, so no socket, so kubeadm preflight failed on the container runtime, three
+# layers from the cause. A default that ships in a role cannot know what the host it lands on has
+# already been told, so it no longer guesses. Declare what a host needs in that host's own vars.
+sysctl_default: []
 
-# Additional sysctl tunables (user-defined)
+# Additional sysctl tunables (user-defined). Each entry is a dict with `name` and `value`.
+# A key declared more than once across both lists is rendered once, the last declaration winning.
 sysctl_extra: []
+
+# CONFLICT DETECTION. With `sysctl_manage_conflicts` on, the role reads every other sysctl.d file
+# before writing its own and REFUSES to proceed on either kind of silent disagreement:
+#
+#   - it would LOWER a value a file sorting before ours already asked for (the inotify bug), or
+#     replace a non-numeric value with a different one;
+#   - a file sorting AFTER ours already sets the key, so the declaration here could never take
+#     effect and the role would be reporting `changed` for something with no consequence.
+#
+# Raising a value above what another file asks for is not a conflict — that is the normal, safe
+# direction, and it is how a host opts into more than its packages assume.
+sysctl_manage_conflicts: true
+
+# Keys exempt from both checks, for a disagreement that is deliberate. Keep the reason next to the
+# entry in the host's vars: an exemption with no explanation is indistinguishable from the bug.
+sysctl_allow_conflict: []
+
+# Where the role writes, and where it looks for everyone else. The defaults are the real paths;
+# they are variables so the offline tests can point the role at a fixture tree and run unprivileged.
+# Directory order is systemd's precedence, highest first: a basename found in an earlier directory
+# shadows the same basename in a later one, exactly as systemd-sysctl and `sysctl --system` treat it.
+sysctl_conf_path: /etc/sysctl.d/99-ongres-linux.conf
+sysctl_conf_dirs:
+  - /etc/sysctl.d
+  - /run/sysctl.d
+  - /usr/local/lib/sysctl.d
+  - /usr/lib/sysctl.d
+  - /lib/sysctl.d
+
+# Applied after every sysctl.d file, so it defeats this role's settings whatever they are.
+# Legacy and usually absent; scanned so that "absent" is something the role establishes rather
+# than something it assumes.
+sysctl_conf_final_file: /etc/sysctl.conf

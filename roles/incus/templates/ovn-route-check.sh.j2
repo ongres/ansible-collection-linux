@@ -1,0 +1,151 @@
+#!/bin/bash
+# {{ ansible_managed }}
+#
+# Checks that every DECLARED OVN logical-router static route is still present, repairs it if not,
+# and publishes the result as node_exporter textfile metrics.
+#
+# WHY A TIMER AND NOT JUST THE ROLE. These routes live in the OVN northbound database, which no
+# Incus config key describes. The role puts them back on its next run, but nothing notices in
+# between — and the symptom of a missing one is a management controller failing to resolve a name,
+# which points at DNS and not at routing. That gap is the whole reason this exists.
+#
+# REPAIRS, and counts them. A missing route can take out cluster management entirely, so waiting
+# for a human is worse than fixing it; the counter is what stops the fix being silent. Alert on
+# the counter INCREASING, not on its value.
+#
+# ALSO the declared gateway-chassis priorities. Those drift by design: Incus rewrites its own
+# stable-random value for a member whenever the network starts there, so each member restart puts
+# the gateway wherever Incus's draw says until this runs. Same repair-and-count contract.
+set -uo pipefail
+
+ROUTES_FILE='{{ incus_ovn_routes_state_file }}'
+GW_FILE='{{ incus_ovn_gateway_priority_state_file }}'
+# 1 on the member that manages the networks, 0 everywhere else. Route repair is idempotent so any
+# member may do it; a gateway priority is a SET that rewrites entries for every member, and the
+# rule that a member with no entry must not have one recreated only holds if one writer owns it.
+# A member that cannot repair still REPORTS drift, which is the half worth having everywhere.
+GW_REPAIR={{ incus_ovn_gateway_priority_repair | bool | ternary(1, 0) }}
+OUT='{{ incus_ovn_routes_textfile_dir }}/incus_ovn_routes.prom'
+STATE='{{ incus_ovn_routes_state_file }}.repairs'
+GW_STATE='{{ incus_ovn_gateway_priority_state_file }}.repairs'
+TMP="$(mktemp)"; trap 'rm -f "$TMP"' EXIT
+
+emit() { printf '%s\n' "$*" >> "$TMP"; }
+
+emit '# HELP incus_ovn_route_present Declared OVN logical-router static route observed before any repair (1 present, 0 missing).'
+emit '# TYPE incus_ovn_route_present gauge'
+emit '# HELP incus_ovn_route_repairs_total Times this checker has re-added a missing route.'
+emit '# TYPE incus_ovn_route_repairs_total counter'
+emit '# HELP incus_ovn_gateway_priority_match Declared gateway-chassis priority observed before any repair (1 as declared, 0 different or no entry).'
+emit '# TYPE incus_ovn_gateway_priority_match gauge'
+emit '# HELP incus_ovn_gateway_priority_observed Gateway-chassis priority observed before any repair (-1 when Incus has no entry for the member).'
+emit '# TYPE incus_ovn_gateway_priority_observed gauge'
+emit '# HELP incus_ovn_gateway_priority_repairs_total Times this checker has put a gateway-chassis priority back.'
+emit '# TYPE incus_ovn_gateway_priority_repairs_total counter'
+emit '# HELP incus_ovn_route_check_success Whether the last check ran to completion (1) or could not query OVN (0).'
+emit '# TYPE incus_ovn_route_check_success gauge'
+emit '# HELP incus_ovn_route_check_timestamp_seconds Unix time of the last completed check; alert if this goes stale.'
+emit '# TYPE incus_ovn_route_check_timestamp_seconds gauge'
+
+# WHETHER THERE IS ANYTHING TO CHECK AT ALL, and `-s` rather than `-r` on purpose. An EMPTY routes
+# file used to sail through a readability test: the loop below read zero lines, emitted no
+# `incus_ovn_route_present` series, and the tail reported check_success 1 — perfectly green,
+# perfectly uninformative, and indistinguishable from a rack whose routes are all fine. Nothing to
+# check is not success, and this is the shape of failure that hid 322 phantom repairs and a
+# half-blind inotify limit before it. Same contract as incus-host-route-check.
+NB="$(incus config get network.ovn.northbound_connection 2>/dev/null || true)"
+if [ -z "$NB" ] || [ ! -s "$ROUTES_FILE" ]; then
+  logger -t incus-ovn-route-check \
+    "nothing to check: northbound connection '${NB:-}' / routes file '$ROUTES_FILE' empty or unreadable"
+  # Cannot check. Say so explicitly rather than emitting a reassuring 1, and leave any previous
+  # repair counter untouched.
+  emit 'incus_ovn_route_check_success 0'
+  emit "incus_ovn_route_check_timestamp_seconds $(date +%s)"
+  mv "$TMP" "$OUT"; chmod 0644 "$OUT"; exit 0
+fi
+
+repairs="$(cat "$STATE" 2>/dev/null || echo 0)"
+ok=1
+
+while IFS=$'\t' read -r net lr dest nexthop; do
+  [ -n "${net:-}" ] || continue
+  listing="$(ovn-nbctl --db="$NB" lr-route-list "$lr" 2>/dev/null)" || { ok=0; continue; }
+  # OVN PRINTS A HOST ROUTE WITHOUT ITS PREFIX LENGTH: a route declared 100.87.24.48/32 is listed
+  # as plain `100.87.24.48`. Comparing the declared string against the listing therefore never
+  # matched for a /32, so every run decided the route was missing, ran an idempotent
+  # `--may-exist lr-route-add` that changed nothing, and counted a repair — 322 of them on eros
+  # between 2026-09-24 and 2026-09-25, with incus_ovn_route_present pinned at 0 for three routes
+  # that were present the whole time. Nothing was broken; the checker was.
+  #
+  # Matching both spellings rather than rewriting the declaration, because the declaration is what
+  # a person reads and `/32` is how a host route is written everywhere else in this repo.
+  dest_alt="${dest%/32}"; dest_alt="${dest_alt%/128}"
+  norm="$(printf '%s' "$listing" | tr -s ' \t' ' ')"
+  if printf '%s' "$norm" | grep -qF " $dest $nexthop" \
+     || printf '%s' "$norm" | grep -qF " $dest_alt $nexthop"; then
+    present=1
+  else
+    present=0
+    if ovn-nbctl --db="$NB" --may-exist lr-route-add "$lr" "$dest" "$nexthop" 2>/dev/null; then
+      repairs=$((repairs + 1))
+      logger -t incus-ovn-route-check "re-added missing OVN route $dest via $nexthop on $lr (network $net)"
+    else
+      ok=0
+      logger -t incus-ovn-route-check "FAILED to re-add missing OVN route $dest via $nexthop on $lr"
+    fi
+  fi
+  emit "incus_ovn_route_present{network=\"$net\",router=\"$lr\",destination=\"$dest\",nexthop=\"$nexthop\"} $present"
+done < "$ROUTES_FILE"
+
+printf '%s\n' "$repairs" > "$STATE"
+emit "incus_ovn_route_repairs_total $repairs"
+
+gw_repairs="$(cat "$GW_STATE" 2>/dev/null || echo 0)"
+if [ -s "$GW_FILE" ]; then
+  # The member -> chassis mapping is resolved here, not recorded, so a reinstalled host with a new
+  # OVS system-id is still found. Short hostname, as the role matches it.
+  SB="$(ovs-vsctl get open_vswitch . external_ids:ovn-remote 2>/dev/null | tr -d '"')"
+  chassis="$(ovn-sbctl --db="$SB" --format=csv --data=bare --no-headings --columns=name,hostname list chassis 2>/dev/null)" || { ok=0; chassis=''; }
+
+  while IFS=$'\t' read -r net grp member prio; do
+    [ -n "${net:-}" ] || continue
+    ch="$(printf '%s\n' "$chassis" | awk -F, -v m="$member" '{ split($2, h, "."); if (h[1] == m) { print $1; exit } }')"
+    if [ -z "$ch" ]; then
+      ok=0
+      logger -t incus-ovn-route-check "no OVN chassis found for member $member (network $net)"
+      continue
+    fi
+    listing="$(ovn-nbctl --db="$NB" ha-chassis-group-list "$grp" 2>/dev/null)" || { ok=0; continue; }
+    # Each entry prints as "<uuid> (<chassis>)" followed by "priority <n>".
+    now="$(printf '%s\n' "$listing" | awk -v c="($ch)" 'index($0, c) { f = 1; next } f && $1 == "priority" { print $2; exit }')"
+    if [ -z "$now" ]; then
+      # No entry: Incus deletes a member's entry when the network stops there. Nothing to correct,
+      # and recreating one would advertise a member that is not serving the network.
+      match=0; observed=-1
+    elif [ "$now" = "$prio" ]; then
+      match=1; observed="$now"
+    else
+      match=0; observed="$now"
+      if [ "$GW_REPAIR" -eq 0 ]; then
+        # Report-only member. Say so once per drift rather than silently, so the difference between
+        # "nobody noticed" and "noticed, not mine to fix" is visible in the journal.
+        logger -t incus-ovn-route-check "gateway priority of $member on $grp is $now, declared $prio — not repairing here"
+      elif ovn-nbctl --db="$NB" ha-chassis-group-add-chassis "$grp" "$ch" "$prio" 2>/dev/null; then
+        gw_repairs=$((gw_repairs + 1))
+        logger -t incus-ovn-route-check "reset gateway priority of $member on $grp from $now to $prio (network $net)"
+      else
+        ok=0
+        logger -t incus-ovn-route-check "FAILED to reset gateway priority of $member on $grp to $prio"
+      fi
+    fi
+    emit "incus_ovn_gateway_priority_match{network=\"$net\",member=\"$member\"} $match"
+    emit "incus_ovn_gateway_priority_observed{network=\"$net\",member=\"$member\"} $observed"
+  done < "$GW_FILE"
+fi
+
+printf '%s\n' "$gw_repairs" > "$GW_STATE"
+emit "incus_ovn_gateway_priority_repairs_total $gw_repairs"
+emit "incus_ovn_route_check_success $ok"
+emit "incus_ovn_route_check_timestamp_seconds $(date +%s)"
+
+mv "$TMP" "$OUT"; chmod 0644 "$OUT"

@@ -1,0 +1,60 @@
+# {{ ansible_managed }}
+
+ui = {{ 'true' if openbao_ui else 'false' }}
+cluster_name = "{{ openbao_cluster_name }}"
+
+# No `disable_mlock` here, in either direction: OpenBao 2.x REMOVED mlock support
+# and refuses to start if the directive is present at all. Keeping the keyring
+# out of swap is now the host's job -- see the swap assertion in the role.
+
+# Raft, because OpenBao 2.0 removed every other production storage backend but
+# PostgreSQL. Keep this path on the volume that survives instance replacement.
+storage "raft" {
+  path    = "{{ openbao_data_dir }}/raft"
+  node_id = "{{ openbao_raft_node_id }}"
+}
+
+# Loopback. Every task in the role talks to this one, and it stays even when a
+# public listener exists below: an EC2 instance cannot reach its own Elastic IP
+# from inside the VPC, so "just use the public name locally" does not work.
+listener "tcp" {
+  address     = "{{ openbao_listen_addr }}"
+  tls_cert_file = "{{ openbao_tls_cert_file }}"
+  tls_key_file  = "{{ openbao_tls_key_file }}"
+}
+{% if openbao_public_listen_addr | length > 0 %}
+
+# Public. This serves the UI *and* the full API — they are one listener, and no
+# setting separates them. Whatever reaches this address is talking to the store.
+listener "tcp" {
+  address     = "{{ openbao_public_listen_addr }}"
+  tls_cert_file = "{{ openbao_public_tls_cert_file }}"
+  tls_key_file  = "{{ openbao_public_tls_key_file }}"
+  # TLS 1.2 is the floor; 1.3 is negotiated with anything modern.
+  tls_min_version = "tls12"
+}
+{% endif %}
+
+{% if openbao_audit_enabled %}
+
+# Audit. DECLARATIVE ONLY -- OpenBao 2.x refuses `bao audit enable` outright
+# ("cannot enable audit device via API; use declarative, config-based audit
+# device management instead"), because a file or socket device writes to a path
+# of its choosing and that is a system-operator decision, not an API-admin one.
+#
+# Applied on restart AND on SIGHUP, so adding this to a live Shamir-sealed store
+# does not have to cost an unseal ceremony -- see openbao_config_apply.
+#
+# Note what a broken audit device means: if EVERY enabled device fails to write,
+# OpenBao refuses requests rather than serving them unlogged. The logrotate
+# config uses copytruncate for exactly that reason.
+audit "file" "{{ openbao_audit_device_path }}" {
+  description = "{{ openbao_audit_description }}"
+  options {
+    file_path = "{{ openbao_audit_path }}"
+  }
+}
+{% endif %}
+
+api_addr     = "{{ openbao_api_addr }}"
+cluster_addr = "{{ openbao_cluster_addr }}"

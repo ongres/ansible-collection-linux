@@ -1,4 +1,18 @@
 ---
+# Two independent knobs decide where Incus comes from. incus_package_source
+# says WHETHER the Zabbly repository is used (auto / distro / zabbly);
+# incus_zabbly_channel says WHICH Zabbly series, and naming one is an
+# explicit request for that series, so it implies Zabbly.
+- name: Refuse a channel on a host that forbids third-party repositories
+  ansible.builtin.assert:
+    that:
+      - not (incus_package_source == "distro" and incus_zabbly_channel | length > 0)
+    quiet: true
+    fail_msg: >-
+      incus_package_source is "distro" but incus_zabbly_channel is
+      "{{ incus_zabbly_channel }}". Pick one: the channel names a Zabbly
+      series, which "distro" says never to add.
+
 # Incus reached the Debian and Ubuntu archives after the Zabbly
 # repository was the only way to get it, so where the packages should
 # come from now depends on the release.
@@ -6,27 +20,34 @@
 # Best effort, and deliberately not fatal: a broken third-party
 # repository is exactly the state this role may be running to repair,
 # and the check below reads the existing cache rather than needing a
-# fresh one
+# fresh one. Skipped when a channel is named, since the answer is then
+# already known.
 - name: Refresh the APT cache before looking for Incus
   ansible.builtin.command:
     cmd: apt-get update
   register: _incus_cache_refresh
   changed_when: _incus_cache_refresh.rc == 0
   failed_when: false
-  when: incus_package_source == "auto"
+  when:
+    - incus_package_source == "auto"
+    - incus_zabbly_channel | length == 0
 
 - name: Check whether the distribution packages Incus itself
   ansible.builtin.command:
     cmd: apt-cache policy incus
   register: _incus_archive
   changed_when: false
+  check_mode: false
   failed_when: false
-  when: incus_package_source == "auto"
+  when:
+    - incus_package_source == "auto"
+    - incus_zabbly_channel | length == 0
 
 - name: Decide whether the Zabbly repository is needed
   ansible.builtin.set_fact:
     _incus_needs_zabbly: >-
       {{ incus_package_source == "zabbly"
+         or incus_zabbly_channel | length > 0
          or (incus_package_source == "auto"
              and _incus_archive.stdout | default('')
                  is not search('Candidate: [0-9]')) }}
@@ -46,13 +67,135 @@
     update_cache: true
   when: _incus_repo_removed.changed | default(false)
 
-- name: Configure the Zabbly Incus repository
+- name: Configure the Zabbly Incus repository ({{ incus_zabbly_channel | default('lts-6.0', true) }})
   ansible.builtin.include_role:
     name: apt_repo
   vars:
     apt_repos_enable:
       - incus-lts
+    # An unnamed channel means the series apt_repo defaults to; the
+    # literal mirrors that role's default so nothing is inherited by accident
+    apt_repo_incus_channel: "{{ incus_zabbly_channel | default('lts-6.0', true) }}"
   when: _incus_needs_zabbly | bool
+
+# BEFORE install.yml, which is where a member joins: a cluster with an OVN-networked project cannot
+# be joined from a host whose OVS is not running yet. See ovn_host.yml.
+- name: Set up OVN on this host
+  ansible.builtin.include_tasks: ovn_host.yml
+  when: incus_ovn_enabled
 
 - name: Install and configure Incus
   ansible.builtin.include_tasks: install.yml
+
+# Arbitrary daemon (server) config keys — e.g. exposing the Prometheus metrics endpoint.
+- name: Apply Incus daemon configuration
+  ansible.builtin.include_tasks: config.yml
+  when: incus_config | length > 0
+
+- name: Connect to LINSTOR over HTTPS with a client certificate
+  ansible.builtin.include_tasks: linstor_tls.yml
+  when: incus_linstor_tls | length > 0
+
+# Order incus after tailscaled + resolve-wait when the address is a Tailscale MagicDNS name,
+# so a boot race with MagicDNS can't leave incusd unable to bind its DNS cluster address.
+- name: Order incus.service startup behind Tailscale DNS resolution
+  ansible.builtin.include_tasks: service.yml
+  when:
+    - incus_service_wait_for_dns
+    - incus_service_dns_wait_name | length > 0
+
+# A CLUSTER MEMBER MUST RUN ITS DAEMON AT BOOT, and the packaged units do not guarantee that.
+# incus.service ships socket-activated ("indirect"), and incus-startup.service — the only unit
+# WantedBy=multi-user.target — runs `incusd activateifneeded`, which upstream starts only when the
+# host has auto-started instances, instances that were running before the last shutdown, or
+# scheduled snapshots (cmd/incusd/main_activateifneeded.go). It has NO cluster-membership check.
+#
+# So a member holding no local instances never brings incusd up after a reboot: peers reach a
+# member on its :8443 API, which nothing socket-activates, and it sits OFFLINE in
+# `incus cluster list` until someone runs an incus command on it. Measured on `yang`, 2026-09-11.
+# `systemctl enable incus.service` DOES NOT WORK for this, and fails silently: the unit's [Install]
+# section is only `Also=incus-startup.service incus.socket`, with no WantedBy=, so enabling it
+# creates no symlink into any target and `systemctl is-enabled` reports `indirect` forever.
+# add-wants writes the multi-user.target.wants symlink directly, which is the supported way to make
+# a unit start at boot when its own [Install] will not ask for it.
+- name: Check whether incus.service is already wanted at boot
+  ansible.builtin.stat:
+    path: /etc/systemd/system/multi-user.target.wants/incus.service
+  register: _incus_boot_want
+  when: incus_cluster_enabled
+
+- name: Ensure incus.service starts at boot on cluster members
+  ansible.builtin.command:
+    cmd: systemctl add-wants multi-user.target incus.service
+  when:
+    - incus_cluster_enabled
+    - not _incus_boot_want.stat.exists
+  changed_when: true
+
+- name: Declare this member's cluster roles
+  ansible.builtin.include_tasks: cluster_roles.yml
+  when: incus_cluster_enabled
+  vars:
+    _incus_assignable_roles: [database-client, event-hub, ovn-chassis]
+    _incus_member_roles: "{{ (_incus_member_show.stdout | default('{}') | from_yaml).roles | default([]) }}"
+
+- name: Configure Incus projects
+  ansible.builtin.include_tasks: projects.yml
+  when: incus_projects | length > 0
+
+# Pool-level config before any volume is created from it: `volume.*` keys are defaults applied at
+# volume-CREATION time, so setting them afterwards leaves existing volumes untouched.
+- name: Configure the storage pool
+  ansible.builtin.include_tasks: storage_pool.yml
+  when: incus_storage_pool_config | length > 0
+
+# ADDITIONAL pools, after the preseed's one is configured and BEFORE volumes.yml, which may want to
+# put a volume on one of them. Idempotent against the live daemon, because the preseed only ever
+# runs on a storage-less one.
+- name: Create the additional storage pools
+  ansible.builtin.include_tasks: storage_pools_extra.yml
+  when:
+    - incus_storage_pools | length > 0
+    - incus_storage_pools_manage
+
+# After projects (a custom volume lives in one) and BEFORE profiles: a profile `disk` device
+# that names a custom volume is validated against that volume when the profile is applied.
+- name: Configure Incus custom storage volumes
+  ansible.builtin.include_tasks: volumes.yml
+  when: incus_storage_volumes | length > 0
+
+# After projects: a restricted trust certificate may be scoped to a project.
+- name: Configure Incus trusted certificates
+  ansible.builtin.include_tasks: trust.yml
+  when: incus_trusted_certificates | length > 0
+
+- name: Set up OVN networking
+  ansible.builtin.include_tasks: ovn.yml
+  when: incus_ovn_enabled
+
+# AFTER ovn.yml, for the same reason volumes come before profiles: a profile `nic` device that
+# names a network is validated against that network when the profile is applied, and a profile can
+# only see networks in its OWN project. Profiles used to run first, which worked only because
+# every network they name already existed from an earlier run — a first run on a fresh host, or
+# any run that moves a network between projects, would have failed on a network this role was
+# about to create three tasks later.
+- name: Configure Incus flavor profiles
+  ansible.builtin.include_tasks: profiles.yml
+  when: incus_profiles | length > 0
+
+- name: Configure instance placement scriptlet
+  ansible.builtin.include_tasks: placement.yml
+  when: incus_placement_enabled
+
+# Deliberately outside the OVN block: the inotify pool is shared by every unprivileged instance on
+# a member whether or not the host runs OVN, and exhausting it presents as a node that will not
+# join, with nothing anywhere naming the cause.
+- name: Publish per-uid inotify instance usage
+  ansible.builtin.include_tasks: inotify.yml
+  when: incus_inotify_monitor | bool
+
+# Also outside the OVN block: a LINSTOR volume whose DRBD loses quorum leaves its ext4 shut down
+# behind a mount that still says `rw`, on any member.
+- name: Publish ext4 filesystems that have shut themselves down
+  ansible.builtin.include_tasks: fs_check.yml
+  when: incus_fs_check_monitor | bool

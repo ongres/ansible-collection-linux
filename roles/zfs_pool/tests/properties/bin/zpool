@@ -1,0 +1,40 @@
+#!/bin/bash
+# zpool stub for the zfs_pool properties suite. The role shells out through ansible.builtin.command,
+# so putting this on PATH is what lets the real task files run with no ZFS and no root.
+#
+# Every invocation is logged so the suite can assert on ARGUMENTS. That is the point: the thing
+# under test is whether `zpool set` is issued AT ALL for a property that already matches, and an
+# assertion on the host's state could never see the difference.
+printf '%s\n' "$*" >> "${CALLS:-/dev/null}"
+
+# THE CURRENT VALUES ARE MODELLED, not flattened to one answer. A stub that echoed the desired
+# value for every property would make "a drifted property is corrected" unprovable, and one that
+# echoed a mismatch for every property would make "a matching property is left alone" pass while
+# the `when:` was missing. So: failmode is the DRIFTED one (wait, the ZFS default), autotrim is
+# the one already in the wanted state. $ZPOOL_STUB_EXISTS decides whether the pool is there,
+# which is how the create path is reached.
+case "$1" in
+  list)
+    [ "${ZPOOL_STUB_EXISTS:-1}" = 1 ] && exit 0
+    echo "cannot open '$2': no such pool" >&2; exit 1 ;;
+  import)
+    # Never importable in these tests: an importable pool is not a create, and the create path is
+    # what case 5 needs to reach.
+    echo "cannot import '$2': no such pool available" >&2; exit 1 ;;
+  get)
+    # zpool get -H -o value <prop> <pool>
+    #          $1  $2 $3 $4    $5     $6  -- the property is $5. Reading $4 returns the literal
+    # `value`, which falls through to the default branch and so reports a mismatch for EVERY
+    # property: "a drifted property is corrected" then passes for the wrong reason, and only the
+    # mixed case notices. That is exactly what happened on the first run of this suite.
+    prop="${5:-}"
+    case "$prop" in
+      failmode) echo wait ;;
+      autotrim) echo on ;;
+      *)        echo "-" ;;
+    esac
+    exit 0 ;;
+  set)    exit 0 ;;
+  create) exit 0 ;;
+  *) echo "zpool stub: unexpected args: $*" >&2; exit 64 ;;
+esac

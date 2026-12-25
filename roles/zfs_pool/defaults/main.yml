@@ -1,7 +1,22 @@
 ---
+# CREATE-TIME ONLY. These become `-o` flags on `zpool create` and are never reconciled afterwards,
+# because the set that belongs here is the set that CANNOT be changed later: `ashift` is a per-vdev
+# create-time property, and `zpool get ashift <pool>` answers `0` for the pool regardless of what
+# the vdevs were built with — so a reconcile loop over this dict would read a permanent mismatch
+# and try to correct it on every run, forever. Properties that CAN be set on a live pool go in
+# zfs_pool_properties_live below, which is also merged into the create command.
 zfs_pool_properties:
   ashift: 12
   autotrim: "on"
+
+# SET ON AN EXISTING POOL, EVERY RUN — `zpool set <key>=<value> <pool>` whenever the current value
+# differs — and merged into `zpool create -o` so a freshly built host starts out with them rather
+# than acquiring them a task later.
+#
+# Deliberately EMPTY by default. Anything named here is applied to every pool this role manages on
+# every host that runs it, so a default would silently change the failure behaviour of pools
+# belonging to inventories that never asked for it. Declare it where the decision was made.
+zfs_pool_properties_live: {}
 
 zfs_pool_fs_properties:
   mountpoint: none
@@ -10,3 +25,9 @@ zfs_pool_fs_properties:
   compression: lz4
   normalization: formD
   relatime: "on"
+
+# ARC size cap in BYTES (module parameter zfs_arc_max). 0 / undefined leaves ZFS's default, which
+# is ~half of RAM and, on hosts that run large VMs, is a problem: the ARC counts as USED memory,
+# so it silently shrinks what a hypervisor's admission check sees as free. Set it on any host that
+# must place VMs comparable in size to its RAM. See docs/roles/zfs_pool.md.
+zfs_pool_arc_max_bytes: 0

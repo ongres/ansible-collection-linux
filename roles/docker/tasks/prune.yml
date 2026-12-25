@@ -1,0 +1,45 @@
+---
+# The scheduled prune: see docker_prune in defaults/main.yml. The role never runs the prune itself,
+# only schedules it.
+- name: Install the Docker prune units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - docker-prune.service
+    - docker-prune.timer
+  register: _docker_prune_units
+  when: docker_prune | bool
+
+# Restarted on a change, or a new schedule would wait for the next reboot.
+- name: Enable the Docker prune timer
+  ansible.builtin.systemd_service:
+    name: docker-prune.timer
+    enabled: true
+    state: "{{ 'restarted' if _docker_prune_units is changed else 'started' }}"
+    daemon_reload: "{{ _docker_prune_units is changed }}"
+  # In check mode on a host that has never had them, the units are not there to enable.
+  when: docker_prune | bool and not (ansible_check_mode and _docker_prune_units is changed)
+
+- name: Look for a Docker prune timer that is no longer wanted
+  ansible.builtin.stat:
+    path: /etc/systemd/system/docker-prune.timer
+  register: _docker_prune_leftover
+  when: not docker_prune | bool
+
+- name: Stop the Docker prune timer that is no longer wanted
+  ansible.builtin.systemd_service:
+    name: docker-prune.timer
+    enabled: false
+    state: stopped
+  when: not docker_prune | bool and _docker_prune_leftover.stat.exists
+
+- name: Remove the Docker prune units that are no longer wanted
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}"
+    state: absent
+  loop:
+    - docker-prune.timer
+    - docker-prune.service
+  when: not docker_prune | bool and _docker_prune_leftover.stat.exists

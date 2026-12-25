@@ -1,0 +1,130 @@
+---
+# BUILDING AND RUNNING IMAGES FOR ANOTHER ARCHITECTURE, on a host that is not that architecture.
+#
+# Two independent halves, and both are needed:
+#
+#   1. THE KERNEL has to know what to do with a foreign ELF binary. binfmt_misc is that mechanism:
+#      each registration says "a binary with this magic is run by this interpreter", and the
+#      interpreter is a static QEMU user-mode emulator. Without it a foreign binary is
+#      `exec format error`, whether it is run by `docker run` or by a RUN line in a build.
+#   2. BUILDX has to be able to emit a multi-platform manifest, which the default `docker` driver
+#      can do only on a daemon using the containerd image store. A BuildKit container can do it
+#      anywhere.
+#
+# WHY NOT `docker run --rm --privileged multiarch/qemu-user-static --reset -p yes`, which is the
+# recipe everyone quotes (and its maintained successor, `tonistiigi/binfmt --install all`):
+#
+#   * It is KERNEL STATE, and it is lost on every reboot. Nothing brings it back, so the host
+#     silently loses the capability until someone re-runs the container.
+#   * The emulator it registers lives inside that ephemeral container image. It works because the
+#     registration carries the `F` flag, which makes the kernel hold an open descriptor to the
+#     interpreter — so the file can vanish and the registration keeps working. Convenient, and it
+#     means the binary backing this host's capability is not on this host at all.
+#   * It needs a privileged container and a registry pull to establish something the distribution
+#     ships as two packages, with the emulators on disk and the registration re-applied at every
+#     boot by systemd-binfmt.
+#
+# The container recipe remains the right answer where there are no distribution packages — a
+# container-optimised host, or a CI runner that is itself ephemeral. This is a managed host.
+
+- name: Install the QEMU user-mode emulators and their binfmt registration
+  ansible.builtin.apt:
+    name: "{{ docker_multiarch_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  notify: Register the binfmt handlers
+
+# The assertions below read live kernel state, so the handler cannot wait for the end of the play.
+- name: Apply the binfmt registrations before checking them
+  ansible.builtin.meta: flush_handlers
+
+- name: Read the binfmt registration each requested platform depends on
+  ansible.builtin.command:
+    cmd: cat /proc/sys/fs/binfmt_misc/{{ docker_multiarch_binfmt[item] }}
+  loop: "{{ _docker_foreign_platforms }}"
+  register: _docker_binfmt
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# THE `F` FLAG IS THE WHOLE POINT, and its absence is the subtle failure here. Registrations are
+# the host kernel's, and a container sees them — but without `F` the kernel resolves the
+# interpreter PATH at exec time, inside the container's own mount namespace, where
+# /usr/libexec/qemu-binfmt/qemu-x86_64-static does not exist. With `F` the kernel opened the
+# interpreter when the registration was made and holds that descriptor, so the emulator needs to
+# exist nowhere but on the host. The symptom of getting this wrong is `exec format error` inside
+# containers while the very same binary runs fine on the host.
+- name: Assert every requested platform is registered, and usable from inside a container
+  ansible.builtin.assert:
+    that:
+      - item.rc == 0
+      - "'enabled' in item.stdout_lines"
+      - "'F' in _flags"
+    quiet: true
+    fail_msg: >-
+      {{ item.item }} is not usable: binfmt registration
+      {{ docker_multiarch_binfmt[item.item] }}
+      {{ 'does not exist — check that ' ~ (docker_multiarch_packages | join(', ')) ~ ' installed and that systemd-binfmt started'
+         if item.rc != 0
+         else 'exists but carries ' ~ _flags ~ ', without F. Containers would fail with `exec format error` because the kernel cannot find the emulator inside them. Fix it with a drop-in in /etc/binfmt.d/ repeating the line from /usr/share/qemu/binfmt.d/ with F added — files there override /usr/lib/binfmt.d' }}
+  vars:
+    # The `flags:` line of the registration, read WITHOUT a regex backreference: the capture-group
+    # form of regex_search raises on a non-match instead of returning nothing, so a missing line
+    # would abort the play with an AttributeError rather than fail this assertion with its message.
+    _flags: "{{ item.stdout_lines | select('match', 'flags:') | first | default('flags: (none)') }}"
+  loop: "{{ _docker_binfmt.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Check whether the multi-platform buildx builder exists
+  ansible.builtin.command:
+    cmd: docker buildx inspect {{ docker_buildx_builder }}
+  register: _docker_buildx_present
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# --bootstrap starts the BuildKit container now, so a failure surfaces here rather than in
+# whatever build first reaches for it.
+- name: Create the multi-platform buildx builder
+  ansible.builtin.command:
+    cmd: >-
+      docker buildx create
+      --name {{ docker_buildx_builder }}
+      --driver docker-container
+      --bootstrap
+      {{ '--use' if docker_buildx_builder_default else '' }}
+  when: _docker_buildx_present.rc != 0
+  changed_when: true
+
+- name: Read the platforms buildx can build for
+  ansible.builtin.command:
+    cmd: docker buildx inspect --bootstrap {{ docker_buildx_builder }}
+  register: _docker_buildx_platforms
+  changed_when: false
+  check_mode: false
+
+# BuildKit detects what it can emulate from the same binfmt registrations, so this is the end of
+# the chain: the platforms are registered, the builder is up, and the builder agrees it can build
+# them. A builder created BEFORE the registrations existed reports the old list — recreate it
+# (`docker buildx rm`) if this fails on a host where the platforms are otherwise fine.
+- name: Assert the builder offers every requested platform
+  ansible.builtin.assert:
+    that: _missing | length == 0
+    quiet: true
+    fail_msg: >-
+      buildx builder {{ docker_buildx_builder }} does not offer {{ _missing | join(', ') }}
+      (it offers {{ _offered | join(', ') }}). If the binfmt assertions above passed, the builder
+      predates them: `docker buildx rm {{ docker_buildx_builder }}` and re-run.
+  vars:
+    _offered: "{{ _docker_buildx_platforms.stdout | regex_findall('linux/[a-z0-9]+(?:/v?[0-9]+)?') | unique }}"
+    _missing: "{{ docker_multiarch_platforms | difference(_offered) }}"
+
+- name: Report the cross-architecture capability
+  ansible.builtin.debug:
+    msg: >-
+      {{ ansible_architecture }} host: emulating {{ _docker_foreign_platforms | join(', ') }}
+      through binfmt_misc, and buildx builder '{{ docker_buildx_builder }}'
+      {{ '(the default)' if docker_buildx_builder_default else '(use --builder ' ~ docker_buildx_builder ~ ')' }}
+      can build for {{ docker_multiarch_platforms | join(', ') }}.

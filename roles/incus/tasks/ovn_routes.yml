@@ -1,0 +1,142 @@
+---
+# Static routes on the OVN LOGICAL ROUTER of each managed network - the `routes:` key on an entry
+# of incus_ovn_networks.
+#
+# WHY THIS EXISTS. Incus exposes no config key for logical-router static routes, so anything an OVN
+# network must reach beyond its uplink default gateway has to be added with `ovn-nbctl`, and is
+# then invisible to Incus: it survives by luck, not by design, and nothing restores it.
+#
+# The case that forced it: instances on an OVN network reaching a TAILSCALE address. On a plain
+# bridge the host is the instance gateway, so instances inherit its routes for free; on OVN the
+# gateway is the logical router, which knows only the uplink. A controller that addresses anything
+# by tailnet name then fails with a DNS error that says nothing about routing.
+#
+# Also the `gateway_priority:` key: the HA chassis priorities that decide which member carries a
+# network's external traffic. Incus does describe those, but by rewriting its own stable-random
+# value every time the network starts on a member, so a declared value needs the same
+# restore-and-watch treatment as a route. Both need the network's logical router resolved first.
+#
+# ONE MEMBER ONLY, like the networks themselves: these live in the northbound database, which every
+# member shares. Gated on incus_ovn_manage_networks by the caller.
+#
+# WATCHING them is a different verb and lives in ovn_route_monitor.yml, which runs on EVERY member —
+# a checker installed only on the writer shares its fate with the thing it watches.
+#
+# NB `ovn-nbctl` defaults to the local unix socket, which is NOT where a hardened deployment keeps
+# its northbound DB - bind the DB to an address and the socket stops answering. Hence --db.
+
+- name: Resolve the logical router for each declared OVN network
+  ansible.builtin.include_tasks: ovn_lr_map.yml
+
+- name: Read the static routes already on each logical router
+  ansible.builtin.command:
+    cmd: >-
+      ovn-nbctl --db={{ _incus_ovn_nb_live.stdout | trim }}
+      lr-route-list {{ _incus_ovn_lr_map[item.name] }}
+  loop: "{{ _incus_ovn_routed_networks }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _incus_ovn_routes_now
+  changed_when: false
+  check_mode: false
+
+# Matched on destination AND next hop together, whitespace normalised: a destination present with
+# the WRONG next hop is the interesting failure, and checking the prefix alone would call it
+# correct. --may-exist keeps a racing re-run from erroring.
+#
+# BOTH SPELLINGS OF A HOST ROUTE. `lr-route-list` prints a /32 (or /128) as a bare address, so a
+# route declared 100.87.24.48/32 is listed as `100.87.24.48` and the declared string never matched.
+# The add is idempotent, so nothing broke — but the task reported `changed` on every single run,
+# which is how "changed" stops meaning anything. The matching leading space is what keeps
+# 100.87.24.48 from being found inside 200.87.24.48.
+- name: Add the missing static routes
+  ansible.builtin.command:
+    cmd: >-
+      ovn-nbctl --db={{ _incus_ovn_nb_live.stdout | trim }} --may-exist
+      lr-route-add {{ _incus_ovn_lr_map[item.0.name] }}
+      {{ item.1.destination }} {{ item.1.nexthop }}
+  loop: "{{ _incus_ovn_routed_networks | subelements('routes') }}"
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1.destination }} via {{ item.1.nexthop }}"
+  vars:
+    _incus_ovn_listing: >-
+      {{ (_incus_ovn_routes_now.results | selectattr('item.name', 'equalto', item.0.name)
+          | map(attribute='stdout') | first | default('')) | regex_replace('[ \t]+', ' ') }}
+    _incus_ovn_dest_bare: "{{ item.1.destination | regex_replace('/(32|128)$', '') }}"
+  when:
+    - (' ' ~ item.1.destination ~ ' ' ~ item.1.nexthop) not in _incus_ovn_listing
+    - (' ' ~ _incus_ovn_dest_bare ~ ' ' ~ item.1.nexthop) not in _incus_ovn_listing
+  changed_when: true
+- name: Resolve the southbound database connection for ovn-sbctl
+  ansible.builtin.command:
+    cmd: ovs-vsctl get open_vswitch . external_ids:ovn-remote
+  register: _incus_ovn_sb_live
+  changed_when: false
+  check_mode: false
+  when: _incus_ovn_gw_rows | length > 0
+
+- name: List the OVN chassis and their hosts
+  ansible.builtin.command:
+    cmd: >-
+      ovn-sbctl --db={{ _incus_ovn_sb_live.stdout | trim | replace('"', '') }}
+      --format=csv --data=bare --no-headings --columns=name,hostname list chassis
+  register: _incus_ovn_chassis
+  changed_when: false
+  check_mode: false
+  when: _incus_ovn_gw_rows | length > 0
+
+- name: Map each member to its OVN chassis
+  ansible.builtin.set_fact:
+    _incus_ovn_chassis_map: >-
+      {{ _incus_ovn_chassis_map | default({})
+         | combine({(item.split(',')[1] | split('.') | first): item.split(',')[0]}) }}
+  loop: "{{ _incus_ovn_chassis.stdout_lines | default([]) }}"
+
+- name: Assert every member with a declared priority is an OVN chassis
+  ansible.builtin.assert:
+    that: item.member in (_incus_ovn_chassis_map | default({}))
+    quiet: true
+    fail_msg: >-
+      Member '{{ item.member }}' (gateway_priority on network '{{ item.network }}') has no chassis
+      in the southbound database, whose hosts are
+      {{ (_incus_ovn_chassis_map | default({})).keys() | list }}. Check the member name, or that
+      ovn-controller runs there.
+  loop: "{{ _incus_ovn_gw_rows }}"
+  loop_control:
+    label: "{{ item.network }}: {{ item.member }}"
+
+- name: Read each network's HA chassis group
+  ansible.builtin.command:
+    cmd: >-
+      ovn-nbctl --db={{ _incus_ovn_nb_live.stdout | trim }}
+      ha-chassis-group-list {{ item }}
+  loop: "{{ _incus_ovn_gw_rows | map(attribute='group') | unique | list }}"
+  register: _incus_ovn_ha_groups
+  changed_when: false
+  check_mode: false
+
+# Only entries Incus already made are corrected. Incus deletes a member's entry when the network
+# stops there, and `add-chassis` would otherwise recreate one for a member that is not serving it.
+# The listing prints each entry as "<uuid> (<chassis>)" followed by "priority <n>".
+- name: Apply the declared gateway priorities
+  ansible.builtin.command:
+    cmd: >-
+      ovn-nbctl --db={{ _incus_ovn_nb_live.stdout | trim }}
+      ha-chassis-group-add-chassis {{ item.group }}
+      {{ _incus_ovn_chassis_map[item.member] }} {{ item.priority }}
+  loop: "{{ _incus_ovn_gw_rows }}"
+  loop_control:
+    label: "{{ item.network }}: {{ item.member }}={{ item.priority }}"
+  vars:
+    _listing: >-
+      {{ _incus_ovn_ha_groups.results | selectattr('item', 'equalto', item.group)
+         | map(attribute='stdout') | first }}
+    # Character classes rather than backslash escapes, which do not survive YAML plus Jinja intact.
+    _now: >-
+      {{ _listing
+         | regex_findall('[(]' ~ _incus_ovn_chassis_map[item.member] ~ '[)][^0-9]*priority ([0-9]+)')
+         | first | default('') }}
+  when:
+    - _now | length > 0
+    - _now != item.priority
+  changed_when: true

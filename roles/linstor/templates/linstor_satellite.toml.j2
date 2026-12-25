@@ -1,0 +1,13 @@
+# Managed by Ansible (ongres.linux.linstor, linstor_tls_satellite).
+# The controller connects here with TLS and its own rack certificate; the trust store holds only the
+# rack CA, so a peer must present a certificate that CA signed.
+[netcom]
+type = "ssl"
+bind_address = "::0"
+port = {{ linstor_tls_satellite_port }}
+server_certificate = "{{ linstor_tls_dir }}/keystore.p12"
+trusted_certificates = "{{ linstor_tls_dir }}/truststore.p12"
+key_password = "{{ linstor_tls_password }}"
+keystore_password = "{{ linstor_tls_password }}"
+truststore_password = "{{ linstor_tls_password }}"
+ssl_protocol = "{{ linstor_tls_protocol }}"

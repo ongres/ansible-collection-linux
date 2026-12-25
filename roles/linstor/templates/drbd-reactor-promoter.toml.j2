@@ -1,0 +1,30 @@
+# Managed by Ansible (ongres.linux.linstor). The promoter: drbd-reactor starts these services, in
+# order, on whichever node holds {{ linstor_controller_ha_resource }} Primary, and stops them on demotion.
+{% if linstor_controller_vip | length > 0 %}
+#
+# The VIP sits BETWEEN the mount and the controller on purpose — the address must be up before the
+# daemon binds, and must go down before the database is unmounted.
+#
+# NO `nic=`, deliberately: IPaddr2 finds the interface that owns the route to the address, which is
+# the LAN NIC on each host whatever it is called (enp1s0 here, enp193s0 on the AMD board). Pinning
+# a name would need a per-host value for no gain.
+#
+# check_link_status=false WORKS AROUND A BUG IN THE AGENT, and without it the promoter never
+# starts. resource-agents 4.17's find_interface() greps for the address, finds nothing (the VIP is
+# not up yet — that is the point of `start`), then runs `ip link show dev $iface` with $iface empty.
+# That prints "Command line is not complete", and the function returns " " — a SPACE, not an empty
+# string. The caller's `[ -z "$cur_nic" ]` therefore does not fire, and `ip addr show $cur_nic`
+# word-splits to nothing and lists EVERY interface; the link-status check then greps that for DOWN
+# and matches an unrelated one. On this rack incusbr0 is always DOWN, so it fails every time, with
+# "IP <addr> available, but device has status down" — which names the VIP and means nothing of the
+# sort. Disabling the check skips that path entirely.
+{% endif %}
+[[promoter]]
+[promoter.resources.{{ linstor_controller_ha_resource }}]
+start = [
+  "var-lib-linstor.mount",
+{% if linstor_controller_vip | length > 0 %}
+  "ocf:heartbeat:IPaddr2 service_ip ip={{ linstor_controller_vip | regex_replace('/.*$', '') }} cidr_netmask={{ linstor_controller_vip | regex_replace('^.*/', '') }} check_link_status=false",
+{% endif %}
+  "{{ linstor_controller_service }}.service",
+]

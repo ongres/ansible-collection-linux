@@ -1,0 +1,23 @@
+# Managed by Ansible (ongres.linux.linstor). Where the `linstor` CLI looks on this host.
+{% set _controllers = [linstor_controller_vip | regex_replace('/.*$', '')] if linstor_controller_vip | length > 0
+                      else ([linstor_controller_address | regex_replace(':.*$', '')] | reject('equalto', '') | list) %}
+{% if _controllers | length > 0 %}
+{% if linstor_controller_vip | length > 0 %}
+# One address, because it floats: drbd-reactor brings it up on whichever node it promotes. The
+# alternative LINBIT documents is listing every candidate, which works for the CLI but not for
+# Incus, whose storage.linstor.controller_connection is a single connection string.
+{% endif %}
+[global]
+{% if linstor_tls_rest | bool %}
+controllers={{ _controllers | map('regex_replace', '^(.*)$', 'linstor+ssl://\\1:' ~ linstor_tls_rest_port) | join(',') }}
+certfile={{ linstor_tls_cert }}
+keyfile={{ linstor_tls_key }}
+cafile={{ linstor_tls_ca }}
+{% else %}
+controllers={{ _controllers | join(',') }}
+{% endif %}
+{% else %}
+# NO ADDRESS KNOWN, so no `controllers` key is written. An EMPTY `controllers=` is worse than an
+# absent one: python-linstor reads it, appends `--controllers` with no value, and every CLI call
+# dies in argument parsing with a usage dump that says nothing about the config file.
+{% endif %}

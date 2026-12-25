@@ -1,0 +1,4 @@
+#!/bin/bash
+# zfs stub: `zfs list -Hp -t filesystem -o name,used,referenced,quota,refquota,mountpoint` from
+# $ZFS_FIXTURE (tab-separated).
+cat "${ZFS_FIXTURE:-/dev/null}" 2>/dev/null; exit 0

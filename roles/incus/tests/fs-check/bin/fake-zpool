@@ -1,0 +1,7 @@
+#!/bin/bash
+# zpool stub: `zpool list -Hp -o name,size,allocated` from $ZPOOL_FIXTURE; the words FAIL or HANG
+# in it make it fail or outlive the check's timeout.
+f="${ZPOOL_FIXTURE:-/dev/null}"
+grep -qx FAIL "$f" 2>/dev/null && exit 1
+grep -qx HANG "$f" 2>/dev/null && sleep 30
+cat "$f" 2>/dev/null; exit 0

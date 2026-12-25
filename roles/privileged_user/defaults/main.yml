@@ -1,9 +1,38 @@
 ---
 # List of privileged users to create (for multi-user servers)
-# Each entry supports: name, password, ssh_keys, shell, group, groups,
-# passwordless_sudo, home, create_home, uid
-# When empty, falls back to the scalar privileged_user_* variables below
+# Each entry supports: name, password, password_secret, ssh_keys, shell, group, groups,
+# passwordless_sudo, home, create_home, uid (and tier, via: carried by identity/rendered/ansible.json,
+# informational here). When empty, falls back to the scalar privileged_user_* variables below.
+#
+#   groups             `sudo` in it gives sudo (a sudoers file); without it the user is taken OUT of
+#                      the sudo group and its sudoers file is removed. Other groups are only added.
+#   password           a crypt hash; password_secret names one to read on the controller instead,
+#                      with privileged_user_secret_command. With neither, the password is LOCKED
+#                      (key-only login), which is what an account with NOPASSWD sudo or none wants.
 privileged_users: []
+
+# An empty privileged_users means "the one user the scalars below describe". An inventory whose
+# list is generated (one per device, possibly empty) turns this off: empty then means no account.
+privileged_user_scalar_fallback: true
+
+# The command that prints a secret's value on the controller, given the name of password_secret.
+privileged_user_secret_command: secret get
+
+# authorized_keys holds exactly the listed keys: any other key is removed. Off by default, so a
+# laptop's hand-added keys survive; the inventories that render accounts from the identity
+# descriptor turn it on.
+privileged_user_exclusive_keys: false
+
+# A group every account this role creates joins, so a later run knows which accounts are its own.
+# Empty: none. Needed by privileged_user_prune.
+privileged_user_marker_group: ""
+
+# Remove the accounts in privileged_user_marker_group that the list no longer names, and their
+# sudoers files. Accounts outside the marker group are never touched (the `ansible` bootstrap
+# user, service users, cloud-init's), nor any in privileged_user_prune_protect.
+privileged_user_prune: false
+privileged_user_prune_remove_home: false
+privileged_user_prune_protect: [root, ansible, ubuntu, csi]
 
 # Username for the privileged user
 privileged_user_name: admin

@@ -1,0 +1,54 @@
+---
+# certbot — Let's Encrypt certificates, obtained and renewed unattended.
+#
+# Written for services that terminate TLS THEMSELVES (OpenBao is the first) rather
+# than sitting behind a web server. Two consequences shape this role:
+#
+#   - Validation is DNS-01, not HTTP-01. Nothing here binds a port, so the
+#     certificate keeps renewing whether the service is public, firewalled to an
+#     allow-list, or reachable only over a VPN — and no `:80` has to be opened
+#     just to prove ownership.
+#   - The material is COPIED OUT of /etc/letsencrypt/live rather than read in
+#     place. certbot's archive is root-only 0700 by design; loosening it so a
+#     service user can read a private key is a worse trade than a copy.
+#
+# Renewal is certbot's own systemd timer. This role's deploy hook is what makes a
+# renewal visible to the service, so the hook is installed BEFORE the first
+# issuance and is safe to run at any time (see the template: it copies only what
+# differs and reloads only if something did).
+
+certbot_packages:
+  - certbot
+
+# Plugin package per DNS provider. Ubuntu ships these in universe; add providers
+# here rather than teaching callers a package name.
+certbot_dns_plugin_packages:
+  route53: python3-certbot-dns-route53
+  cloudflare: python3-certbot-dns-cloudflare
+
+# --- what to issue -------------------------------------------------------------
+certbot_domains: []
+# The lineage name -> /etc/letsencrypt/live/<name>/. Pinned to the first domain so
+# adding a SAN later does not silently create a second lineage.
+certbot_cert_name: "{{ certbot_domains | first | default('') }}"
+# Expiry notices. Leave empty ONLY if you accept no warning before an outage:
+# the renewal timer then becomes the single point of failure.
+certbot_email: ""
+# Let's Encrypt's staging CA — untrusted certs, but rate limits you cannot hit.
+# Use it to rehearse a new host or a new DNS credential.
+certbot_staging: false
+
+# --- validation ----------------------------------------------------------------
+certbot_dns_plugin: route53
+# route53 authenticates from the ambient AWS credential chain, which on EC2 means
+# the instance profile — no secret is written to the host. The permissions it
+# needs can be scoped to a single _acme-challenge TXT record; see
+# cloud/gateway/main.tf in the infra repo for a policy that does.
+certbot_dns_propagation_seconds: 30
+
+# --- getting the material to the service ---------------------------------------
+# Each entry: {src, dest, owner, group, mode}. `src` is relative to the lineage
+# directory (fullchain.pem, privkey.pem, chain.pem, cert.pem).
+certbot_deploy_targets: []
+# Run once, only when a copy above actually changed.
+certbot_reload_command: ""

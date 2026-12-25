@@ -1,0 +1,20 @@
+---
+# ACL policies, written before anything references them.
+#
+# An OIDC role naming a policy that does not exist is accepted without complaint:
+# login succeeds, the token carries `default` only, and the person discovers it
+# when a command they expected to work is denied. So policies come first, and
+# this file runs before roles are defined.
+
+- name: Write the ACL policies
+  ansible.builtin.command:
+    cmd: "{{ openbao_install_dir }}/bao policy write {{ item.key }} -"
+    stdin: "{{ item.value }}"
+  environment:
+    BAO_ADDR: "{{ openbao_local_addr }}"
+    BAO_TOKEN: "{{ _bao_admin_token }}"
+    BAO_SKIP_VERIFY: "true"
+  loop: "{{ openbao_policies | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  changed_when: true

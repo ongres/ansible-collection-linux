@@ -1,0 +1,113 @@
+---
+# One-shot. `bao operator init` emits the unseal shards and the initial root
+# token exactly once; they are unrecoverable afterwards.
+#
+# WHAT THIS DOES WITH THEM, AND THE COST OF IT
+#
+# When openbao_init_shards_secret and openbao_init_root_token_secret are set, the
+# material is written to the shared secret store so that a bootstrap does not
+# depend on someone transcribing five strings correctly from a terminal.
+#
+# Understand what that costs while it lasts. The SEALED SNAPSHOT lives in the
+# same team folder. A sealed snapshot is safe to keep there only because the
+# shards live somewhere else; with both in one place, anyone with team access can
+# take the snapshot and open it, and the seal is decoration. So this state is
+# explicitly TEMPORARY:
+#
+#   * distribute one shard per admin to their own /keybase/private/<user>/,
+#   * delete openbao_init_shards_secret from the team folder,
+#   * revoke the root token once a real auth method works, and delete that too.
+#
+# backup.yml REFUSES to take a snapshot while the shards are still co-located, so
+# the window closes before the thing it endangers exists. That guard is the
+# reason this trade is acceptable rather than merely convenient.
+#
+# Leave both names empty to get the old behaviour: printed once, stored nowhere.
+
+- name: Check whether OpenBao is already initialised
+  ansible.builtin.command:
+    cmd: "{{ openbao_install_dir }}/bao status -format=json"
+  environment:
+    BAO_ADDR: "{{ openbao_local_addr }}"
+    BAO_SKIP_VERIFY: "true"
+  register: _bao_status
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: Parse the status
+  ansible.builtin.set_fact:
+    _bao_initialised: >-
+      {{ (_bao_status.stdout | from_json).initialized | default(false)
+         if _bao_status.stdout | length > 0 else false }}
+
+- name: Initialise OpenBao
+  when: not (_bao_initialised | bool)
+  block:
+    - name: Run bao operator init
+      ansible.builtin.command:
+        cmd: >-
+          {{ openbao_install_dir }}/bao operator init -format=json
+          -key-shares={{ openbao_init_key_shares }}
+          -key-threshold={{ openbao_init_key_threshold }}
+      environment:
+        BAO_ADDR: "{{ openbao_local_addr }}"
+        BAO_SKIP_VERIFY: "true"
+      register: _bao_init
+      no_log: true
+      changed_when: true
+
+    - name: Parse it
+      ansible.builtin.set_fact:
+        _bao_init_json: "{{ _bao_init.stdout | from_json }}"
+      no_log: true
+
+    # --- stored, when asked to ------------------------------------------------
+    - name: Store the material through the secret interface (on the controller)
+      when:
+        - openbao_init_shards_secret | length > 0
+        - openbao_init_root_token_secret | length > 0
+      block:
+        # A JSON array, not five lines of prose: whatever unseals this later --
+        # a person, a script -- should not have to parse a human-readable dump.
+        - name: Store the unseal shards
+          ansible.builtin.command:
+            cmd: "{{ openbao_secret_cli }} put {{ openbao_init_shards_secret }}"
+            stdin: "{{ _bao_init_json.unseal_keys_b64 | to_json }}"
+          delegate_to: localhost
+          become: false
+          changed_when: true
+          no_log: true
+
+        - name: Store the initial root token
+          ansible.builtin.command:
+            cmd: "{{ openbao_secret_cli }} put {{ openbao_init_root_token_secret }}"
+            stdin: "{{ _bao_init_json.root_token }}"
+          delegate_to: localhost
+          become: false
+          changed_when: true
+          no_log: true
+
+        - name: Say what is now true, and what has to change
+          ansible.builtin.debug:
+            msg:
+              - "Initialised: {{ openbao_init_key_shares }} shards, threshold {{ openbao_init_key_threshold }}."
+              - "Stored '{{ openbao_init_shards_secret }}' and '{{ openbao_init_root_token_secret }}'."
+              - "RIGHT NOW the shards sit in the same team folder as the sealed
+                 snapshot, which makes the seal decorative for anyone with team
+                 access. This is a bootstrap convenience and must not outlive the
+                 bootstrap."
+              - "NEXT, in order: give one shard per admin to their own
+                 /keybase/private/<user>/ folder; then
+                 `keybase fs rm /keybase/<locator of {{ openbao_init_shards_secret }}>`;
+                 then configure an auth method, revoke the root token and remove
+                 '{{ openbao_init_root_token_secret }}' too."
+              - "A snapshot cannot be taken until the shards are gone -- backup.yml
+                 refuses while they are still there."
+
+    # --- printed, when not ----------------------------------------------------
+    - name: Show the material instead — RECORD IT NOW
+      ansible.builtin.debug:
+        msg: "{{ _bao_init.stdout_lines }}"
+      when: openbao_init_shards_secret | length == 0
+        or openbao_init_root_token_secret | length == 0

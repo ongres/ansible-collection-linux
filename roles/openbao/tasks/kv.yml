@@ -1,0 +1,35 @@
+---
+# KV secrets engines, mounted once and never touched again.
+#
+# A server that is not in dev mode mounts NO `secret/` engine, so nothing can be
+# stored until one exists. Only missing mounts are enabled: re-enabling a path
+# that is already mounted is an error, and tuning or disabling one is not this
+# role's call -- disabling a KV mount destroys every secret in it.
+#
+#   --tags kv   (openbao_kv_mounts: [{path: secret, version: 2}])
+
+- name: List the mounted secrets engines
+  ansible.builtin.command:
+    cmd: "{{ openbao_install_dir }}/bao secrets list -format=json"
+  environment:
+    BAO_ADDR: "{{ openbao_local_addr }}"
+    BAO_TOKEN: "{{ _bao_admin_token }}"
+    BAO_SKIP_VERIFY: "true"
+  register: _bao_secrets_list
+  changed_when: false
+  check_mode: false
+
+- name: Enable the missing KV mounts
+  ansible.builtin.command:
+    cmd: >-
+      {{ openbao_install_dir }}/bao secrets enable
+      -path={{ item.path }} -version={{ item.version | default(2) }} kv
+  environment:
+    BAO_ADDR: "{{ openbao_local_addr }}"
+    BAO_TOKEN: "{{ _bao_admin_token }}"
+    BAO_SKIP_VERIFY: "true"
+  loop: "{{ openbao_kv_mounts }}"
+  loop_control:
+    label: "{{ item.path }}"
+  when: (item.path ~ '/') not in (_bao_secrets_list.stdout | from_json)
+  changed_when: true

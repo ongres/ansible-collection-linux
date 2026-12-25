@@ -1,0 +1,197 @@
+---
+- name: Validate and resolve the target host
+  tags: always
+  block:
+    - name: Validate a target host was selected
+      ansible.builtin.assert:
+        that:
+          - pikvm_target | length > 0
+          - pikvm_target in pikvm_install_targets
+          - pikvm_target in pikvm_install_targets and pikvm_install_targets[pikvm_target].iso in pikvm_isos
+        fail_msg: >-
+          Set -e pikvm_target=<host>, one of:
+          {{ pikvm_install_targets.keys() | list | join(', ') }}
+          (each target's `iso` must be a key of pikvm_isos: {{ pikvm_isos.keys() | list | join(', ') }})
+
+    - name: Resolve target + ISO
+      ansible.builtin.set_fact:
+        _pikvm_port: "{{ pikvm_install_targets[pikvm_target].port }}"
+        _pikvm_src: "{{ pikvm_autoinstall_dir }}/{{ pikvm_target }}/autoinstall.yaml"
+        _pikvm_iso: "{{ pikvm_isos[pikvm_install_targets[pikvm_target].iso] }}"
+        _pikvm_headers:
+          X-KVMD-User: "{{ pikvm_api_user }}"
+          X-KVMD-Passwd: "{{ pikvm_api_password }}"
+
+    - name: Resolve ISO paths and options
+      ansible.builtin.set_fact:
+        _pikvm_base_path: "{{ pikvm_msd_dir }}/{{ _pikvm_iso.file }}"
+        _pikvm_iso_name: "{{ _pikvm_iso.file | regex_replace('\\.iso$', '') }}-autoinstall.iso"
+        _pikvm_iso_path: "{{ pikvm_msd_dir }}/{{ _pikvm_iso.file | regex_replace('\\.iso$', '') }}-autoinstall.iso"
+        _pikvm_authkey: ""
+        _pikvm_ts_up_args: "{{ pikvm_tailscale_up_args }}"
+        _pikvm_boot_keys: "{{ pikvm_install_targets[pikvm_target].boot_keys | default([]) }}"
+        _pikvm_boot_key_delay: "{{ pikvm_install_targets[pikvm_target].boot_key_delay | default(pikvm_boot_key_delay) }}"
+        _pikvm_want_ts: "{{ (pikvm_tailscale | bool)
+          or (pikvm_install_targets[pikvm_target].tailscale | default(false) | bool)
+          or (pikvm_tailscale_authkey | length > 0) }}"
+
+# Install: build the crafted ISO, attach it over MSD and reset the target.
+- name: Install target
+  tags: install
+  block:
+    # Resolve the Tailscale key first — the interactive prompt (tier 3) should come
+    # before the long ISO download/build, not in the middle of it.
+    - name: Resolve the Tailscale auth key
+      ansible.builtin.include_tasks: resolve_tailscale_key.yml
+      when: _pikvm_want_ts | bool
+
+    - name: Make the appliance root filesystem writable
+      ansible.builtin.command: rw
+      changed_when: true
+
+    - name: Ensure xorriso is installed
+      community.general.pacman:
+        name: xorriso
+        state: present
+
+    # The MSD image store (/var/lib/kvmd/msd) is a separate partition that the `rw`
+    # helper does NOT touch; it must be remounted with PiKVM's own helper, and only
+    # while no image is attached to the target.
+    - name: Get current MSD state
+      ansible.builtin.uri:
+        url: "{{ pikvm_api_base }}/api/msd"
+        method: GET
+        headers: "{{ _pikvm_headers }}"
+        validate_certs: false
+      register: _pikvm_msd
+
+    - name: Disconnect the attached MSD image
+      ansible.builtin.uri:
+        url: "{{ pikvm_api_base }}/api/msd/set_connected?connected=0"
+        method: POST
+        headers: "{{ _pikvm_headers }}"
+        validate_certs: false
+      when: _pikvm_msd.json.result.drive.connected | bool
+
+    - name: Build the crafted ISO on the MSD partition
+      block:
+        - name: Remount the MSD storage read-write
+          ansible.builtin.command: kvmd-helper-otgmsd-remount rw
+          changed_when: true
+
+        - name: Check the base ISO is present
+          ansible.builtin.stat:
+            path: "{{ _pikvm_base_path }}"
+            get_checksum: false
+            get_mime: false
+            get_attributes: false
+          register: _pikvm_base_stat
+
+        # tmp_dest IS REQUIRED HERE, and its absence is a silent trap. get_url streams the
+        # download into a temporary file and only then moves it to `dest`; by default that temp
+        # file goes to the module's remote_tmp, which on this appliance lives under /tmp because
+        # the root filesystem is read-only. **/tmp is an 865 MB tmpfs** — RAM — while these ISOs
+        # are 3-4 GB, so the download cannot fit and fills the appliance's memory trying. What it
+        # looks like from the outside is a play that hangs for as long as you let it, with no
+        # output and nothing in the image store.
+        #
+        # Staging it in the MSD directory instead puts the temp file on the same (23 GB)
+        # filesystem as the destination, which also makes the final move a rename rather than a
+        # copy.
+        - name: Download the base ISO if missing
+          ansible.builtin.get_url:
+            url: "{{ _pikvm_iso.url }}"
+            dest: "{{ _pikvm_base_path }}"
+            tmp_dest: "{{ pikvm_msd_dir }}"
+            mode: "0644"
+            checksum: "{{ _pikvm_iso.checksum | default(omit) }}"
+            timeout: 30
+          when: not _pikvm_base_stat.stat.exists
+
+        - name: Build the crafted autoinstall ISO
+          ansible.builtin.include_tasks: build_iso.yml
+      always:
+        - name: Remount the MSD storage read-only
+          ansible.builtin.command: kvmd-helper-otgmsd-remount ro
+          changed_when: true
+
+    - name: Select the crafted ISO as a CD-ROM MSD image
+      ansible.builtin.uri:
+        url: "{{ pikvm_api_base }}/api/msd/set_params?image={{ _pikvm_iso_name }}&cdrom=1"
+        method: POST
+        headers: "{{ _pikvm_headers }}"
+        validate_certs: false
+
+    - name: Select the target's switch port
+      ansible.builtin.uri:
+        url: "{{ pikvm_api_base }}/api/switch/set_active?port={{ _pikvm_port }}"
+        method: POST
+        headers: "{{ _pikvm_headers }}"
+        validate_certs: false
+
+    - name: Connect the MSD image to the target
+      ansible.builtin.uri:
+        url: "{{ pikvm_api_base }}/api/msd/set_connected?connected=1"
+        method: POST
+        headers: "{{ _pikvm_headers }}"
+        validate_certs: false
+
+    - name: Reboot the target with Magic SysRq (sync, remount read-only, reboot)
+      ansible.builtin.uri:
+        url: "{{ pikvm_api_base }}/api/hid/events/send_shortcut?keys=AltLeft,PrintScreen,{{ item }}"
+        method: POST
+        headers: "{{ _pikvm_headers }}"
+        validate_certs: false
+      loop: "{{ pikvm_sysrq_keys }}"
+      loop_control:
+        pause: "{{ pikvm_sysrq_pause }}"
+
+    - name: Select the boot device from the firmware menu (if configured)
+      ansible.builtin.include_tasks: boot_select.yml
+      when: _pikvm_boot_keys | length > 0
+
+    - name: Restore read-only root filesystem
+      ansible.builtin.command: ro
+      changed_when: true
+
+    - name: Next steps
+      ansible.builtin.debug:
+        msg:
+          - "{{ pikvm_target }}: mounted ISO '{{ _pikvm_iso_name }}' as a CD-ROM on switch port {{ _pikvm_port }}; target reset."
+          - "Watch the install in the PiKVM UI. When it finishes, remove the ISO with --tags cleanup:"
+          - "ansible-playbook -i inventories/ongres/kvm01.ini -i tailscale-inventory.py playbooks/kvm01.yml -e pikvm_target={{ pikvm_target }} --tags cleanup"
+
+# Cleanup: detach and delete the crafted ISO. Runs only with --tags cleanup.
+# kvmd's /api/msd/remove handles the storage remount internally, so we do not
+# touch the MSD partition ourselves here.
+- name: Clean up the crafted ISO
+  tags: [cleanup, never]
+  block:
+    - name: Get current MSD state
+      ansible.builtin.uri:
+        url: "{{ pikvm_api_base }}/api/msd"
+        method: GET
+        headers: "{{ _pikvm_headers }}"
+        validate_certs: false
+      register: _pikvm_msd
+
+    - name: Disconnect the attached MSD image
+      ansible.builtin.uri:
+        url: "{{ pikvm_api_base }}/api/msd/set_connected?connected=0"
+        method: POST
+        headers: "{{ _pikvm_headers }}"
+        validate_certs: false
+      when: _pikvm_msd.json.result.drive.connected | bool
+
+    - name: Remove the crafted image from the MSD store
+      ansible.builtin.uri:
+        url: "{{ pikvm_api_base }}/api/msd/remove?image={{ _pikvm_iso_name }}"
+        method: POST
+        headers: "{{ _pikvm_headers }}"
+        validate_certs: false
+      failed_when: false
+
+    - name: Remove leftover build files
+      ansible.builtin.file:
+        path: "{{ pikvm_work_dir }}"
+        state: absent

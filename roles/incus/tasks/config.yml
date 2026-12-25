@@ -1,0 +1,27 @@
+---
+# Applies incus_config idempotently: each key is compared against the running value and
+# only set when it differs, so re-runs report no change.
+#
+# NB several server keys (core.https_address, core.metrics_address, storage.*) are
+# MEMBER-specific: over the local socket they read and write THIS host's value. That is the
+# intended behaviour here — every cluster member configures its own listeners — but it means
+# the same variable must be set per host, not once for the cluster.
+
+- name: Read current Incus daemon configuration
+  ansible.builtin.command:
+    cmd: "incus config get {{ item.key }}"
+  loop: "{{ incus_config | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: _incus_config_current
+  check_mode: false
+  changed_when: false
+
+- name: Apply Incus daemon configuration
+  ansible.builtin.command:
+    cmd: "incus config set {{ item.item.key }} {{ item.item.value | string | quote }}"
+  loop: "{{ _incus_config_current.results }}"
+  loop_control:
+    label: "{{ item.item.key }}={{ item.item.value }}"
+  when: item.stdout != (item.item.value | string)
+  changed_when: true

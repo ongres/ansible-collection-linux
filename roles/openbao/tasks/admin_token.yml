@@ -1,0 +1,42 @@
+---
+# Resolves a privileged token for the one-shot bootstrap steps (audit, OIDC,
+# minting the backup token).
+#
+# Prefers an explicit openbao_admin_token, and otherwise reads the root token
+# back out of the secret store where init.yml put it. That fallback is what makes
+# `--tags audit` work with no -e flags at all — but it only works while the root
+# token IS still in the store, which is deliberately temporary. Once it has been
+# revoked (and it should be), pass a token from a real auth method instead.
+
+- name: Read the stored root token (on the controller)
+  ansible.builtin.command:
+    cmd: "{{ openbao_secret_cli }} get {{ openbao_init_root_token_secret }}"
+  delegate_to: localhost
+  become: false
+  register: _bao_root_lookup
+  changed_when: false
+  failed_when: false
+  no_log: true
+  check_mode: false
+  when:
+    - openbao_admin_token | length == 0
+    - openbao_init_root_token_secret | length > 0
+
+- name: Settle on a token
+  ansible.builtin.set_fact:
+    _bao_admin_token: >-
+      {{ openbao_admin_token if openbao_admin_token | length > 0
+         else (_bao_root_lookup.stdout | default('')) }}
+  no_log: true
+
+- name: Assert we have one
+  ansible.builtin.assert:
+    that:
+      - _bao_admin_token | length > 0
+    quiet: true
+    fail_msg: >-
+      No privileged token available. Either pass one
+      (-e openbao_admin_token=...) or keep '{{ openbao_init_root_token_secret }}'
+      in the secret store until the bootstrap steps are done. If the root token
+      has already been revoked, mint an admin token through the OIDC auth method
+      and pass that.

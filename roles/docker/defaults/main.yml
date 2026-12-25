@@ -1,0 +1,93 @@
+---
+# Packages from Docker's official APT repository (docker.com) — the Docker Engine, CLI,
+# containerd runtime, and the buildx/compose plugins. NOT the distro's docker.io.
+docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+
+# Users to add to the "docker" group. Membership grants root-equivalent control of the
+# daemon, so keep this list minimal (empty = manage Docker via sudo only).
+docker_users: []
+
+# ---- Forwarded traffic ----------------------------------------------------------------------
+# Keep Docker from dropping traffic the host forwards for OTHER things. When dockerd finds
+# ip_forward off at start it turns it on AND sets the iptables/ip6tables FORWARD policy to DROP,
+# so whether a host drops depends on boot ordering. With br_netfilter loaded (Incus loads it for
+# Kubernetes node instances), frames crossing a host bridge such as the OVN uplink's br0 traverse
+# that chain: every bridged IP frame is dropped while ARP still passes. On, this sets
+# `ip-forward-no-drop` and puts the live policy back to ACCEPT, because the daemon option cannot
+# undo a DROP that an earlier start already set.
+docker_ip_forward_no_drop: true
+
+# Extra /etc/docker/daemon.json settings, merged over the ones the role derives.
+docker_daemon_config: {}
+
+# ---- Cross-architecture builds and runs -----------------------------------------------------
+# Registers QEMU as the kernel's interpreter for foreign ELF binaries, so `docker run --platform`
+# and `docker buildx build --platform` work for architectures this host is not. Off by default:
+# the emulators are ~160 MB and only a BUILD host has any use for them.
+docker_multiarch: false
+
+# NOT `qemu-user-static`: that package no longer exists on Ubuntu 26.04. `qemu-user` now ships the
+# STATIC emulators (it `Replaces: qemu-user-static`) and `qemu-user-binfmt` is the registration
+# (it `Provides: qemu-user-static`), applied through systemd-binfmt. On Debian and on Ubuntu
+# releases before 25.10, override this with `[qemu-user-static, binfmt-support]`.
+docker_multiarch_packages:
+  - qemu-user
+  - qemu-user-binfmt
+
+# The foreign platforms that must WORK when this role finishes. Asserted, not assumed: a missing
+# registration is invisible until a build fails with `exec format error`.
+docker_multiarch_platforms:
+  - linux/amd64
+
+# Docker's platform name -> the binfmt_misc registration that serves it. Only the entries named by
+# docker_multiarch_platforms are ever looked up.
+docker_multiarch_binfmt:
+  linux/amd64: qemu-x86_64
+  linux/386: qemu-i386
+  linux/arm64: qemu-aarch64
+  linux/arm/v7: qemu-arm
+  linux/ppc64le: qemu-ppc64le
+  linux/s390x: qemu-s390x
+  linux/riscv64: qemu-riscv64
+
+# This host's own platform, which needs no emulator and is dropped from the checks above.
+docker_native_platform: >-
+  {{ {'x86_64': 'linux/amd64', 'aarch64': 'linux/arm64'}[ansible_architecture] | default('') }}
+
+# A buildx builder on the `docker-container` driver, created when multiarch is enabled.
+#
+# WHY ONE IS NEEDED AT ALL: the default `docker` driver builds through the daemon, and can only
+# emit a multi-platform MANIFEST when that daemon uses the containerd image store. A BuildKit
+# container can do it on any daemon, keeps a build cache of its own, and is the shape every
+# multi-arch build recipe assumes.
+docker_buildx_builder: multiarch
+# Left OFF: making it the default silently changes what existing single-arch builds use, including
+# `--load`, which the docker-container driver cannot do without an explicit export. Callers opt in
+# per build with `--builder`.
+docker_buildx_builder_default: false
+
+# ---- Scheduled prune ------------------------------------------------------------------------
+# A systemd timer (docker-prune.timer) that deletes images no container uses, then build cache.
+# Docker never deletes an image by itself, and its build-cache limit does not count cache whose
+# layers an image still shares, so a CI host grows until its disk is full. Off by default: on a
+# workstation an unused image may be the only copy. Turning it off again removes the units.
+docker_prune: false
+
+# When it runs (systemd OnCalendar), plus a per-host fixed delay of up to docker_prune_random_delay
+# so that a fleet does not prune, and then pull again, all at once.
+docker_prune_on_calendar: "*-*-* 04:00:00"
+docker_prune_random_delay: 30min
+
+# What is old enough to go, as a Go duration (hours at most: `168h`, not `7d`).
+#
+# FOR IMAGES THE AGE IS THE BUILD DATE, not the pull date: it is the only one Docker records. An
+# upstream image built a month ago is deleted at the next prune however recently it was pulled,
+# unless a container uses it, and is pulled again when next needed.
+docker_prune_images_until: 168h
+# For build cache it is the time since the entry was last used.
+docker_prune_build_cache_until: 168h

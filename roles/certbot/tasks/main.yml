@@ -1,0 +1,107 @@
+---
+- name: Assert the required settings were supplied
+  ansible.builtin.assert:
+    that:
+      - certbot_domains | length > 0
+      - certbot_cert_name | length > 0
+      - certbot_dns_plugin | length == 0
+        or certbot_dns_plugin in certbot_dns_plugin_packages
+    quiet: true
+    fail_msg: >-
+      certbot_domains is required, and certbot_dns_plugin must be one of
+      {{ certbot_dns_plugin_packages.keys() | list | join(', ') }} (or empty).
+
+- name: Warn when no contact address is set
+  ansible.builtin.debug:
+    msg: >-
+      certbot_email is empty, so Let's Encrypt has no way to warn before
+      {{ certbot_cert_name }} expires. The renewal timer becomes the only thing
+      standing between this host and an expired certificate.
+  when: certbot_email | length == 0
+
+- name: Install certbot and the DNS plugin
+  ansible.builtin.apt:
+    name: >-
+      {{ certbot_packages
+         + ([certbot_dns_plugin_packages[certbot_dns_plugin]]
+            if certbot_dns_plugin | length > 0 else []) }}
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# The package does not ship this tree; certbot creates it on its first run, which
+# is after we want to have written the hook into it.
+- name: Ensure the hook directory exists
+  ansible.builtin.file:
+    path: /etc/letsencrypt/renewal-hooks/deploy
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Installed BEFORE the first issuance, so that issuance publishes the material
+# itself — certbot runs renewal-hooks/deploy for a `certonly` run too, not only
+# for `renew`.
+- name: Install the deploy hook
+  ansible.builtin.template:
+    src: deploy-hook.sh.j2
+    dest: "/etc/letsencrypt/renewal-hooks/deploy/10-{{ certbot_cert_name }}.sh"
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Look for an existing certificate
+  ansible.builtin.stat:
+    path: "/etc/letsencrypt/live/{{ certbot_cert_name }}/fullchain.pem"
+  register: _certbot_live
+
+# Issuance only. RENEWAL is certbot's own timer below — driving renewals from
+# Ansible would tie certificate lifetime to how often someone runs a play.
+- name: Build the issuance command
+  ansible.builtin.set_fact:
+    _certbot_argv: >-
+      {{ ['certbot', 'certonly', '--non-interactive', '--agree-tos',
+          '--cert-name', certbot_cert_name,
+          '-d', certbot_domains | join(',')]
+         + (['--email', certbot_email] if certbot_email | length > 0
+            else ['--register-unsafely-without-email'])
+         + (['--staging'] if certbot_staging | bool else [])
+         + (['--dns-' ~ certbot_dns_plugin,
+             '--dns-' ~ certbot_dns_plugin ~ '-propagation-seconds',
+             certbot_dns_propagation_seconds | string]
+            if certbot_dns_plugin | length > 0 else ['--standalone']) }}
+
+- name: Obtain the certificate
+  ansible.builtin.command:
+    argv: "{{ _certbot_argv }}"
+  when: not _certbot_live.stat.exists
+  register: _certbot_issue
+  changed_when: _certbot_issue.rc == 0
+
+# Covers the cases certbot's own hook invocation does not: a host adopted after
+# the certificate already existed, or a destination that was removed by hand.
+# The script is a no-op when everything already matches (see the template).
+- name: Publish the certificate to its consumers
+  ansible.builtin.command:
+    cmd: "/etc/letsencrypt/renewal-hooks/deploy/10-{{ certbot_cert_name }}.sh"
+  register: _certbot_deploy
+  changed_when: "'CERTBOT_DEPLOY_CHANGED' in _certbot_deploy.stdout"
+  when:
+    - not ansible_check_mode
+    - _certbot_live.stat.exists or (_certbot_issue is changed)
+
+- name: Report what a real run would do
+  ansible.builtin.debug:
+    msg: >-
+      check mode: would {{ 'obtain' if not _certbot_live.stat.exists else 'reuse' }}
+      the {{ certbot_cert_name }} certificate and publish it to
+      {{ certbot_deploy_targets | map(attribute='dest') | join(', ') | default('nothing', true) }}.
+  when: ansible_check_mode
+
+# Ships with the package; asserted here because everything above is pointless if
+# nothing renews.
+- name: Ensure the renewal timer is enabled
+  ansible.builtin.systemd:
+    name: certbot.timer
+    enabled: true
+    state: started

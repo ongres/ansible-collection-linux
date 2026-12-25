@@ -1,0 +1,123 @@
+---
+# The HOST's own kernel route into each OVN network's subnet.
+#
+# WHY THIS EXISTS. An OVN network hangs off the uplink, not off any bridge the host is attached to,
+# so the host cannot reach its own instances without a route to the subnet via the network's uplink
+# address. Anything on the host that talks to those instances needs it — a `kubectl` against a
+# cluster whose API lives on OVN, most obviously — which makes it a particularly unpleasant thing
+# to lose: it breaks the path you would use to diagnose it, and presents as timeouts to the subnet
+# rather than as a routing fault.
+#
+# EVERY MEMBER, and that is the difference from ovn_routes.yml. Those routes live in the OVN
+# northbound database, which every member shares, so exactly one member may write them; this is a
+# kernel route in one host's own table, so every host needs its own. The caller must therefore NOT
+# gate this on incus_ovn_manage_networks.
+#
+# NOTHING IS DECLARED HERE AT ALL. The checker asks `incus network list` for the set of OVN
+# networks, each one's subnet and each one's uplink address, so this role installs a unit and
+# nothing else.
+#
+# That is not only tidiness. A first version wrote the subnets into a state file from
+# `incus_ovn_networks`, and it could never have worked on a member other than the seed: joining
+# members deliberately declare no cluster-wide state, so that list is empty on them and the whole
+# include was skipped — silently, on exactly the hosts the feature claims to cover. Deriving it
+# from the daemon fixes that and, incidentally, makes the route follow an OVN rebuild instead of
+# pointing at an address that used to be right.
+#
+# AND THAT IS ALSO WHY IT IS NOT NETPLAN. The interface carrying this route is the host's LAN NIC:
+# DHCP-managed, and typically not described by the playbook at all. Declaring the route there means
+# taking over management of the interface the host is reached through, and re-rendering its
+# connection, in order to store a value that is not a fact about the LAN in the first place.
+#
+# PERSISTENCE IS THE SERVICE (WantedBy=multi-user.target), not the timer. The timer repairs drift
+# between boots, which is a different failure and deserves its own mechanism rather than being
+# conflated with "does this survive a reboot".
+
+- name: Ensure the node_exporter textfile directory exists
+  ansible.builtin.file:
+    path: "{{ incus_ovn_routes_textfile_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Install the host route checker
+  ansible.builtin.template:
+    src: incus-host-route-check.sh.j2
+    dest: /usr/local/sbin/incus-host-route-check
+    mode: "0755"
+  register: _incus_host_route_script
+
+- name: Install the host route checker units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - incus-host-route-check.service
+    - incus-host-route-check.timer
+  register: _incus_host_route_units
+
+- name: Reload systemd for the host route checker
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: _incus_host_route_units is changed
+
+# ENABLED, not just started: this unit IS how the route survives a reboot, so an enablement that
+# silently did not happen is the whole feature silently not happening.
+- name: Enable the host route service at boot
+  ansible.builtin.systemd_service:
+    name: incus-host-route-check.service
+    enabled: true
+
+- name: Enable the host route drift timer
+  ansible.builtin.systemd_service:
+    name: incus-host-route-check.timer
+    enabled: true
+    state: started
+
+# Apply now, so a role run is sufficient on its own and nobody has to reboot to get the route they
+# just declared. `changed_when` on the repair counter rather than on the command's own rc: the
+# script exits 0 whether it repaired anything or not, by design — it is a monitor first.
+- name: Read the repair counter before applying
+  ansible.builtin.slurp:
+    src: "{{ incus_ovn_host_routes_state_file }}"
+  register: _incus_host_route_repairs_before
+  failed_when: false
+  changed_when: false
+
+- name: Ensure this host's OVN routes are present now
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/incus-host-route-check
+  register: _incus_host_route_run
+  changed_when: false
+  check_mode: false
+
+- name: Note whether a route had to be repaired
+  ansible.builtin.slurp:
+    src: "{{ incus_ovn_host_routes_state_file }}"
+  register: _incus_host_route_repairs_after
+  failed_when: false
+  changed_when: >-
+    (_incus_host_route_repairs_after.content | default('') | b64decode | trim | default('0', true) | int)
+    > (_incus_host_route_repairs_before.content | default('') | b64decode | trim | default('0', true) | int)
+
+- name: Read what the checker published
+  ansible.builtin.slurp:
+    src: "{{ incus_ovn_routes_textfile_dir }}/incus_ovn_host_routes.prom"
+  register: _incus_host_route_metrics
+  failed_when: false
+  changed_when: false
+
+# The checker reports a failure as a METRIC and exits 0, so that a broken monitor never takes a
+# playbook down with it. Surface it here anyway: a run that could not resolve a nexthop has left
+# the host without a route it was asked to guarantee, and a green recap would be a lie.
+- name: Report that this host's OVN routes could not be verified
+  ansible.builtin.debug:
+    msg: >-
+      incus-host-route-check could not verify every declared OVN subnet on this host — it wrote
+      incus_ovn_host_route_check_success 0. The usual cause is incusd not answering, so
+      `volatile.network.ipv4.address` could not be read and the route was left alone. Check
+      `journalctl -t incus-host-route-check`. The timer retries every
+      {{ incus_ovn_routes_check_interval }}.
+  when: >-
+    'incus_ovn_host_route_check_success 0' in
+    (_incus_host_route_metrics.content | default('') | b64decode)

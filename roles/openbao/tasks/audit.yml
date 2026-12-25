@@ -1,0 +1,75 @@
+---
+# A file audit device: the record of who read which secret. OpenBao enables none
+# by default, so until this runs the store is unaudited.
+#
+# The DEVICE ITSELF is declared in openbao.hcl (see the audit stanza in the
+# template), not enabled here. OpenBao 2.x refuses API-based enabling outright:
+#
+#   cannot enable audit device via API; use declarative, config-based audit
+#   device management instead
+#
+# because a file or socket device writes wherever it is told, which is a
+# system-operator decision rather than an API-admin one. An earlier version of
+# this role called `bao audit enable` and could never have worked on 2.x.
+#
+# What is left here is the part config cannot express -- rotation -- plus the
+# check that the declared device is actually running:
+#
+#   --tags audit -e openbao_audit_enabled=true
+#
+# On a live Shamir store add -e openbao_config_apply=reload, or the config change
+# restarts OpenBao and re-seals it.
+
+# copytruncate, NOT a rename: OpenBao holds the file open, and moving it aside
+# would leave the device writing to an unlinked inode. Every audit device failing
+# to write makes OpenBao REFUSE requests rather than serve them unlogged, so a
+# broken rotation is an outage, not a lost log.
+- name: Rotate the audit log
+  ansible.builtin.copy:
+    dest: /etc/logrotate.d/openbao
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible (ongres.linux.openbao). Local edits will be lost.
+      {{ openbao_audit_path }} {
+          daily
+          rotate {{ openbao_audit_rotate_count }}
+          compress
+          delaycompress
+          missingok
+          notifempty
+          copytruncate
+          su {{ openbao_user }} {{ openbao_group }}
+          create 0600 {{ openbao_user }} {{ openbao_group }}
+      }
+
+# Declaring a device and having one are different things: the stanza is applied
+# at startup and on SIGHUP, so a config written but never signalled leaves the
+# store unaudited while every file on disk says otherwise.
+- name: Check the declared audit device is running
+  ansible.builtin.command:
+    cmd: "{{ openbao_install_dir }}/bao audit list -format=json"
+  environment:
+    BAO_ADDR: "{{ openbao_local_addr }}"
+    BAO_TOKEN: "{{ _bao_admin_token }}"
+    BAO_SKIP_VERIFY: "true"
+  register: _bao_audit_list
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Assert it is
+  ansible.builtin.assert:
+    that:
+      - _bao_audit_list.rc == 0
+      - openbao_audit_device_path ~ '/' in (_bao_audit_list.stdout | from_json)
+    quiet: true
+    fail_msg: >-
+      The `{{ openbao_audit_device_path }}/` audit device is declared in
+      {{ openbao_config_dir }}/openbao.hcl but is not enabled on the running
+      server. OpenBao applies audit stanzas at startup and on SIGHUP only, so the
+      config was written without the process being signalled -- re-run with
+      -e openbao_config_apply=reload, or restart OpenBao (which re-seals it).
+  when: not ansible_check_mode

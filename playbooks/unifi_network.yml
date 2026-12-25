@@ -1,0 +1,6 @@
+---
+# Runs the API calls FROM the target host, so point it at a machine on the controller's LAN.
+- hosts: all
+  become: false
+  roles:
+    - role: ongres.linux.unifi_network

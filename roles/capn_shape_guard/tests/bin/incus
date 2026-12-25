@@ -1,0 +1,6 @@
+#!/bin/sh
+case "$1" in
+  list)    cat "$INCUS_FIXTURE" ;;
+  version) printf 'Client version: %s\nServer version: %s\n' "$INCUS_VERSION" "$INCUS_VERSION" ;;
+  *)       echo "stub: unexpected args: $*" >&2; exit 64 ;;
+esac

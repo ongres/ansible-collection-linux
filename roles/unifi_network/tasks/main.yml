@@ -1,0 +1,110 @@
+---
+# Fail if a UniFi network's DHCP pool has grown over a block something else owns. Read-only.
+
+- name: Assert every reserved range is fully specified
+  ansible.builtin.assert:
+    that:
+      - item.name is defined
+      - item.network is defined
+      - item.first is defined
+      - item.last is defined
+    fail_msg: "unifi_network_reserved_ranges entries need name, network, first and last (got: {{ item }})"
+    quiet: true
+  loop: "{{ unifi_network_reserved_ranges }}"
+
+- name: Report that the reserved-range check is switched off
+  ansible.builtin.debug:
+    msg: >-
+      unifi_network_enabled is false — the reserved ranges are declared but NOT verified against
+      {{ unifi_network_url }}. Nothing is enforcing that the DHCP pool still clears them.
+  when:
+    - not (unifi_network_enabled | bool)
+    - unifi_network_reserved_ranges | length > 0
+
+- name: Check the reserved ranges against the controller
+  when:
+    - unifi_network_enabled | bool
+    - unifi_network_reserved_ranges | length > 0
+  block:
+    - name: Assert an API key is present
+      ansible.builtin.assert:
+        that: unifi_network_api_key | length > 0
+        fail_msg: >-
+          unifi_network_reserved_ranges is set but unifi_network_api_key is empty. Generate a key in
+          the console under Settings -> Control Plane -> Integrations and store it — see
+          docs/roles/unifi_network.md.
+        quiet: true
+      when: unifi_network_config_override | length == 0
+
+    - name: Read the live DHCP configuration
+      ansible.builtin.include_tasks: fetch.yml
+      when: unifi_network_config_override | length == 0
+
+    - name: Select the networks to evaluate
+      ansible.builtin.set_fact:
+        _unifi_networks: >-
+          {{ unifi_network_config_override if (unifi_network_config_override | length > 0)
+             else _unifi_fetched }}
+
+    - name: Assert each reserved block names a network that exists
+      ansible.builtin.assert:
+        that: _match | length > 0
+        fail_msg: >-
+          No UniFi network named {{ item.network | quote }} was found (have:
+          {{ _unifi_networks | map(attribute='name') | list | join(', ') }}). The `network` key is
+          the network's DISPLAY NAME.
+        quiet: true
+      vars:
+        _match: "{{ _unifi_networks | selectattr('name', 'equalto', item.network) | list }}"
+      loop: "{{ unifi_network_reserved_ranges }}"
+      loop_control:
+        label: "{{ item.name }} -> {{ item.network }}"
+
+    # Overlap, with addresses compared as integers: two ranges overlap iff each starts at or below
+    # where the other ends. A network with no DHCP range (server off, or relayed) cannot overlap.
+    - name: Collect reserved blocks the DHCP pool has grown over
+      ansible.builtin.set_fact:
+        _unifi_overlaps: >-
+          {{ _unifi_overlaps | default([])
+             + [item.name ~ ' (' ~ item.first ~ '-' ~ item.last ~ ') is inside the DHCP pool of '
+                ~ item.network ~ ' (' ~ _start ~ '-' ~ _stop ~ ')'] }}
+      vars:
+        _net: "{{ (_unifi_networks | selectattr('name', 'equalto', item.network) | list | first) }}"
+        _start: "{{ _net.start | default('') }}"
+        _stop: "{{ _net.stop | default('') }}"
+        # Dotted quad -> integer. Written out rather than with zip/map because Jinja's `product`
+        # filter is the Cartesian product, not multiplication — it silently produces nonsense.
+        _first_i: >-
+          {%- set o = item.first.split('.') | map('int') | list -%}
+          {{ o[0] * 16777216 + o[1] * 65536 + o[2] * 256 + o[3] }}
+        _last_i: >-
+          {%- set o = item.last.split('.') | map('int') | list -%}
+          {{ o[0] * 16777216 + o[1] * 65536 + o[2] * 256 + o[3] }}
+        _start_i: >-
+          {%- set o = (_start | default('0.0.0.0')).split('.') | map('int') | list -%}
+          {{ o[0] * 16777216 + o[1] * 65536 + o[2] * 256 + o[3] }}
+        _stop_i: >-
+          {%- set o = (_stop | default('0.0.0.0')).split('.') | map('int') | list -%}
+          {{ o[0] * 16777216 + o[1] * 65536 + o[2] * 256 + o[3] }}
+      when:
+        - _start | length > 0
+        - _stop | length > 0
+        - (_start_i | int) <= (_last_i | int)
+        - (_first_i | int) <= (_stop_i | int)
+      loop: "{{ unifi_network_reserved_ranges }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Refuse a DHCP pool that has grown over a reserved block
+      ansible.builtin.fail:
+        msg: |
+          A UniFi DHCP pool now covers addresses something else has already taken. Whatever holds
+          them answers ARP but does not speak DHCP, so the controller will lease them out and the
+          collision will look like an intermittent network fault, not a configuration error.
+
+          {% for o in _unifi_overlaps %}  - {{ o }}
+          {% endfor %}
+          Fix it at the controller ({{ unifi_network_url }}) under Settings -> Networks -> the
+          network above, by moving the DHCP range clear of the block. If the fields are greyed out,
+          turn off "Auto-Scale Network" first.
+      when: _unifi_overlaps | default([]) | length > 0

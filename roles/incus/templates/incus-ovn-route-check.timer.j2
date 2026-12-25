@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Periodic check of declared Incus OVN logical-router static routes
+
+[Timer]
+# Soon after boot, because an OVN rebuild at start-up is a likely way to lose one.
+OnBootSec=2min
+OnUnitActiveSec={{ incus_ovn_routes_check_interval }}
+AccuracySec=30s
+Unit=incus-ovn-route-check.service
+
+[Install]
+WantedBy=timers.target

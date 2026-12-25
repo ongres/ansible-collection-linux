@@ -1,0 +1,112 @@
+---
+- name: Assert the required settings were supplied
+  ansible.builtin.assert:
+    that:
+      - openbao_version | length > 0
+    quiet: true
+    fail_msg: openbao_version is required (pin it; do not track latest).
+
+# OpenBao 2.x can no longer mlock its keyring, so an unencrypted swap file means
+# the barrier key can be paged to disk — where it outlives the process and any
+# `bao seal`. Nothing in OpenBao will warn about this.
+- name: Assert the keyring cannot be paged to disk
+  ansible.builtin.assert:
+    that:
+      - (ansible_swaptotal_mb | default(0) | int) == 0
+    quiet: true
+    fail_msg: >-
+      This host has {{ ansible_swaptotal_mb | default(0) }} MiB of swap. OpenBao
+      2.x dropped mlock, so the barrier key can be written to it in the clear.
+      Disable swap, or encrypt it and set openbao_require_no_swap=false.
+  when: openbao_require_no_swap | bool
+
+- name: Install
+  ansible.builtin.import_tasks: install.yml
+  tags: [openbao, install]
+
+# `audit` is in this list because the audit device is DECLARED in openbao.hcl --
+# OpenBao 2.x has no API to enable one -- so --tags audit has to be able to
+# rewrite the config, not just the rotation policy.
+- name: Configure
+  ansible.builtin.import_tasks: config.yml
+  tags: [openbao, config, audit]
+
+- name: Ensure the service is enabled and running
+  ansible.builtin.systemd:
+    name: openbao
+    enabled: true
+    state: started
+    daemon_reload: true
+  tags: [openbao, service]
+
+# Handlers normally fire at the END of the play, which would run the restart
+# AFTER the report below and make it lie about the state the operator will find.
+# Also before audit.yml asserts the device is live: the reload that applies the
+# audit stanza is a handler, and a handler that has not fired yet would make that
+# assertion fail on a run that is in fact correct.
+- name: Apply any pending restart before reporting
+  ansible.builtin.meta: flush_handlers
+  tags: [openbao, service, audit]
+
+- name: Report whether the store is actually usable
+  ansible.builtin.import_tasks: seal_state.yml
+  tags: [openbao, service, seal]
+
+- name: Initialise (manual, one-shot)
+  ansible.builtin.import_tasks: init.yml
+  when: openbao_init | bool
+  tags: [openbao, init]
+
+# Resolves a privileged token once for every step below that needs one.
+- name: Resolve a privileged token
+  ansible.builtin.import_tasks: admin_token.yml
+  when: openbao_audit_enabled | bool or openbao_oidc_enabled | bool
+        or openbao_backup_token_create | bool or openbao_policies | length > 0
+        or openbao_kv_mounts | length > 0
+        or openbao_pki_mounts | length > 0
+  tags: [openbao, audit, oidc, backup-token, policies, kv, pki]
+
+- name: Enable an audit device
+  ansible.builtin.import_tasks: audit.yml
+  when: openbao_audit_enabled | bool
+  tags: [openbao, audit]
+
+- name: Mint the backup token
+  ansible.builtin.import_tasks: backup_token.yml
+  when: openbao_backup_token_create | bool
+  tags: [openbao, backup-token]
+
+- name: Write ACL policies
+  ansible.builtin.import_tasks: policies.yml
+  when: openbao_policies | length > 0
+  tags: [openbao, policies, oidc]
+
+- name: Mount the KV secrets engines
+  ansible.builtin.import_tasks: kv.yml
+  when: openbao_kv_mounts | length > 0
+  tags: [openbao, kv]
+
+- name: Mount the PKI secrets engines
+  ansible.builtin.import_tasks: pki.yml
+  when: openbao_pki_mounts | length > 0
+  tags: [openbao, pki]
+
+- name: Configure OIDC login
+  ansible.builtin.import_tasks: oidc.yml
+  when: openbao_oidc_enabled | bool
+  tags: [openbao, oidc]
+
+- name: Restore a snapshot from the secret store
+  ansible.builtin.import_tasks: restore.yml
+  when: openbao_restore_enabled | bool
+  tags: [openbao, restore]
+
+- name: Snapshot to the secret store
+  ansible.builtin.import_tasks: backup.yml
+  when: openbao_backup_enabled | bool
+  tags: [openbao, backup]
+
+- name: Renew the periodic backup token
+  ansible.builtin.import_tasks: backup_token_renew.yml
+  when: openbao_backup_token_renew | bool
+  tags: [openbao, backup-token-renew]

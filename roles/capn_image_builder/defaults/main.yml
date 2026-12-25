@@ -1,0 +1,37 @@
+---
+# cluster-api-provider-incus (CAPN) image-builder: builds kubeadm node images with CAPN's
+# experimental `image-builder` CLI and publishes them into the LOCAL Incus image store
+# under an alias, so a CAPN LXCMachineTemplate can reference `image.name: <alias>` with no
+# remote simplestreams server. Primary use: images CAPN's public server does not ship —
+# notably **arm64 virtual-machine** images. The built image's architecture is the
+# architecture of THIS host (image-builder has no cross-build; it launches a builder
+# instance locally), so run this on a host of the target arch with Incus VM support.
+
+# CAPN git ref to build image-builder from — keep in step with the provider version.
+capn_image_builder_ref: v0.9.0
+capn_image_builder_repo: https://github.com/lxc/cluster-api-provider-incus
+capn_image_builder_src: /var/lib/capn-image-builder
+
+# Go toolchain (image-builder needs Go >= 1.23), installed from the official tarball.
+capn_image_builder_go_version: "1.23.6"
+capn_image_builder_go_prefix: /usr/local/go
+
+# apt build dependencies. Only git is needed (to clone); image-builder is a pure-Go build
+# done with `go build` (CGO disabled), so NO gcc/make/build-essential. Important on Ubuntu
+# 26.04: the build-essential metapackage depends on `coreutils-from-uutils`, which
+# ongres.linux.ubuntu_uutils_fix removes and apt-pins out — so build-essential is
+# uninstallable on a uutils-fixed host. Avoid it entirely.
+capn_image_builder_build_packages:
+  - git
+
+# GOARCH-style arch of this host (image = this host's arch).
+capn_image_builder_arch: "{{ 'arm64' if ansible_facts['architecture'] == 'aarch64' else 'amd64' }}"
+
+# Images to build + publish. Each item:
+#   kubernetes_version: e.g. v1.36.1  (must have upstream kubeadm binaries)
+#   instance_type:      container | virtual-machine
+#   base_image:         e.g. ubuntu:24.04
+#   alias:              local image-store alias to publish under. MUST NOT contain ':'
+#                       (CAPN treats a `prefix:` name as a remote ref) — use kubeadm/vX.Y.Z.
+# Idempotent: an image whose alias already exists in the local store is skipped.
+capn_images: []

@@ -1,0 +1,9 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Check and repair declared Incus OVN logical-router static routes and gateway priorities
+After=incus.service
+Wants=incus.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/incus-ovn-route-check

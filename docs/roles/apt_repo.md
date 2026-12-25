@@ -9,6 +9,7 @@ Configures third-party APT repositories. Ships a built-in catalog of well-known 
 |----------|---------|-------------|
 | `apt_repos_enable` | `[]` | List of catalog entries to enable (e.g. `["gh-cli", "tailscale"]`) |
 | `apt_repos_custom` | `[]` | Custom repo entries not in the catalog (see below) |
+| `apt_repo_incus_channel` | `lts-6.0` | Which Zabbly series the `incus-lts` entry points at: `lts-6.0`, `lts-7.0`, or `stable`. Zabbly publishes one repo per series and their release coverage differs — `lts-6.0` has no Ubuntu 26.04 build, `lts-7.0` does — so a wrong value makes `apt update` fail on a 404. Normally set through the `incus` role's `incus_zabbly_channel` |
 
 Available catalog entries: `gh-cli`, `tailscale`, `postgresql-pgdg`, `odoo`, `grafana`, `incus-lts`.
 

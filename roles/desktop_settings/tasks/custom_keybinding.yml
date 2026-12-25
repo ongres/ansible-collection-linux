@@ -16,6 +16,7 @@
   loop: [name, command, binding]
   register: _desktop_settings_ck_current
   changed_when: false
+  check_mode: false
   failed_when: false
 
 - name: Set values that differ for shortcut {{ binding_index }}

@@ -45,6 +45,7 @@
   become_user: "{{ npm_packages_user }}"
   register: _npm_packages_installed
   changed_when: false
+  check_mode: false
   failed_when: false
   when: npm_packages | length > 0
 

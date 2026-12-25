@@ -1,0 +1,1685 @@
+{
+ "vars": {
+  "incus_placement_min_free_ram_mb": 1024,
+  "incus_placement_pool_budget_gb": 0,
+  "incus_placement_min_free_disk_mb": 10240,
+  "incus_storage_pool_name": "default",
+  "incus_placement_spread_key": "user.placement-group"
+ },
+ "cases": [
+  {
+   "name": "no group: still the most-free-RAM member",
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 32212254720
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 32212254720
+      }
+     }
+    },
+    "thanatos": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 10737418240
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 53687091200
+      }
+     }
+    },
+    "yang": {
+     "architecture": "x86_64",
+     "resources": {
+      "memory": {
+       "total": 129922760704,
+       "used": 11811160064
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 118111600640
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 0
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "x86_64",
+    "config": {}
+   },
+   "expect": {
+    "target": "yang"
+   }
+  },
+  {
+   "name": "no group: arch gate still excludes the amd64 member",
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 32212254720
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 32212254720
+      }
+     }
+    },
+    "thanatos": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 10737418240
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 53687091200
+      }
+     }
+    },
+    "yang": {
+     "architecture": "x86_64",
+     "resources": {
+      "memory": {
+       "total": 129922760704,
+       "used": 11811160064
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 118111600640
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 0
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "aarch64",
+    "config": {}
+   },
+   "expect": {
+    "target": "thanatos"
+   }
+  },
+  {
+   "name": "no group: no candidate at all fails closed",
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 32212254720
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 32212254720
+      }
+     }
+    },
+    "thanatos": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 10737418240
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 53687091200
+      }
+     }
+    },
+    "yang": {
+     "architecture": "x86_64",
+     "resources": {
+      "memory": {
+       "total": 129922760704,
+       "used": 11811160064
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 118111600640
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 0
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "riscv64",
+    "config": {}
+   },
+   "expect": {
+    "fails_with": "no cluster member matches"
+   }
+  },
+  {
+   "name": "spread: second replica avoids the member holding the first",
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 32212254720
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 32212254720
+      }
+     }
+    },
+    "thanatos": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 10737418240
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 53687091200
+      }
+     }
+    },
+    "yang": {
+     "architecture": "x86_64",
+     "resources": {
+      "memory": {
+       "total": 129922760704,
+       "used": 11811160064
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 118111600640
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 0
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "aarch64",
+    "config": {
+     "user.placement-group": "mgmt-cp"
+    }
+   },
+   "instances": {
+    "thanatos": [
+     {
+      "name": "cp-a",
+      "expanded_config": {
+       "user.placement-group": "mgmt-cp"
+      },
+      "expanded_devices": {}
+     }
+    ]
+   },
+   "expect": {
+    "target": "eros"
+   }
+  },
+  {
+   "name": "spread: peers beat free RAM, which is the whole point",
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 32212254720
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 32212254720
+      }
+     }
+    },
+    "thanatos": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 10737418240
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 53687091200
+      }
+     }
+    },
+    "yang": {
+     "architecture": "x86_64",
+     "resources": {
+      "memory": {
+       "total": 129922760704,
+       "used": 11811160064
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 118111600640
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 0
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "aarch64",
+    "config": {
+     "user.placement-group": "mgmt-cp"
+    }
+   },
+   "instances": {
+    "thanatos": [
+     {
+      "name": "cp-a",
+      "expanded_config": {
+       "user.placement-group": "mgmt-cp"
+      },
+      "expanded_devices": {}
+     }
+    ],
+    "eros": []
+   },
+   "expect": {
+    "target": "eros"
+   }
+  },
+  {
+   "name": "spread: a different group does not repel",
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 32212254720
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 32212254720
+      }
+     }
+    },
+    "thanatos": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 10737418240
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 53687091200
+      }
+     }
+    },
+    "yang": {
+     "architecture": "x86_64",
+     "resources": {
+      "memory": {
+       "total": 129922760704,
+       "used": 11811160064
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 118111600640
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 0
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "aarch64",
+    "config": {
+     "user.placement-group": "mgmt-cp"
+    }
+   },
+   "instances": {
+    "thanatos": [
+     {
+      "name": "other",
+      "expanded_config": {
+       "user.placement-group": "main-cp"
+      },
+      "expanded_devices": {}
+     }
+    ]
+   },
+   "expect": {
+    "target": "thanatos"
+   }
+  },
+  {
+   "name": "spread: ungrouped neighbours do not repel",
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 32212254720
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 32212254720
+      }
+     }
+    },
+    "thanatos": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 10737418240
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 53687091200
+      }
+     }
+    },
+    "yang": {
+     "architecture": "x86_64",
+     "resources": {
+      "memory": {
+       "total": 129922760704,
+       "used": 11811160064
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 118111600640
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 0
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "aarch64",
+    "config": {
+     "user.placement-group": "mgmt-cp"
+    }
+   },
+   "instances": {
+    "thanatos": [
+     {
+      "name": "plain",
+      "expanded_config": {},
+      "expanded_devices": {}
+     }
+    ]
+   },
+   "expect": {
+    "target": "thanatos"
+   }
+  },
+  {
+   "name": "spread: with every member equal it falls back to free RAM",
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 32212254720
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 32212254720
+      }
+     }
+    },
+    "thanatos": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 10737418240
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 53687091200
+      }
+     }
+    },
+    "yang": {
+     "architecture": "x86_64",
+     "resources": {
+      "memory": {
+       "total": 129922760704,
+       "used": 11811160064
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 118111600640
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 0
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "aarch64",
+    "config": {
+     "user.placement-group": "mgmt-cp"
+    }
+   },
+   "instances": {
+    "eros": [
+     {
+      "name": "a",
+      "expanded_config": {
+       "user.placement-group": "mgmt-cp"
+      },
+      "expanded_devices": {}
+     }
+    ],
+    "thanatos": [
+     {
+      "name": "b",
+      "expanded_config": {
+       "user.placement-group": "mgmt-cp"
+      },
+      "expanded_devices": {}
+     }
+    ]
+   },
+   "expect": {
+    "target": "thanatos"
+   }
+  },
+  {
+   "name": "spread: more replicas than members doubles up rather than failing",
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 32212254720
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 32212254720
+      }
+     }
+    },
+    "thanatos": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 10737418240
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 53687091200
+      }
+     }
+    },
+    "yang": {
+     "architecture": "x86_64",
+     "resources": {
+      "memory": {
+       "total": 129922760704,
+       "used": 11811160064
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 118111600640
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 0
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "aarch64",
+    "config": {
+     "user.placement-group": "mgmt-cp"
+    }
+   },
+   "instances": {
+    "eros": [
+     {
+      "name": "a",
+      "expanded_config": {
+       "user.placement-group": "mgmt-cp"
+      },
+      "expanded_devices": {}
+     },
+     {
+      "name": "c",
+      "expanded_config": {
+       "user.placement-group": "mgmt-cp"
+      },
+      "expanded_devices": {}
+     }
+    ],
+    "thanatos": [
+     {
+      "name": "b",
+      "expanded_config": {
+       "user.placement-group": "mgmt-cp"
+      },
+      "expanded_devices": {}
+     }
+    ]
+   },
+   "expect": {
+    "target": "thanatos"
+   }
+  },
+  {
+   "name": "spread: the group is read from expanded config, so a profile counts",
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 32212254720
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 32212254720
+      }
+     }
+    },
+    "thanatos": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 10737418240
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 53687091200
+      }
+     }
+    },
+    "yang": {
+     "architecture": "x86_64",
+     "resources": {
+      "memory": {
+       "total": 129922760704,
+       "used": 11811160064
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 118111600640
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 0
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "aarch64",
+    "config": {
+     "user.placement-group": "mgmt-cp"
+    }
+   },
+   "instances": {
+    "thanatos": [
+     {
+      "name": "from-profile",
+      "expanded_config": {
+       "user.placement-group": "mgmt-cp"
+      },
+      "expanded_devices": {}
+     }
+    ]
+   },
+   "expect": {
+    "target": "eros"
+   }
+  },
+  {
+   "name": "spread: arch still wins over spreading",
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 32212254720
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 32212254720
+      }
+     }
+    },
+    "thanatos": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 10737418240
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 53687091200
+      }
+     }
+    },
+    "yang": {
+     "architecture": "x86_64",
+     "resources": {
+      "memory": {
+       "total": 129922760704,
+       "used": 11811160064
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 118111600640
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 0
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "aarch64",
+    "config": {
+     "user.placement-group": "mgmt-cp"
+    }
+   },
+   "instances": {
+    "eros": [
+     {
+      "name": "a",
+      "expanded_config": {
+       "user.placement-group": "mgmt-cp"
+      },
+      "expanded_devices": {}
+     }
+    ],
+    "thanatos": [
+     {
+      "name": "b",
+      "expanded_config": {
+       "user.placement-group": "mgmt-cp"
+      },
+      "expanded_devices": {}
+     }
+    ],
+    "yang": []
+   },
+   "expect": {
+    "target_in": [
+     "eros",
+     "thanatos"
+    ]
+   }
+  },
+  {
+   "name": "spread: memory headroom still wins over spreading",
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 63350767616
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 1073741824
+      }
+     }
+    },
+    "thanatos": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 10737418240
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 53687091200
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 0
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "aarch64",
+    "config": {
+     "user.placement-group": "mgmt-cp"
+    }
+   },
+   "instances": {
+    "thanatos": [
+     {
+      "name": "b",
+      "expanded_config": {
+       "user.placement-group": "mgmt-cp"
+      },
+      "expanded_devices": {}
+     }
+    ]
+   },
+   "expect": {
+    "target": "thanatos"
+   }
+  },
+  {
+   "name": "disk: the scalar budget refuses a member whose reservations fill it",
+   "vars": {
+    "incus_placement_pool_budget_gb": 600
+   },
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 68719476736,
+       "used": 8589934592
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 60129542144
+      }
+     }
+    },
+    "thanatos": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 68719476736,
+       "used": 34359738368
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 34359738368
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 107374182400
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "aarch64",
+    "config": {}
+   },
+   "instances": {
+    "eros": [
+     {
+      "name": "big",
+      "expanded_config": {},
+      "expanded_devices": {
+       "root": {
+        "pool": "default",
+        "size": "550GiB"
+       }
+      }
+     }
+    ]
+   },
+   "expect": {
+    "target": "thanatos"
+   }
+  },
+  {
+   "name": "disk: without a per-member budget the big member is refused room it has",
+   "vars": {
+    "incus_placement_pool_budget_gb": 600
+   },
+   "members": {
+    "yang": {
+     "architecture": "x86_64",
+     "resources": {
+      "memory": {
+       "total": 137438953472,
+       "used": 17179869184
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 120259084288
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 429496729600
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "x86_64",
+    "config": {}
+   },
+   "instances": {
+    "yang": [
+     {
+      "name": "vm",
+      "expanded_config": {},
+      "expanded_devices": {
+       "root": {
+        "pool": "default",
+        "size": "700GiB"
+       }
+      }
+     }
+    ]
+   },
+   "expect": {
+    "fails_with": "no cluster member matches arch/resources/hints"
+   }
+  },
+  {
+   "name": "disk: a per-member budget lets the big member take what it actually has",
+   "vars": {
+    "incus_placement_pool_budget_gb": 600,
+    "incus_placement_pool_budget_gb_by_member": {
+     "yang": 1500
+    }
+   },
+   "members": {
+    "yang": {
+     "architecture": "x86_64",
+     "resources": {
+      "memory": {
+       "total": 137438953472,
+       "used": 17179869184
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 120259084288
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 429496729600
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "x86_64",
+    "config": {}
+   },
+   "instances": {
+    "yang": [
+     {
+      "name": "vm",
+      "expanded_config": {},
+      "expanded_devices": {
+       "root": {
+        "pool": "default",
+        "size": "700GiB"
+       }
+      }
+     }
+    ]
+   },
+   "expect": {
+    "target": "yang"
+   }
+  },
+  {
+   "name": "disk: a member absent from the map falls back to the scalar",
+   "vars": {
+    "incus_placement_pool_budget_gb": 600,
+    "incus_placement_pool_budget_gb_by_member": {
+     "yang": 1500
+    }
+   },
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 68719476736,
+       "used": 8589934592
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 60129542144
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 429496729600
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "aarch64",
+    "config": {}
+   },
+   "instances": {
+    "eros": [
+     {
+      "name": "big",
+      "expanded_config": {},
+      "expanded_devices": {
+       "root": {
+        "pool": "default",
+        "size": "300GiB"
+       }
+      }
+     }
+    ]
+   },
+   "expect": {
+    "fails_with": "no cluster member matches arch/resources/hints"
+   }
+  },
+  {
+   "name": "disk: a per-member budget TIGHTER than the scalar excludes that member",
+   "vars": {
+    "incus_placement_pool_budget_gb": 600,
+    "incus_placement_pool_budget_gb_by_member": {
+     "eros": 100
+    }
+   },
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 68719476736,
+       "used": 8589934592
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 60129542144
+      }
+     }
+    },
+    "thanatos": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 68719476736,
+       "used": 34359738368
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 34359738368
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 214748364800
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "aarch64",
+    "config": {}
+   },
+   "expect": {
+    "target": "thanatos"
+   }
+  },
+  {
+   "name": "disk: a per-member 0 disables the gate for that member alone",
+   "vars": {
+    "incus_placement_pool_budget_gb": 600,
+    "incus_placement_pool_budget_gb_by_member": {
+     "eros": 0
+    }
+   },
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 68719476736,
+       "used": 8589934592
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 60129542144
+      }
+     }
+    },
+    "thanatos": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 68719476736,
+       "used": 34359738368
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 34359738368
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 966367641600
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "aarch64",
+    "config": {}
+   },
+   "expect": {
+    "target": "eros"
+   }
+  },
+  {
+   "name": "targeted-only: the roomiest member is skipped when it takes only targeted instances",
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 32212254720
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 32212254720
+      }
+     }
+    },
+    "thanatos": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 10737418240
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 53687091200
+      }
+     }
+    },
+    "yang": {
+     "architecture": "x86_64",
+     "resources": {
+      "memory": {
+       "total": 129922760704,
+       "used": 11811160064
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 118111600640
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 0
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "aarch64",
+    "config": {}
+   },
+   "expect": {
+    "target": "eros"
+   },
+   "vars": {
+    "incus_placement_targeted_only_members": [
+     "thanatos"
+    ]
+   }
+  },
+  {
+   "name": "targeted-only: the only native member being targeted-only fails closed",
+   "members": {
+    "eros": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 32212254720
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 32212254720
+      }
+     }
+    },
+    "thanatos": {
+     "architecture": "aarch64",
+     "resources": {
+      "memory": {
+       "total": 64424509440,
+       "used": 10737418240
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 53687091200
+      }
+     }
+    },
+    "yang": {
+     "architecture": "x86_64",
+     "resources": {
+      "memory": {
+       "total": 129922760704,
+       "used": 11811160064
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 118111600640
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 0
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "x86_64",
+    "config": {}
+   },
+   "expect": {
+    "fails_with": "no cluster member matches"
+   },
+   "vars": {
+    "incus_placement_targeted_only_members": [
+     "yang"
+    ]
+   }
+  },
+  {
+   "name": "targeted-only: a placement TARGETED at it (its sole candidate) is accepted",
+   "members": {
+    "yang": {
+     "architecture": "x86_64",
+     "resources": {
+      "memory": {
+       "total": 129922760704,
+       "used": 11811160064
+      },
+      "gpu": {
+       "total": 0
+      }
+     },
+     "state": {
+      "sysinfo": {
+       "load_averages": [
+        0.5
+       ],
+       "free_ram": 118111600640
+      }
+     }
+    }
+   },
+   "need": {
+    "memory_size": 4294967296,
+    "cpu_cores": 1,
+    "root_disk_size": 0
+   },
+   "request": {
+    "name": "new",
+    "reason": "new",
+    "architecture": "x86_64",
+    "config": {}
+   },
+   "expect": {
+    "target": "yang"
+   },
+   "vars": {
+    "incus_placement_targeted_only_members": [
+     "yang"
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,27 @@
+---
+# Written as a drop-in that sorts FIRST (01-): sshd keeps the first value it reads for each keyword,
+# and Ubuntu's cloud-init writes 50-cloud-init.conf with `PasswordAuthentication yes`.
+sshd_dropin_path: /etc/ssh/sshd_config.d/01-ongres.conf
+
+sshd_password_authentication: false
+sshd_kbd_interactive_authentication: false
+# yes | prohibit-password | forced-commands-only | no
+sshd_permit_root_login: prohibit-password
+
+# Key exchange, in order of preference: post-quantum hybrids first. Only the algorithms the host's
+# OpenSSH reports (`ssh -Q kex`) are written, so one list serves OpenSSH 9.x (sntrup761 only) and
+# 10.x (ML-KEM) alike; an unknown name would stop sshd from starting. Empty = leave the default.
+sshd_kex_algorithms:
+  - mlkem768x25519-sha256
+  - sntrup761x25519-sha512
+  - sntrup761x25519-sha512@openssh.com
+  - curve25519-sha256
+  - curve25519-sha256@libssh.org
+
+# Extra `Keyword value` lines appended verbatim.
+sshd_extra_config: []
+
+# A PiKVM appliance keeps its root filesystem read-only: wrap the writes in its `rw`/`ro` helpers.
+sshd_pikvm: false
+
+sshd_service: "{{ 'sshd' if ansible_facts['os_family'] == 'Archlinux' else 'ssh' }}"

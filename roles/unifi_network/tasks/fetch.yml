@@ -1,0 +1,92 @@
+---
+# Read the live networks from the Network Integration API and normalise them to {name, start, stop}.
+#
+# AUTHENTICATION IS AN API KEY, not an account. The key belongs to this API specifically; the
+# classic /proxy/network/api/... endpoints take a session cookie from /api/auth/login instead, which
+# needs a LOCAL console account (a ui.com SSO identity cannot be used — MFA is mandatory on those
+# and a plain username/password POST cannot answer a TOTP challenge). Avoiding all of that is the
+# reason this role targets the Integration API.
+#
+# REQUIRES NETWORK 10.0+ for the `networks` resource, and 10.1.68+ in practice: on 10.0.x the
+# ipAddressRange object is returned empty even when a range is configured. Verified against 10.6.101.
+
+- name: Resolve the site UUID
+  ansible.builtin.uri:
+    url: "{{ unifi_network_url }}/proxy/network/integration/v1/sites"
+    method: GET
+    headers:
+      X-API-KEY: "{{ unifi_network_api_key }}"
+    validate_certs: "{{ unifi_network_validate_certs }}"
+    status_code: [200]
+  register: _unifi_sites
+  no_log: true
+  check_mode: false
+  changed_when: false
+
+- name: Assert the site exists
+  ansible.builtin.assert:
+    that: _sites | length > 0
+    fail_msg: >-
+      No site with internal reference or name {{ unifi_network_site | quote }}
+      (have: {{ _unifi_sites.json.data | map(attribute='internalReference') | list | join(', ') }}).
+    quiet: true
+  vars:
+    _sites: >-
+      {{ _unifi_sites.json.data
+         | selectattr('internalReference', 'equalto', unifi_network_site) | list
+         + _unifi_sites.json.data | selectattr('name', 'equalto', unifi_network_site) | list }}
+
+- name: Set the site UUID
+  ansible.builtin.set_fact:
+    _unifi_site_id: >-
+      {{ (_unifi_sites.json.data
+          | selectattr('internalReference', 'equalto', unifi_network_site) | list
+          + _unifi_sites.json.data | selectattr('name', 'equalto', unifi_network_site) | list
+         )[0].id }}
+
+# The list endpoint is deliberately sparse — id, name, vlanId and little else — so the DHCP range
+# has to come from a per-network GET. Only the networks actually named in reserved ranges are
+# fetched, rather than every network on the site.
+- name: List the networks
+  ansible.builtin.uri:
+    url: "{{ unifi_network_url }}/proxy/network/integration/v1/sites/{{ _unifi_site_id }}/networks"
+    method: GET
+    headers:
+      X-API-KEY: "{{ unifi_network_api_key }}"
+    validate_certs: "{{ unifi_network_validate_certs }}"
+    status_code: [200]
+  register: _unifi_netlist
+  no_log: true
+  check_mode: false
+  changed_when: false
+
+- name: Read each referenced network in detail
+  ansible.builtin.uri:
+    url: >-
+      {{ unifi_network_url }}/proxy/network/integration/v1/sites/{{ _unifi_site_id }}/networks/{{ item.id }}
+    method: GET
+    headers:
+      X-API-KEY: "{{ unifi_network_api_key }}"
+    validate_certs: "{{ unifi_network_validate_certs }}"
+    status_code: [200]
+  register: _unifi_detail
+  no_log: true
+  check_mode: false
+  changed_when: false
+  loop: >-
+    {{ _unifi_netlist.json.data
+       | selectattr('name', 'in', unifi_network_reserved_ranges | map(attribute='network') | list)
+       | list }}
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Normalise the detail responses
+  # A real list from a filter, not a template that prints one: ansible-core 2.19+ no longer turns
+  # that text back into a list, and every later task then reads its items as characters.
+  ansible.builtin.set_fact:
+    _unifi_fetched: "{{ _unifi_detail.results | community.general.json_query(_normalise) }}"
+  vars:
+    _normalise: >-
+      [].json.{name: name,
+               start: not_null(ipv4Configuration.dhcpConfiguration.ipAddressRange.start, ''),
+               stop: not_null(ipv4Configuration.dhcpConfiguration.ipAddressRange.stop, '')}

@@ -1,0 +1,20 @@
+---
+# Drives roles/zfs_pool/tasks/create.yml, for the one assertion that cannot be made against a live
+# pool: a host built from scratch must be CREATED with the live properties, not acquire them on the
+# following task. Reached by telling the stub the pool does not exist (ZPOOL_STUB_EXISTS=0).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    zfs_pool_name: zp0
+    zfs_pool_vdev_string: /dev/null
+    zfs_pool_properties:
+      ashift: 12
+      autotrim: "on"
+    zfs_pool_fs_properties:
+      mountpoint: none
+    zfs_pool_properties_live: {}
+  tasks:
+    - ansible.builtin.include_role:
+        name: ongres.linux.zfs_pool
+        tasks_from: create.yml

@@ -1,0 +1,63 @@
+---
+# Turn a ZFS host into an iSCSI target that a Kubernetes CSI driver can provision from.
+#
+# The host exports ZVOLs over iSCSI (LIO/target_core_mod, driven by targetcli) and hands a
+# remote controller — democratic-csi's `zfs-generic-iscsi` driver — an SSH account allowed to
+# run `zfs` and `targetcli`. The cluster then gets a StorageClass whose PVs live on this pool
+# instead of on a node, so a volume outlives any node that mounts it.
+#
+# Block, not NFS, on purpose: a filesystem export cannot back anything that needs a real block
+# device (overlay2, a database's O_DIRECT writes, ext4/xfs semantics), and dockerd/podman refuse
+# overlay2 on NFS outright.
+
+# --- what to export from ---------------------------------------------------------------------
+# Pool holding the CSI datasets. Required.
+zfs_iscsi_target_pool: ""
+
+# Parent dataset for the ZVOLs the driver creates, and a SIBLING for detached snapshots.
+# democratic-csi requires both and they must NOT be nested in one another.
+zfs_iscsi_target_dataset: k8s
+zfs_iscsi_target_snapshots_dataset: k8s-snapshots
+
+# Hard cap on everything the cluster can provision, as a `zfs set quota=` value ("" = unlimited).
+#
+# Set this. ZVOLs here are thin (the driver does not reserve), and this pool is typically SHARED
+# with other consumers — on an Incus host, the instance root disks. The Incus placement
+# scriptlet's disk budget only accounts for its own dataset, so it cannot see PVs at all: without
+# a quota a runaway PVC silently competes with the VMs for the same free space.
+zfs_iscsi_target_quota: ""
+
+# --- the account the CSI controller logs in as -----------------------------------------------
+zfs_iscsi_target_user: csi
+zfs_iscsi_target_user_home: /var/lib/csi
+zfs_iscsi_target_user_shell: /bin/sh
+
+# PUBLIC key of the driver's keypair. Required — the role exists to let a REMOTE controller drive
+# this host, and without a key it cannot log in. The private half belongs in the secret store and
+# is mounted into the CSI controller pod.
+zfs_iscsi_target_authorized_key: ""
+
+# Commands the account may run as root, NOPASSWD. democratic-csi shells out to exactly these.
+#
+# This is a narrowing, not a sandbox: `zfs` and `targetcli` together are enough to read and
+# reshape everything on the pool. Treat the private key as a storage-administrator credential
+# and keep the blast radius in mind when deciding which cluster holds it.
+zfs_iscsi_target_sudo_commands:
+  - /usr/sbin/zfs
+  - /usr/sbin/zpool
+  - /usr/bin/targetcli
+
+# --- target userland + kernel ----------------------------------------------------------------
+zfs_iscsi_target_packages:
+  - targetcli-fb
+
+# LIO in-kernel target. Loaded now and pinned in modules-load.d so a reboot brings the target
+# back; `iscsi_target_mod` is the iSCSI fabric, `target_core_mod` the core it registers with.
+zfs_iscsi_target_modules:
+  - target_core_mod
+  - iscsi_target_mod
+
+# Restores the saved LIO configuration at boot (ships with python3-rtslib-fb, a targetcli-fb
+# dependency). Without it every target, LUN and ACL disappears on reboot and every PV in the
+# cluster becomes unattachable while the PVs themselves still exist — a confusing failure.
+zfs_iscsi_target_restore_service: rtslib-fb-targetctl.service

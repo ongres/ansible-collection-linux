@@ -1,0 +1,251 @@
+---
+# OpenBao — the secret store, with Raft integrated storage and a snapshot-based
+# backup small enough to live in a secret store of its own.
+#
+# Storage is Raft because OpenBao 2.0 removed every other production backend
+# except PostgreSQL (S3, DynamoDB, Consul and the rest are gone and are not
+# coming back). A Raft snapshot is a single file, SEALED — encrypted with the
+# barrier key — which is what makes it safe to park in a secret store.
+#
+# READ THIS BEFORE ENABLING BACKUPS: a sealed snapshot is only as private as the
+# separation between it and the unseal material. Storing the snapshot and the
+# unseal/recovery shards in the SAME place reduces the seal to decoration. This
+# role therefore refuses to store init material automatically — see init.yml.
+
+# --- version / install --------------------------------------------------------
+openbao_version: ""
+openbao_arch_map:
+  aarch64: arm64
+  x86_64: amd64
+openbao_download_base: https://github.com/openbao/openbao/releases/download
+openbao_install_dir: /usr/local/bin
+# Per-architecture, because ONE checksum for a role that runs on both would be
+# wrong on one of them — and `get_url` would then fail with a checksum mismatch
+# that reads like a tampered download rather than a config error. From the
+# release's own checksums.txt; leave an arch out to skip verification for it.
+openbao_tarball_sha256:
+  arm64: ""
+  amd64: ""
+
+# --- identity / paths ---------------------------------------------------------
+openbao_user: openbao
+openbao_group: openbao
+openbao_config_dir: /etc/openbao
+openbao_data_dir: /var/lib/openbao          # put this on the durable volume
+openbao_raft_node_id: "{{ inventory_hostname }}"
+openbao_cluster_name: ongres
+
+openbao_api_addr: "https://127.0.0.1:8200"
+openbao_cluster_addr: "https://127.0.0.1:8201"
+openbao_listen_addr: "127.0.0.1:8200"
+# What the ROLE's own tasks talk to. Always the loopback listener, never
+# openbao_api_addr: once api_addr is a public name, an EC2 instance cannot reach
+# it (traffic to your own Elastic IP does not hairpin back into the VPC).
+openbao_local_addr: "https://{{ openbao_listen_addr }}"
+
+# --- the public listener ------------------------------------------------------
+# A SECOND listener, in addition to the loopback one above — which stays, because
+# every task in this role talks to it and an instance cannot reach its own
+# Elastic IP from inside a VPC. Empty means loopback-only.
+#
+# Understand what setting this does: OpenBao serves the UI and the API from the
+# SAME listener. There is no "expose only the web UI". Publishing this publishes
+# the store's API, and the only thing between it and the internet is the seal and
+# whatever auth methods are configured.
+openbao_public_listen_addr: ""
+# Both listeners present the same certificate, so there is one lineage to renew.
+openbao_public_tls_cert_file: "{{ openbao_tls_cert_file }}"
+openbao_public_tls_key_file: "{{ openbao_tls_key_file }}"
+
+# The web UI. Off by default: it is only reachable over the public listener in
+# practice, and a store nobody browses should not serve it.
+openbao_ui: false
+
+# TLS. Loopback-only by default, so a self-signed pair is honest rather than
+# theatre. When a real certificate is present at these paths — the `certbot` role
+# writes one here — generation is skipped and the existing material is left
+# alone; it does NOT need switching off by hand.
+openbao_tls_cert_file: "{{ openbao_config_dir }}/tls/bao.crt"
+openbao_tls_key_file: "{{ openbao_config_dir }}/tls/bao.key"
+openbao_tls_generate_self_signed: true
+
+# Swap. OpenBao 2.x REMOVED mlock — its own advice is now "disable or encrypt
+# swap instead", which makes keeping the barrier keyring off disk a property of
+# the HOST rather than something the process can enforce. So the role checks it,
+# because nothing else will. Set false only where swap is encrypted.
+openbao_require_no_swap: true
+
+# --- initialisation -----------------------------------------------------------
+# Deliberately manual. `bao operator init` emits the unseal shards and the root
+# token exactly once, and this role will NOT write them anywhere: shards belong
+# in per-admin PRIVATE keybase folders, which no automation can write to on an
+# operator's behalf. Enabling this prints them for a human to distribute.
+openbao_init: false
+openbao_init_key_shares: 5
+openbao_init_key_threshold: 3
+# Where init.yml writes the material it generates. Setting BOTH makes a bootstrap
+# reproducible instead of depending on someone transcribing five strings from a
+# terminal -- at the cost, while it lasts, of the shards sitting in the same
+# shared folder as the sealed snapshot. That is a TEMPORARY bootstrap state:
+# backup.yml refuses to run while the shards are still there, so the window
+# closes before the thing it endangers exists. Leave both empty to print the
+# material once and store nothing.
+openbao_init_shards_secret: ""
+openbao_init_root_token_secret: ""
+
+# A privileged token for the one-shot bootstrap steps (audit, OIDC, minting the
+# backup token). Empty means "read the root token back from
+# openbao_init_root_token_secret", which works only while that is still stored --
+# deliberately, since it should not be. After the root token is revoked, pass a
+# token from a real auth method here.
+openbao_admin_token: ""
+
+# --- operator CLI ---------------------------------------------------------------
+# Settings in /etc/environment so a human running `bao` on the host does not have
+# to remember two variables to get past a certificate error. /etc/environment
+# rather than /etc/profile.d because pam_env applies it to non-interactive
+# `ssh host '...'` too. See config.yml for why this is BAO_TLS_SERVER_NAME and
+# not BAO_SKIP_VERIFY.
+openbao_cli_profile: true
+# The name the loopback listener's certificate is issued for -- i.e. the host's
+# public name. Empty means "still on the self-signed bootstrap certificate", and
+# the snippet falls back to skipping verification, which is honest for a cert
+# nothing trusts anyway.
+openbao_cli_tls_server_name: ""
+
+# --- audit --------------------------------------------------------------------
+# OpenBao ships with no audit device, so by default nothing records who read
+# which secret. Enable this before the store is reachable by anyone but you.
+#
+# Note the failure mode this buys: if EVERY enabled audit device fails to write,
+# OpenBao refuses the request rather than serving it unlogged. That is the right
+# behaviour for a secret store and the reason logrotate below uses copytruncate
+# (a rename would leave the device writing to an unlinked inode).
+openbao_audit_enabled: false
+openbao_audit_path: "{{ openbao_data_dir }}/audit.log"
+# The device's path within OpenBao -- what `bao audit list` shows as `file/`.
+openbao_audit_device_path: file
+# The device's description. OpenBao records it in the audit table when the device
+# is first enabled and REFUSES a config that later declares a different one
+# ("modifications to audit devices are not allowed"). It does not fail cleanly:
+# every unseal then loops active<->standby about twice a second, leaking memory
+# until the OOM killer takes the process (and the seal) — measured at ~2h on a
+# 1.8 GiB host. A store whose device predates this variable must set it to what
+# `bao audit list -detailed` shows, never the other way round.
+openbao_audit_description: Managed by ongres.linux.openbao
+openbao_audit_rotate_count: 14
+
+# --- ACL policies ---------------------------------------------------------------
+# {name: hcl-body}. Written before OIDC roles, which reference them by name --
+# OpenBao accepts a role naming a policy that does not exist, and the failure
+# surfaces as "permission denied" long after the login that looked fine.
+openbao_policies: {}
+
+# KV secrets engines to mount, [{path, version (default 2)}]. Only missing ones
+# are enabled; an existing mount is never re-tuned or disabled (tasks/kv.yml).
+openbao_kv_mounts: []
+
+# PKI secrets engines: a CA whose key never leaves OpenBao, and the roles that issue from it
+# (tasks/pki.yml). Mounts and roots are created once and never replaced: a new root would
+# invalidate every certificate already issued. Roles are written every run (idempotent).
+#   - path: pki-rack
+#     max_ttl: 87600h                  # the mount's ceiling, and the root's lifetime
+#     root: {common_name: "OnGres rack CA", key_type: ec, key_bits: 384}
+#     roles:
+#       - {name: rack-node, key_type: ec, key_bits: 256, max_ttl: 8760h,
+#          server_flag: true, client_flag: true, allow_any_name: true, enforce_hostnames: false,
+#          allow_ip_sans: true}
+openbao_pki_mounts: []
+
+# --- OIDC (Google Workspace login) ----------------------------------------------
+# OpenBao's built-in JWT/OIDC auth method pointed at Google. Replaces per-user
+# credentials with the identity provider that already enforces 2FA and already
+# has an offboarding switch.
+#
+# NOTE this does NOT help with unsealing: OIDC authenticates against an UNSEALED
+# store, so a reboot still needs a threshold of shards. It also is not a way back
+# in if Google is unreachable -- that is `bao operator generate-root`, which needs
+# shards too. Rehearse it before revoking the root token.
+openbao_oidc_enabled: false
+openbao_oidc_path: oidc
+openbao_oidc_discovery_url: "https://accounts.google.com"
+# Logical secret names, resolved on the controller via the `secret` CLI.
+openbao_oidc_client_id_secret: ""
+openbao_oidc_client_secret_secret: ""
+# The Workspace domain to bind the `hd` claim to. This is the safety net under
+# the Google console's "Internal" user type: if the OAuth app is ever switched to
+# External -- which would let ANY Google account attempt login -- the role still
+# refuses everyone outside this domain.
+openbao_oidc_bound_domain: ""
+# Both are needed and they are different. The browser flow returns to the UI on
+# the public listener; `bao login -method=oidc` returns to a local callback on
+# the operator's own machine. Registering only one fails on the path nobody
+# tested, and they must match the Google client EXACTLY -- protocol, host
+# spelling, port, path.
+openbao_oidc_redirect_uris: []
+# Shown in the failure message when the client credentials are missing, so the
+# person blocked by it gets a link rather than a search.
+openbao_oidc_console_url: ""
+# Name to type into the consent screen and the client, quoted back in the
+# failure message so the two are named consistently.
+openbao_oidc_app_name: ""
+openbao_oidc_default_role: admin
+# Extra scopes to request alongside `openid`, which OpenBao always sends.
+#
+# NOT optional given `user_claim: email`. Google puts the `email` claim in the ID
+# token only when the `email` scope was requested, so without this the login
+# completes at Google, comes back, and OpenBao rejects it with
+#   claim "email" not found in token
+# -- a message that reads like a role misconfiguration rather than a missing
+# scope. `profile` is here so the identity alias carries a name as well.
+openbao_oidc_scopes:
+  - email
+  - profile
+# Whether the UI's login page offers this method at all. Mounts default to
+# `hidden`, and a hidden OIDC mount is invisible: the login page reads
+# `sys/internal/ui/mounts` UNAUTHENTICATED, gets an empty list, and shows the
+# token field with no way to reach Google. Everything server-side can be correct
+# and the browser still has no button. `unauth` puts it in that listing.
+#
+# It publishes only the mount's path and type to anyone who can reach :443 --
+# which is already implied by the redirect URI on a public login page.
+openbao_oidc_listing_visibility: unauth
+openbao_oidc_token_ttl: 8h
+openbao_oidc_token_max_ttl: 24h
+# [{name, policies: [], emails: [] (optional allow-list), ttl, max_ttl}]
+openbao_oidc_roles: []
+
+# --- snapshot backup / restore ------------------------------------------------
+openbao_backup_enabled: false
+openbao_backup_secret_name: ""
+# Refuses to write a sealed snapshot into the same store that still holds the
+# shards which open it. Flip only with a reason.
+openbao_backup_allow_colocated_shards: false
+
+# Minting the token backup.yml uses. Periodic, because OpenBao's default
+# max_lease_ttl caps an ordinary token -- and orphaned, so revoking the root
+# token that created it does not take the backups down with it.
+openbao_backup_token_create: false
+openbao_backup_token_policy: snapshot-read
+openbao_backup_token_period: 768h
+openbao_backup_secret_token_name: ""
+# Renews the periodic token so it does not silently expire.
+openbao_backup_token_renew: false
+# How a configuration change reaches the running process. `restart` is correct
+# for anything OpenBao reads only at startup -- listeners, storage, api_addr --
+# and RE-SEALS a Shamir store, so it costs a threshold of shard-holders.
+# `reload` sends SIGHUP, which applies certificates, log level and audit devices
+# in place. Use it when the diff is confined to those; the wrong choice here is
+# silent, leaving a process running config it never read.
+openbao_config_apply: restart
+
+openbao_secret_cli: secret                 # resolved on the CONTROLLER's PATH
+# A token with read on sys/storage/raft/snapshot. Pass it at run time via the
+# secret interface; never commit it.
+openbao_token: ""
+
+openbao_restore_enabled: false
+# Ceiling on the base64 snapshot. A store that has grown past this does not
+# belong in a keybase file any more — that is a signal to move to object storage,
+# not to raise the number.
+openbao_backup_max_bytes: 1048576
