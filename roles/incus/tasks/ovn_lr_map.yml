@@ -28,7 +28,7 @@
 - name: List the OVN logical router ports
   ansible.builtin.command:
     cmd: >-
-      ovn-nbctl --db={{ _incus_ovn_nb_live.stdout | trim }} --format=json
+      ovn-nbctl {{ _incus_ovn_ctl_tls | default("") }} --db={{ _incus_ovn_nb_live.stdout | trim }} --format=json
       --columns=name,networks list logical_router_port
   register: _incus_ovn_lrp
   changed_when: false

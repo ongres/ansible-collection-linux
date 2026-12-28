@@ -31,7 +31,7 @@
 - name: Read the static routes already on each logical router
   ansible.builtin.command:
     cmd: >-
-      ovn-nbctl --db={{ _incus_ovn_nb_live.stdout | trim }}
+      ovn-nbctl {{ _incus_ovn_ctl_tls | default("") }} --db={{ _incus_ovn_nb_live.stdout | trim }}
       lr-route-list {{ _incus_ovn_lr_map[item.name] }}
   loop: "{{ _incus_ovn_routed_networks }}"
   loop_control:
@@ -52,7 +52,7 @@
 - name: Add the missing static routes
   ansible.builtin.command:
     cmd: >-
-      ovn-nbctl --db={{ _incus_ovn_nb_live.stdout | trim }} --may-exist
+      ovn-nbctl {{ _incus_ovn_ctl_tls | default("") }} --db={{ _incus_ovn_nb_live.stdout | trim }} --may-exist
       lr-route-add {{ _incus_ovn_lr_map[item.0.name] }}
       {{ item.1.destination }} {{ item.1.nexthop }}
   loop: "{{ _incus_ovn_routed_networks | subelements('routes') }}"
@@ -78,7 +78,7 @@
 - name: List the OVN chassis and their hosts
   ansible.builtin.command:
     cmd: >-
-      ovn-sbctl --db={{ _incus_ovn_sb_live.stdout | trim | replace('"', '') }}
+      ovn-sbctl {{ _incus_ovn_ctl_tls | default("") }} --db={{ _incus_ovn_sb_live.stdout | trim | replace('"', '') }}
       --format=csv --data=bare --no-headings --columns=name,hostname list chassis
   register: _incus_ovn_chassis
   changed_when: false
@@ -108,7 +108,7 @@
 - name: Read each network's HA chassis group
   ansible.builtin.command:
     cmd: >-
-      ovn-nbctl --db={{ _incus_ovn_nb_live.stdout | trim }}
+      ovn-nbctl {{ _incus_ovn_ctl_tls | default("") }} --db={{ _incus_ovn_nb_live.stdout | trim }}
       ha-chassis-group-list {{ item }}
   loop: "{{ _incus_ovn_gw_rows | map(attribute='group') | unique | list }}"
   register: _incus_ovn_ha_groups
@@ -121,7 +121,7 @@
 - name: Apply the declared gateway priorities
   ansible.builtin.command:
     cmd: >-
-      ovn-nbctl --db={{ _incus_ovn_nb_live.stdout | trim }}
+      ovn-nbctl {{ _incus_ovn_ctl_tls | default("") }} --db={{ _incus_ovn_nb_live.stdout | trim }}
       ha-chassis-group-add-chassis {{ item.group }}
       {{ _incus_ovn_chassis_map[item.member] }} {{ item.priority }}
   loop: "{{ _incus_ovn_gw_rows }}"

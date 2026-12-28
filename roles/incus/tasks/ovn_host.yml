@@ -8,17 +8,37 @@
 # OVS is not up yet. ovn.yml used to run after the join, so the join could never succeed — found
 # joining ibiza, 2026-10-29; eros's rejoin a month earlier predated a networked project.
 
+- name: Check the OVN TLS inputs
+  ansible.builtin.assert:
+    that:
+      - incus_ovn_tls_key | length > 0
+      - incus_ovn_tls_cert | length > 0
+      - incus_ovn_tls_ca | length > 0
+      - not (incus_ovn_db_local_only | bool)
+    quiet: true
+    fail_msg: incus_ovn_tls needs incus_ovn_tls_{key,cert,ca}, and networked databases.
+  when: incus_ovn_tls | bool
+
 - name: Derive OVN connection settings
   ansible.builtin.set_fact:
+    _incus_ovn_proto: "{{ 'ssl' if incus_ovn_tls | bool else 'tcp' }}"
+    # Certificate arguments for every ovn-nbctl / ovn-sbctl this role runs (and the route check).
+    _incus_ovn_ctl_tls: >-
+      {{ ('-p ' ~ (incus_ovn_tls_key | quote) ~ ' -c ' ~ (incus_ovn_tls_cert | quote)
+          ~ ' -C ' ~ (incus_ovn_tls_ca | quote)) if incus_ovn_tls | bool else '' }}
     _incus_ovn_nb: >-
       {{ incus_ovn_northbound_connection if (incus_ovn_northbound_connection | length > 0)
          else ('unix:/run/ovn/ovnnb_db.sock' if incus_ovn_db_local_only
-               else (incus_ovn_central_addresses | map('regex_replace', '^', 'tcp:') | map('regex_replace', '$', ':6641') | join(','))) }}
+               else (incus_ovn_central_addresses
+                     | map('regex_replace', '^', ('ssl:' if incus_ovn_tls | bool else 'tcp:'))
+                     | map('regex_replace', '$', ':6641') | join(','))) }}
     _incus_ovn_sb: >-
       {{ incus_ovn_southbound_connection if (incus_ovn_southbound_connection | length > 0)
          else ('unix:/run/ovn/ovnsb_db.sock'
                if (incus_ovn_db_local_only or (incus_ovn_central_addresses | length == 1 and incus_ovn_central))
-               else (incus_ovn_central_addresses | map('regex_replace', '^', 'tcp:') | map('regex_replace', '$', ':6642') | join(','))) }}
+               else (incus_ovn_central_addresses
+                     | map('regex_replace', '^', ('ssl:' if incus_ovn_tls | bool else 'tcp:'))
+                     | map('regex_replace', '$', ':6642') | join(','))) }}
     _incus_ovn_encap_ip: >-
       {{ incus_ovn_encap_address if (incus_ovn_encap_address | length > 0)
          else (incus_ovn_local_address if (incus_ovn_local_address | length > 0) else '127.0.0.1') }}
@@ -130,6 +150,49 @@
       - { ctl: ovnsb_db.ctl, db: OVN_Southbound }
 
 # --- ovn-controller encapsulation (all members) ---
+# The listeners under TLS: one row in each database's `connections` table, replicated by RAFT to
+# every central member. Written through the local unix socket, which every member keeps;
+# --no-leader-only lets a follower forward the write to the leader.
+- name: Read the OVN client listeners
+  ansible.builtin.command:
+    cmd: "{{ item.ctl }} --no-leader-only --db=unix:/run/ovn/{{ item.sock }} get-connection"
+  loop:
+    - {ctl: ovn-nbctl, sock: ovnnb_db.sock, want: "pssl:6641"}
+    - {ctl: ovn-sbctl, sock: ovnsb_db.sock, want: "pssl:6642"}
+  loop_control:
+    label: "{{ item.ctl }}"
+  register: _incus_ovn_conns
+  changed_when: false
+  check_mode: false
+  when:
+    - incus_ovn_tls | bool
+    - incus_ovn_central | bool
+
+- name: Make the OVN client listeners TLS
+  ansible.builtin.command:
+    cmd: "{{ item.item.ctl }} --no-leader-only --db=unix:/run/ovn/{{ item.item.sock }} set-connection {{ item.item.want }}"
+  loop: "{{ _incus_ovn_conns.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.ctl }} -> {{ item.item.want }}"
+  when:
+    - item is not skipped
+    # get-connection prints `read-write role="" pssl:6641`: the target is the last word.
+    - (item.stdout | trim | split | last | default('')) != item.item.want
+  changed_when: true
+
+# ovn-controller's own certificate: ovn-ctl reads these from /etc/default/ovn-host at start.
+- name: Give ovn-controller its certificate
+  ansible.builtin.copy:
+    dest: /etc/default/ovn-host
+    content: |
+      # Managed by Ansible (ongres.linux.incus, incus_ovn_tls): ovn-controller's TLS identity.
+      {% if incus_ovn_tls | bool %}
+      OVN_CTL_OPTS="--ovn-controller-ssl-key={{ incus_ovn_tls_key }} --ovn-controller-ssl-cert={{ incus_ovn_tls_cert }} --ovn-controller-ssl-ca-cert={{ incus_ovn_tls_ca }}"
+      {% endif %}
+    mode: "0644"
+  register: _incus_ovn_host_env
+  when: incus_ovn_tls | bool
+
 - name: Ensure ovn-host is enabled and running
   ansible.builtin.systemd_service:
     name: ovn-host
@@ -152,3 +215,12 @@
       external_ids:ovn-encap-ip={{ _incus_ovn_encap_ip }}
   when: (_incus_ovs_remote.stdout | trim | trim('"')) != _incus_ovn_sb
   changed_when: true
+  register: _incus_ovs_remote_set
+
+- name: Restart ovn-controller onto its certificate and remote
+  ansible.builtin.systemd_service:
+    name: ovn-controller
+    state: restarted
+  when:
+    - incus_ovn_tls | bool
+    - _incus_ovn_host_env is changed or _incus_ovs_remote_set is changed

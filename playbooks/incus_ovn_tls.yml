@@ -1,0 +1,20 @@
+---
+# OVN's TLS switch without the rest of the incus role: the host's OVN (ovn-central, ovn-controller,
+# the listeners) and, on the member that manages the networks, Incus's OVN connection. Needs no
+# secret lookups, so a cutover does not hang on an operator login; a full `incus` run applies
+# the same settings, and the route-check script with them.
+- hosts: all
+  become: true
+  tasks:
+    - name: OVN on this host
+      ansible.builtin.include_role:
+        name: ongres.linux.incus
+        tasks_from: ovn_host.yml
+
+    - name: Incus's OVN connection and certificates
+      ansible.builtin.include_role:
+        name: ongres.linux.incus
+        tasks_from: ovn_tls_incus.yml
+      when:
+        - incus_ovn_tls | default(false) | bool
+        - incus_ovn_manage_networks | default(false) | bool or not (incus_cluster_enabled | default(true) | bool)

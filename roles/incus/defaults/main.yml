@@ -505,3 +505,17 @@ incus_placement_targeted_only_members: []
 #   {connection: "https://192.168.0.29:3371", ca_cert: /etc/ongres-pki/ca.crt,
 #    client_cert: /etc/ongres-pki/incus.crt, client_key: /etc/ongres-pki/incus.key}
 incus_linstor_tls: {}
+
+# OVN's client ports (NB 6641, SB 6642) on TLS with client certificates, instead of plain TCP.
+# Every endpoint presents the member's own certificate (key/cert below) and accepts only peers the
+# CA signed: ovsdb-server, ovn-northd, ovn-controller, the ovn-nbctl/ovn-sbctl calls this role
+# makes, and Incus. RAFT (6643/6644) stays TCP.
+#
+# With TLS the listeners come from each database's `connections` table (pssl:6641 / pssl:6642,
+# set once from a central member) and bind EVERY interface: fence them to the trusted network.
+# Incus's own client certificate (network.ovn.client_cert/key, cluster-wide) is incus_ovn_tls_client.
+incus_ovn_tls: false
+incus_ovn_tls_key: ""
+incus_ovn_tls_cert: ""
+incus_ovn_tls_ca: ""
+incus_ovn_tls_client: {}      # {cert: <PEM file>, key: <PEM file>} on the host that sets the NB keys

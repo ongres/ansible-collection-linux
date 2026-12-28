@@ -24,9 +24,16 @@
   ansible.builtin.command:
     cmd: incus config set network.ovn.northbound_connection {{ _incus_ovn_nb }}
   when:
+    - not (incus_ovn_tls | bool)
     - (_incus_ovn_nb_current.stdout | trim) != (_incus_ovn_nb | trim)
     - incus_ovn_manage_networks or not incus_cluster_enabled
   changed_when: true
+
+- name: Set Incus's OVN connection and its certificates together
+  ansible.builtin.include_tasks: ovn_tls_incus.yml
+  when:
+    - incus_ovn_tls | bool
+    - incus_ovn_manage_networks or not incus_cluster_enabled
 
 # --- Uplink + OVN networks (one designated node) ---
 - name: Manage OVN uplink and overlay networks

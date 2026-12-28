@@ -53,6 +53,8 @@ emit '# TYPE incus_ovn_route_check_timestamp_seconds gauge'
 # perfectly uninformative, and indistinguishable from a rack whose routes are all fine. Nothing to
 # check is not success, and this is the shape of failure that hid 322 phantom repairs and a
 # half-blind inotify limit before it. Same contract as incus-host-route-check.
+# The member's certificate when OVN is on TLS (incus_ovn_tls); empty otherwise. Unquoted on use.
+OVN_TLS="{{ _incus_ovn_ctl_tls | default('') }}"
 NB="$(incus config get network.ovn.northbound_connection 2>/dev/null || true)"
 if [ -z "$NB" ] || [ ! -s "$ROUTES_FILE" ]; then
   logger -t incus-ovn-route-check \
@@ -69,7 +71,7 @@ ok=1
 
 while IFS=$'\t' read -r net lr dest nexthop; do
   [ -n "${net:-}" ] || continue
-  listing="$(ovn-nbctl --db="$NB" lr-route-list "$lr" 2>/dev/null)" || { ok=0; continue; }
+  listing="$(ovn-nbctl $OVN_TLS --db="$NB" lr-route-list "$lr" 2>/dev/null)" || { ok=0; continue; }
   # OVN PRINTS A HOST ROUTE WITHOUT ITS PREFIX LENGTH: a route declared 100.87.24.48/32 is listed
   # as plain `100.87.24.48`. Comparing the declared string against the listing therefore never
   # matched for a /32, so every run decided the route was missing, ran an idempotent
@@ -86,7 +88,7 @@ while IFS=$'\t' read -r net lr dest nexthop; do
     present=1
   else
     present=0
-    if ovn-nbctl --db="$NB" --may-exist lr-route-add "$lr" "$dest" "$nexthop" 2>/dev/null; then
+    if ovn-nbctl $OVN_TLS --db="$NB" --may-exist lr-route-add "$lr" "$dest" "$nexthop" 2>/dev/null; then
       repairs=$((repairs + 1))
       logger -t incus-ovn-route-check "re-added missing OVN route $dest via $nexthop on $lr (network $net)"
     else
@@ -105,7 +107,7 @@ if [ -s "$GW_FILE" ]; then
   # The member -> chassis mapping is resolved here, not recorded, so a reinstalled host with a new
   # OVS system-id is still found. Short hostname, as the role matches it.
   SB="$(ovs-vsctl get open_vswitch . external_ids:ovn-remote 2>/dev/null | tr -d '"')"
-  chassis="$(ovn-sbctl --db="$SB" --format=csv --data=bare --no-headings --columns=name,hostname list chassis 2>/dev/null)" || { ok=0; chassis=''; }
+  chassis="$(ovn-sbctl $OVN_TLS --db="$SB" --format=csv --data=bare --no-headings --columns=name,hostname list chassis 2>/dev/null)" || { ok=0; chassis=''; }
 
   while IFS=$'\t' read -r net grp member prio; do
     [ -n "${net:-}" ] || continue
@@ -115,7 +117,7 @@ if [ -s "$GW_FILE" ]; then
       logger -t incus-ovn-route-check "no OVN chassis found for member $member (network $net)"
       continue
     fi
-    listing="$(ovn-nbctl --db="$NB" ha-chassis-group-list "$grp" 2>/dev/null)" || { ok=0; continue; }
+    listing="$(ovn-nbctl $OVN_TLS --db="$NB" ha-chassis-group-list "$grp" 2>/dev/null)" || { ok=0; continue; }
     # Each entry prints as "<uuid> (<chassis>)" followed by "priority <n>".
     now="$(printf '%s\n' "$listing" | awk -v c="($ch)" 'index($0, c) { f = 1; next } f && $1 == "priority" { print $2; exit }')"
     if [ -z "$now" ]; then
@@ -130,7 +132,7 @@ if [ -s "$GW_FILE" ]; then
         # Report-only member. Say so once per drift rather than silently, so the difference between
         # "nobody noticed" and "noticed, not mine to fix" is visible in the journal.
         logger -t incus-ovn-route-check "gateway priority of $member on $grp is $now, declared $prio — not repairing here"
-      elif ovn-nbctl --db="$NB" ha-chassis-group-add-chassis "$grp" "$ch" "$prio" 2>/dev/null; then
+      elif ovn-nbctl $OVN_TLS --db="$NB" ha-chassis-group-add-chassis "$grp" "$ch" "$prio" 2>/dev/null; then
         gw_repairs=$((gw_repairs + 1))
         logger -t incus-ovn-route-check "reset gateway priority of $member on $grp from $now to $prio (network $net)"
       else

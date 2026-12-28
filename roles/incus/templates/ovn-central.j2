@@ -16,11 +16,25 @@
 {% set _nb = 'unix:/run/ovn/ovnnb_db.sock' %}
 {% set _sb = 'unix:/run/ovn/ovnsb_db.sock' %}
 {% else %}
-{% set _nb = incus_ovn_central_addresses | map('regex_replace', '^', 'tcp:') | map('regex_replace', '$', ':6641') | join(',') %}
-{% set _sb = incus_ovn_central_addresses | map('regex_replace', '^', 'tcp:') | map('regex_replace', '$', ':6642') | join(',') %}
+{% set _nb = incus_ovn_central_addresses | map('regex_replace', '^', ('ssl:' if incus_ovn_tls | bool else 'tcp:')) | map('regex_replace', '$', ':6641') | join(',') %}
+{% set _sb = incus_ovn_central_addresses | map('regex_replace', '^', ('ssl:' if incus_ovn_tls | bool else 'tcp:')) | map('regex_replace', '$', ':6642') | join(',') %}
 {% endif %}
 OVN_CTL_OPTS=" \
-{% if not incus_ovn_db_local_only %}
+{% if incus_ovn_tls | bool %}
+{# TLS: no plain listener. The client listeners are the databases' `connections` rows (pssl), and
+   every daemon here presents this member's certificate and requires the CA's on the other end. #}
+    --db-nb-create-insecure-remote=no \
+    --db-sb-create-insecure-remote=no \
+    --ovn-nb-db-ssl-key={{ incus_ovn_tls_key }} \
+    --ovn-nb-db-ssl-cert={{ incus_ovn_tls_cert }} \
+    --ovn-nb-db-ssl-ca-cert={{ incus_ovn_tls_ca }} \
+    --ovn-sb-db-ssl-key={{ incus_ovn_tls_key }} \
+    --ovn-sb-db-ssl-cert={{ incus_ovn_tls_cert }} \
+    --ovn-sb-db-ssl-ca-cert={{ incus_ovn_tls_ca }} \
+    --ovn-northd-ssl-key={{ incus_ovn_tls_key }} \
+    --ovn-northd-ssl-cert={{ incus_ovn_tls_cert }} \
+    --ovn-northd-ssl-ca-cert={{ incus_ovn_tls_ca }} \
+{% elif not incus_ovn_db_local_only %}
     --db-nb-addr={{ incus_ovn_local_address }} \
     --db-nb-create-insecure-remote=yes \
     --db-sb-addr={{ incus_ovn_local_address }} \

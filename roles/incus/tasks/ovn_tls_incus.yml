@@ -1,0 +1,51 @@
+---
+# Incus's OVN client over TLS: the northbound connection (ssl:) and Incus's certificate, in ONE
+# `incus config set`. An ssl: connection without the certificates, or certificates against the old
+# tcp: one, is an OVN Incus cannot reach; and like the connection alone (ovn.yml), every peer
+# validates the change against its own OVS, so this runs from one member. Incus also reaches the
+# southbound database, at the ovn-remote of its own member's OVS, with the same certificate.
+#
+# incusd does NOT reopen its OVN clients when these keys change: restart incusd on every member,
+# one at a time, after this. Until then each one reconnects in plain TCP to the pssl listeners in
+# a tight loop (~8 000 rejections a minute per server, 2026-12-28), which starves the databases
+# and takes the chassis' sessions down with them.
+
+- name: Read Incus's OVN client certificate files
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  loop:
+    - "{{ incus_ovn_tls_ca }}"
+    - "{{ incus_ovn_tls_client.cert }}"
+    - "{{ incus_ovn_tls_client.key }}"
+  register: _incus_ovn_tls_files
+  no_log: true
+
+- name: Read the current OVN connection keys
+  ansible.builtin.command:
+    cmd: "incus config get {{ item }}"
+  loop:
+    - network.ovn.northbound_connection
+    - network.ovn.ca_cert
+    - network.ovn.client_cert
+    - network.ovn.client_key
+  register: _incus_ovn_tls_current
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Set the OVN connection and its certificates together
+  ansible.builtin.command:
+    argv:
+      - incus
+      - config
+      - set
+      - "network.ovn.northbound_connection={{ _incus_ovn_nb | trim }}"
+      - "network.ovn.ca_cert={{ _want[0] }}"
+      - "network.ovn.client_cert={{ _want[1] }}"
+      - "network.ovn.client_key={{ _want[2] }}"
+  vars:
+    _want: "{{ _incus_ovn_tls_files.results | map(attribute='content') | map('b64decode') | map('trim') | list }}"
+    _have: "{{ _incus_ovn_tls_current.results | map(attribute='stdout') | map('trim') | list }}"
+  when: _have != ([_incus_ovn_nb | trim] + _want)
+  changed_when: true
+  no_log: true
