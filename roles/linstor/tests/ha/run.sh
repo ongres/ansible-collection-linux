@@ -67,7 +67,7 @@ rm -f "$DEVICE"
 run "a candidate without the resource still converges" ok
 check "  ... no mount unit written"      "[ ! -f '$MOUNT' ]"
 check "  ... no promoter snippet written" "[ ! -f '$REACTOR' ]"
-check "  ... no client config written"    "[ ! -f '$CLIENT' ]"
+check "  ... but the client config IS written: a candidate has the CLI either way" "[ -f '$CLIENT' ]"
 check "  ... and systemd was never touched — the controller is left running" \
       "[ ! -s '$TMPD/calls' ]"
 check "  ... but it says what to run, naming the script" \

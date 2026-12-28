@@ -17,6 +17,19 @@
 # after it, the role owns the files. It also makes the role safe on a freshly rebuilt host, where
 # the device appears only once the satellite has connected to a controller.
 
+# Where the client looks. With a VIP this is one address that always points at whoever is active;
+# the alternative LINBIT documents is listing every candidate, which Incus cannot use because
+# storage.linstor.controller_connection is a single connection string. On EVERY candidate, not
+# only where the database resource lives: a candidate that lost its replica (eros, 2026-12) still
+# has the CLI, and kept a plain-HTTP config after the REST API moved to HTTPS.
+- name: Install the LINSTOR client configuration
+  ansible.builtin.template:
+    src: linstor-client.conf.j2
+    dest: "{{ linstor_controller_ha_client_conf }}"
+    # No owner/group: the role runs under become, so these land root-owned already, and
+    # restating it is what would stop the test suite exercising this file without root.
+    mode: "0644"
+
 - name: Does the controller database resource exist on this host yet?
   ansible.builtin.stat:
     path: "{{ linstor_controller_ha_device }}"
@@ -74,17 +87,6 @@
         # restating it is what would stop the test suite exercising this file without root.
         mode: "0644"
       register: _linstor_ha_reactor_conf
-
-    # Where the client looks. With a VIP this is one address that always points at whoever is
-    # active; the alternative LINBIT documents is listing every candidate, which Incus cannot use
-    # because storage.linstor.controller_connection is a single connection string.
-    - name: Install the LINSTOR client configuration
-      ansible.builtin.template:
-        src: linstor-client.conf.j2
-        dest: "{{ linstor_controller_ha_client_conf }}"
-        # No owner/group: the role runs under become, so these land root-owned already, and
-        # restating it is what would stop the test suite exercising this file without root.
-        mode: "0644"
 
     # THE CHANGE THIS WHOLE FILE IS FOR. `enabled: false` and deliberately NO `state:` — drbd-reactor
     # owns start and stop, so declaring a state here would fight it on every run, and which one won
