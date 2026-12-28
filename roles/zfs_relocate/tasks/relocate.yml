@@ -14,8 +14,21 @@
   changed_when: false
   check_mode: false
 
-# Already relocated: the dataset exists and claims the path. Nothing below runs, so a re-run never
-# stops a service or touches data.
+# Already relocated: the item's own `properties` are brought up to date and nothing else happens.
+# Without this a property added to an existing item would change nothing and report `ok`, since the
+# create below is skipped. Only what the item declares: the role's defaults apply at creation.
+- name: Reconcile the properties of {{ _zr_ds }}
+  community.general.zfs:
+    name: "{{ _zr_ds }}"
+    state: present
+    extra_zfs_properties: "{{ item.properties }}"
+  when:
+    - _zr_existing.rc == 0
+    - (_zr_existing.stdout | trim) == item.path
+    - item.properties | default({}) | length > 0
+
+# The dataset exists and claims the path: nothing in this block runs, so a re-run never stops a
+# service or touches data.
 - name: Relocate {{ item.path }}
   when: _zr_existing.rc != 0 or (_zr_existing.stdout | trim) != item.path
   block:

@@ -1,0 +1,15 @@
+#!/bin/bash
+# zfs stub: one dataset, zp0/plain/docker, mounted at $ZFS_STUB_MOUNT. `sync` is a FILE, so a `set`
+# is really read back (the module reports `changed` only if the value it re-reads has moved).
+printf 'zfs %s\n' "$*" >> "$CALLS"
+sync="$(cat "$STATE")"
+case "$*" in
+  "list -H -o mountpoint zp0/plain/docker") echo "$ZFS_STUB_MOUNT" ;;
+  "list -t all zp0/plain/docker") ;;
+  "get -H -p -o property,source all zp0/plain/docker")
+    # An inherited or default value is not `local`, which is how the module knows it was never set.
+    printf 'type\t-\n'; [ "$sync" = standard ] && printf 'sync\tdefault\n' || printf 'sync\tlocal\n' ;;
+  "get -H -p -o value sync zp0/plain/docker") echo "$sync" ;;
+  "set sync="*" zp0/plain/docker") v="${2#sync=}"; echo "$v" > "$STATE" ;;
+  *) echo "zfs stub: unexpected args: $*" >&2; exit 64 ;;
+esac

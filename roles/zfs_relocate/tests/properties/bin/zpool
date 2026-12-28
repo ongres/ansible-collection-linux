@@ -1,0 +1,3 @@
+#!/bin/bash
+# community.general.zfs asks only for the pool's version; `-` is what OpenZFS answers.
+printf 'NAME  PROPERTY  VALUE  SOURCE\nzp0   version   -      default\n'

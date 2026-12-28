@@ -29,7 +29,8 @@ zfs_relocate_parent: plain
 #               Write them OUTERMOST FIRST — a CI runner before the container engine it drives.
 #               They are stopped in that order and started in reverse. Units that are absent or
 #               inactive are skipped, not an error.
-#   properties: extra ZFS properties merged over zfs_relocate_default_properties
+#   properties: extra ZFS properties merged over zfs_relocate_default_properties. Also set on a
+#               dataset that already exists (the defaults are not).
 zfs_relocate_items: []
 
 # Defaults suited to container image stores: no atime churn, and the xattr/ACL settings overlayfs

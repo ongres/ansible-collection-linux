@@ -1,0 +1,11 @@
+---
+# Drives roles/zfs_relocate/tasks/relocate.yml, the file that ships, with `zfs` and `zpool` stubbed.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.include_role:
+        name: ongres.linux.zfs_relocate
+        tasks_from: relocate.yml
+      vars:
+        item: "{{ test_item }}"
