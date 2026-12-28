@@ -23,3 +23,9 @@ pki_cert_renew_before: 2592000
 
 # [{name, role, common_name, alt_names: [], ip_sans: [], ttl (optional), group (optional)}]
 pki_cert_certs: []
+
+# node_exporter's textfile directory. When set, the run publishes pki_cert.prom there:
+# pki_cert_not_after_seconds{name="<n>"} for every certificate, read from the file on the host
+# after the run, so an alert can catch a certificate nobody renewed (renewal happens only on a run
+# within pki_cert_renew_before of expiry). Empty: nothing is published.
+pki_cert_textfile_dir: ""

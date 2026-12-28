@@ -125,6 +125,36 @@
   when: item is not skipped
 
 # For the roles that consume them: true when this run issued any certificate.
+- name: Read the certificates' expiry
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      date -u +%s -d "$(openssl x509 -in {{ pki_cert_dir }}/{{ item.name }}.crt -noout -enddate | cut -d= -f2)"
+    executable: /bin/bash
+  loop: "{{ pki_cert_certs }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _pki_cert_enddate
+  changed_when: false
+  check_mode: false
+  when: pki_cert_textfile_dir | length > 0
+
+# The value only changes when a certificate is re-issued, which only this role does, so the file
+# is written here rather than by a timer. copy writes it atomically, as the textfile collector needs.
+- name: Publish the certificates' expiry for node_exporter
+  ansible.builtin.copy:
+    dest: "{{ pki_cert_textfile_dir }}/pki_cert.prom"
+    content: |
+      # HELP pki_cert_not_after_seconds When the certificate expires (Unix time); ongres.linux.pki_cert.
+      # TYPE pki_cert_not_after_seconds gauge
+      {% for r in _pki_cert_enddate.results %}
+      pki_cert_not_after_seconds{name="{{ r.item.name }}"} {{ r.stdout | trim | int }}
+      {% endfor %}
+    mode: "0644"
+  when:
+    - pki_cert_textfile_dir | length > 0
+    - not ansible_check_mode
+
 - name: Tell the consumers whether anything was re-issued
   ansible.builtin.set_fact:
     pki_cert_changed: "{{ _pki_cert_issued.results | rejectattr('skipped', 'defined') | list | length > 0 }}"
